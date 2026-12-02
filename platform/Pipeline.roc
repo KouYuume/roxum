@@ -61,21 +61,23 @@ Pipeline :: [].{
 	## Runs the `BeforeBody` stages of `layers`, then `make!` with the metadata
 	## they returned, without receiving the body (a fallback, a 405, or a bad path
 	## parameter), and sends the reply out through the `AfterHandler` stages.
-	without_body! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided), (RequestHead(tag, provided) => Reply) => Reply
+	## `made` says whether `make!` made the reply, rather than a stage that
+	## stopped before it.
+	without_body! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided), (RequestHead(tag, provided) => Reply) => { reply : Reply, made : Bool }
 	without_body! = |layers, model, head, make!|
 		match Pipeline.before!(layers, 0, model, head) {
-			Err(stopped) => Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply)
-			Ok(ready) => Pipeline.after!(layers, List.len(layers), model, ready, make!(ready))
+			Err(stopped) => { reply: Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply), made: Bool.False }
+			Ok(ready) => { reply: Pipeline.after!(layers, List.len(layers), model, ready, make!(ready)), made: Bool.True }
 		}
 
 	## Runs the stages of `layers` after the `BeforeBody` ones before `start`
 	## have run, then the handler. `request` already carries `head`'s metadata.
-	## A reply made at `start` or later is passed to `mark` before it goes out,
-	## so the router can name the route on it.
-	run! : List(List(Middleware.Stage(model, tag, provided))), U64, Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request, (Reply -> Reply) => Reply
-	run! = |layers, start, handler, model, head, request, mark|
+	## `made` says whether the reply was made at `start` or later, by the
+	## route's own stages or its handler, so the router can name the route.
+	run! : List(List(Middleware.Stage(model, tag, provided))), U64, Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request => { reply : Reply, made : Bool }
+	run! = |layers, start, handler, model, head, request|
 		match Pipeline.before!(layers, start, model, head) {
-			Err(stopped) => Pipeline.after!(layers, stopped.at, model, stopped.head, mark(stopped.reply))
+			Err(stopped) => { reply: Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply), made: stopped.at >= start }
 			Ok(ready) => {
 				# Without a `BeforeBody` stage, `ready` is `head`, whose metadata
 				# `request` already carries; copying it back would change nothing.
@@ -88,8 +90,7 @@ Pipeline :: [].{
 							Err(NotStreaming) => whole!(layers, handler, model, ready, updated)
 						}
 				}
-				marked = if made.at >= start { mark(made.reply) } else { made.reply }
-				Pipeline.after!(layers, made.at, model, ready, marked)
+				{ reply: Pipeline.after!(layers, made.at, model, ready, made.reply), made: made.at >= start }
 			}
 		}
 }

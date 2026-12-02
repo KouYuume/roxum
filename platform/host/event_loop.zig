@@ -119,7 +119,7 @@ pub const Connection = struct {
     /// Held by the thread acting on the connection: a Roc thread or
     /// the acceptor handling one of its events, or finishing a request on
     /// it. A Roc thread running the request (`dispatched`) does not hold it.
-    lock: sync.Mutex = .{},
+    lock: sync.Lock = .{},
     /// Set while the slot holds a connection, so the acceptor's scans skip
     /// free slots without taking their locks.
     open: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -275,8 +275,15 @@ pub const Connection = struct {
         self.parsed_head = own;
     }
 
+    /// Keeps `parser`, which parsed the whole head, for the Roc thread
+    /// without copying it.
+    fn adoptParsedHead(self: *Connection, parser: *http1.Parser) void {
+        std.debug.assert(self.parsed_head == null and self.head_parser == null and parser.isComplete());
+        self.parsed_head = parser;
+    }
+
     /// The parse of the dispatched head, if the loop kept one; the caller
-    /// frees it with `destroyParser`.
+    /// frees it with `destroyParser` or gives it to `Loop.recycleParser`.
     pub fn takeParsedHead(self: *Connection) ?*http1.Parser {
         const parsed = self.parsed_head;
         self.parsed_head = null;
@@ -459,6 +466,10 @@ pub const Completion = struct {
 
     request: work_queue.Request,
     action: Action,
+    /// The monotonic time the response was written, when the caller has
+    /// just read it: the loop sets the connection's next deadline from it
+    /// rather than reading the clock again.
+    now: ?u64 = null,
 };
 
 /// What a process's threads share: its connections and their free
@@ -827,6 +838,11 @@ pub const Loop = struct {
     /// Monotonic time read once per batch of events. Every deadline the loop
     /// sets or checks uses it, so no per-connection step needs the clock.
     now: u64 = 0,
+    /// Parses heads that arrive whole. A finished head moves with its
+    /// connection to the Roc thread without a copy, and a parser the Roc
+    /// thread is done with comes back through `recycleParser`. Without memory
+    /// for one, `parser` parses and the finished head is copied as before.
+    owned_parser: ?*http1.Parser = null,
     parser: http1.Parser = .{},
     /// Where lingering connections' discarded bytes go.
     scratch: [16 * 1024]u8 = undefined,
@@ -852,6 +868,22 @@ pub const Loop = struct {
         var loop = Loop.init(handoff);
         loop.thread_index = thread_index;
         return loop;
+    }
+
+    fn sharedParser(self: *Loop) *http1.Parser {
+        if (self.owned_parser) |parser| return parser;
+        self.owned_parser = createParser();
+        return self.owned_parser orelse &self.parser;
+    }
+
+    /// Takes back a parser a dispatched head was handed over in, to parse
+    /// the next head this thread reads. Each `Loop` keeps one.
+    pub fn recycleParser(self: *Loop, parser: *http1.Parser) void {
+        if (self.owned_parser == null) {
+            self.owned_parser = parser;
+        } else {
+            destroyParser(parser);
+        }
     }
 
     fn token(slot: u32, generation: u32) u64 {
@@ -937,7 +969,11 @@ pub const Loop = struct {
         item.lock.lock();
         defer item.lock.unlock();
         if (!item.matchesRequest(completion.request)) return;
-        self.readClock();
+        if (completion.now) |now| {
+            self.now = @max(self.now, now);
+        } else {
+            self.readClock();
+        }
         self.resumeConnection(completion);
     }
 
@@ -1386,10 +1422,11 @@ pub const Loop = struct {
     /// closes when the parser state cannot be kept.
     fn headProgress(self: *Loop, slot: u32) HeadProgress {
         const item = &self.handoff.connections[slot];
-        const progress = item.feedHead(&self.parser);
+        const shared = self.sharedParser();
+        const progress = item.feedHead(shared);
         switch (progress) {
             HeadProgress.incomplete => {},
-            HeadProgress.ready => self.finishHead(slot),
+            HeadProgress.ready => self.finishHead(slot, shared),
             HeadProgress.out_of_memory => self.close(slot),
         }
         return progress;
@@ -1403,10 +1440,11 @@ pub const Loop = struct {
     }
 
     /// The head is complete or invalid. Waits for a small body here when the
-    /// Roc thread would otherwise wait for it.
-    fn finishHead(self: *Loop, slot: u32) void {
+    /// Roc thread would otherwise wait for it. `shared` is the parser
+    /// `headProgress` fed.
+    fn finishHead(self: *Loop, slot: u32, shared: *http1.Parser) void {
         const item = &self.handoff.connections[slot];
-        const parser = item.head_parser orelse &self.parser;
+        const parser = item.head_parser orelse shared;
         const plan = bodyPlan(parser, item.bytes());
         const bodyless = if (parser.bodyFraming()) |framing| switch (framing) {
             http1.BodyFraming.none => true,
@@ -1414,7 +1452,12 @@ pub const Loop = struct {
             http1.BodyFraming.chunked => false,
         } else false;
         if (!bodyless) item.read_exhausted = false;
-        item.keepParsedHead(&self.parser);
+        if (item.head_parser == null and shared != &self.parser and shared.isComplete()) {
+            item.adoptParsedHead(shared);
+            self.owned_parser = null;
+        } else {
+            item.keepParsedHead(shared);
+        }
         switch (plan) {
             BodyPlan.dispatch_now => self.dispatch(slot),
             BodyPlan.prebuffer => |prebuffer| {

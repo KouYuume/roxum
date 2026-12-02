@@ -30,7 +30,7 @@ the failed callback can be referenced by the completion.
 
 Only allocation chooses a domain from the active context. Reallocation and deallocation use the pointer's recorded domain, never the current execution phase. Reallocation preserves domain and generation. A stale request generation detects use after reset. Contract tests exercise power-of-two alignments 1, 2, 4, 8, 16, and 32.
 
-The production request allocator reuses freed capacity. Small values up to 1 KiB with alignment at most 16 use slabs; empty slabs return their pages to the block cache. Larger allocations use page-rounded blocks. Blocks above the cache size or alignment limits return directly to the backing allocator. Reset releases remaining live allocations and advances the generation; deinit releases caches as well. A cloned worker starts with an independent empty cache.
+The production request allocator reuses freed capacity. Small values up to 1 KiB with alignment at most 16 use slabs. An emptied slab, or one still holding values at reset, stays laid out as its size class's spare when the class has none; other empty slabs return their pages to the block cache. Spare pages count against the same cache limit. Larger allocations use page-rounded blocks. Blocks above the cache size or alignment limits return directly to the backing allocator. Reset releases remaining live allocations and advances the generation; deinit releases caches as well. A cloned worker starts with an independent empty cache.
 
 Streaming cleanup must not retain all previously transmitted chunks. Detaching a request transfers its live allocations, including slabs that contain live values. Tracking mode additionally checks real frees, canaries, and live counts.
 
@@ -61,6 +61,8 @@ connection-to-queue order. HTTP/1 keeps a claimed connection slot pinned until
 completion. HTTP/2 dispatch additionally carries a stream lease; the connection
 slot stays pinned until every queued/running lease has finished cleanup.
 While a request is dispatched, its handler does not hold the connection lock. A request starts with the shared request heap; its first suspension detaches live allocations into its own heap so the shared heap can serve another request.
+
+A Roc thread looks at the poller before each job while its own queue is empty. While it has jobs of its own waiting it looks once per millisecond or 64 jobs, whichever comes first: a head read in between would queue behind those jobs anyway, and the bounds keep resumed requests and deadlines from waiting behind a long backlog. An idle thread waiting on the poller receives the events in the meantime.
 
 Initialize Roc on one thread before creating the remaining Roc threads. The compiler runtime's lazy process-wide initialization must not race. Fiber switching uses host register-save routines. Socket waits use one-shot poller registration; timeout and readiness compete to resume a wait exactly once. DNS resolution runs on dedicated threads, with the request fiber waiting on a pipe under a deadline.
 

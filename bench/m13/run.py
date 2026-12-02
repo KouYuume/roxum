@@ -175,12 +175,17 @@ def reject_constant(value):
     raise ValueError(f"non-finite JSON number: {value}")
 
 
+def oha_headers(path):
+    if path.startswith("/dynamic/"):
+        return ["-H", f"{SOURCE_HEADER}: {MEASURED_SOURCE}"]
+    return []
+
+
 def run_oha(oha, port, method, path, connections, body, duration=None, host="127.0.0.1", rate=None):
     duration = duration or DURATION
     command = [oha, "-z", duration, "-w", "-t", "10s", "--http-version", "1.1",
                "-c", str(connections), "--no-tui", "--output-format", "json", "-m", method]
-    if path.startswith("/dynamic/"):
-        command += ["-H", f"{SOURCE_HEADER}: {MEASURED_SOURCE}"]
+    command.extend(oha_headers(path))
     if rate is not None:
         if type(rate) is not int or rate <= 0:
             raise ValueError('rate must be a positive integer')

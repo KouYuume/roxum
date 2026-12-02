@@ -52,15 +52,10 @@ sudo python3 /opt/roxum/bench/m13/linux_server.py stop
 Each command emits one JSON object. Start includes binary provenance. Snapshots
 include effective CPU/memory limits, CPU usage/throttling, memory usage and OOM
 counters. Stop terminates the entire cgroup and returns invocation-specific logs.
-MemoryPeak availability depends on the host systemd/kernel; retain raw accounting
-instead of substituting a zero when a property is unavailable.
-If systemd does not return `MemoryPeak`, check `memory.peak` in the service's
-cgroup identified by `ControlGroup`. Checking only the cgroup root is insufficient.
-A transport adapter can include this counter in the snapshot's `cgroup` object.
-Use the same collection method for every candidate. Without resetting the
-counter, its scope is the service lifetime, including warmup and administrative
-gaps; it is not a peak restricted to measured HTTP traffic. Collect it before
-stopping the service and distinguish it from the final `memory.current` value.
+The controller records `MemoryPeak` when systemd provides it and
+`cgroup["memory.peak"]` when the service's cgroup exposes that counter.
+The latter covers the service lifetime through the snapshot, including warmup.
+Keep missing peaks explicit and report the final `memory.current` separately.
 
 ## Client experiment
 
@@ -240,6 +235,61 @@ The CLI must match these fields exactly. Scenario order follows the workload
 order in `run.py`. Use this guard for recorded experiments; configurations without
 it remain available for exploratory diagnostics.
 
+## 0.6 saturation pilot
+
+Prepare the server working directory with the remote marker and the
+[64 KiB fixture](protocol.md#06-workloads). Verify the platform sources and
+compiler pin against `v0.5.0` and use the benchmark apps from the same
+revision on both hosts. Retain the native build manifests and the load tool
+version and hash.
+
+Prepare two experiment files following the server and client examples above.
+Use one logical CPU per physical core (check socket and core IDs in
+`lscpu -e`), first one core, then the same core plus a second. Give each
+service 4 GiB and zero swap. Within each budget, configure three labels:
+`roxum`, `axum`, and `axum-control`. Both axum labels start the exact same
+service configuration and binary. Set the frozen `measurement` in each file to:
+
+```json
+{
+  "scenarios": ["routing", "dynamic-json", "file-64k"],
+  "runs": 6,
+  "seconds": 30,
+  "warmup_seconds": 5
+}
+```
+
+On the generator, run from the repository root with a fresh output directory.
+These two experiments collect six repetitions per label and workload. Keep the
+pilot data separate from confirmation trials.
+
+```sh
+(
+set -e
+mkdir pilot-results
+for budget in one-core two-core; do
+    python3 bench/m13/remote.py "$budget.json" "pilot-results/$budget.json" \
+        --scenario routing --scenario dynamic-json --scenario file-64k \
+        --runs 6 --seconds 30 --warmup-seconds 5
+    python3 bench/m13/analyze_remote.py "pilot-results/$budget.json" \
+        "pilot-results/$budget-analysis.json" --aa axum axum-control
+done
+)
+```
+
+Inspect each trial's HTTP acceptance, generator CPU samples, A/A variation,
+and both hosts' network allowance deltas. Repeat a separate capacity check
+at the fastest observed rate with more generator CPU and equal server budget
+and concurrency. Keep a network-limited file result as evidence and repeat
+in an environment with headroom before using it to select a rate.
+
+For each eligible workload and budget, take the smaller of the roxum and axum
+median requests/s, multiply by 0.70, and round down to a whole request/s.
+Freeze that rate in a separate single-scenario experiment file and pass it
+to `--rate`. Use the pilot's paired log ratios and A/A variation to choose
+the confirmation repetition count and maximum budget in advance. Preserve all
+six workload/budget decisions and the raw inputs behind them.
+
 ## Fixed-rate latency measurements
 
 Pass `--rate <requests-per-second>` to send the same global rate to each
@@ -253,6 +303,86 @@ missing the target can indicate either server or generator saturation. It does
 not certify generator headroom. Review raw latency, CPU, network counters and
 errors at every rate, including unsuccessful rates.
 
+To investigate a variable corrected p99, repeat the identical binary with
+oha 1.16.0 and a fresh SQLite file per measured trial (`--db-url`). Keep the
+rate, connection count, correction and warmup unchanged. For each successful
+request, split the corrected duration using three timestamps on the client:
+
+| Interval | SQLite expression |
+|---|---|
+| Rate token emitted to recorded request start | `start - start_latency_correction` |
+| Recorded request start to completion | `end - start` |
+| Corrected duration | `end - start_latency_correction` |
+
+For timed HTTP/1.1 runs, oha timestamps the token when the rate producer wakes
+and emits it. Its first-byte metric starts at the recorded request start.
+Validate the HTTP and rate gates, match the database row count to completed
+requests, then inspect the two intervals **on the same requests** at or above
+the corrected p99. Separate phase percentiles do not add up. Each warmup and
+measurement starts a fresh oha process and connection pool. SQLite export
+runs after oha calculates its results and extends the outer process and
+telemetry window. See the pinned [HTTP client](https://github.com/hatoo/oha/blob/v1.16.0/src/client.rs),
+[reported statistics](https://github.com/hatoo/oha/blob/v1.16.0/src/result_data.rs)
+and [database writer](https://github.com/hatoo/oha/blob/v1.16.0/src/db.rs).
+
+For a steady-state control, keep the same oha process and HTTP/1.1 pool across
+both phases. In the 35-second routing diagnostic, group requests by rate-token
+time relative to process timing start: tokens before 5 seconds belong to startup
+and the rest to the 30-second measurement. A request crossing the boundary
+stays with its token. Report each phase's count and corrected p99. Recompute
+the whole-run count and p99 from all records and check both against oha's
+output. Count new connections during measurement. The runner's separate warmup starts another pool.
+
 An interrupted load generator is killed and reaped, its partial output is
 retained, and the remote runner saves the interrupted trial after stopping the
 server. The experiment exits with status 130 rather than reporting success.
+
+## Combined user-space candidate
+
+Compare the committed user-space changes with the candidate measured on
+December 2. Reconstruct the latter from `bc4b505` plus the archived
+`reports/dec2-native.103315/cand.patch` (SHA-256
+`9cc605454f7de04ba57af82a16fefd03694c0fdc331be8017913fccc19e998ec`).
+Applying only that patch gives Git tree `b1295dffefc271803e783ec959029ebb8cb627a9`.
+Use one harness, toolchain and workload revision for all labels. Record the
+clean candidate commit, patch and binary hashes, build manifests and actual
+stage configurations before collecting comparative data.
+
+Use the December 2 host budgets, connection count and frozen rates. Run
+one-core saturation, one-core fixed rate, two-core saturation and two-core
+fixed rate, each with routing followed by dynamic JSON. Rotate baseline,
+candidate, axum and axum-control one position per block for eight blocks.
+Both axum labels use the same executable and settings. This gives each label
+each position twice and yields 256 comparison trials. Use 5 s external
+warmup, 30 s saturation or one uninterrupted 35 s corrected fixed-rate run
+with the first 5 s separated by token timestamp. Keep the earlier rates
+(79,175 and 72,854 on one core, 146,830 and 135,308 on two).
+
+Require the protocol response and capacity checks, zero transport errors,
+at least 99% delivery at fixed rate in each phase, 64 startup connections
+and zero steady reconnects. Verify both hosts expose ENA counters before the
+first trial and retain their per-trial deltas. Keep all failures and raw data.
+Use within-block log ratios and a two-sided 95% t interval (7 degrees of
+freedom). Report absolute values for every label. Require the corresponding
+A/A interval within [0.95, 1.05] for a ratio decision and within ±1 MiB
+for memory differences. Report a new/previous saturation improvement only
+when its lower bound exceeds both 1 and the upper bound of the A/A throughput ratio (axum-control/axum).
+Against axum require throughput lower bound ≥0.95 and steady p99 upper bound
+≤1.05. Against the previous candidate require upper bounds ≤1.05 for
+steady p99 and CPU/response and ≤1 MiB for the paired peak cgroup memory
+difference. Leave an inconclusive cell open. Judge each workload and budget
+separately. Confirm file-serving regressions on a network-capable pair before
+release. This experiment measures the combined candidate only.
+
+The December 2 progress log records 76 minutes for 72 saturation trials and
+109 minutes for 96 fixed-rate trials, plus about 15 minutes outside the
+stages. Scaling the two stages separately to 128 trials each gives roughly
+4 h 55 min including that overhead, before any additional capacity checks,
+builds or recovery. At November 4 list rates that is about USD 6.75 including
+80 GiB gp3. The earlier 4 h 45 min destroy deadline is too short. Before any
+launch, refresh prices and the actual plan, price the headroom checks and
+result retrieval, and obtain approval for the elapsed-time budget. A proposed
+6 h destroy deadline and 6 h 15 min instance stop fallback cost about USD
+8.56 at the historical rates for 6 h 15 min, excluding transfer and tax.
+Allow time for result retrieval before the destroy deadline and verify
+destruction including volumes. A watchdog cannot guarantee a billing cap.

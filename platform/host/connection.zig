@@ -235,6 +235,9 @@ pub const Screen = union(enum) {
         persistence: persistence.Decision,
         /// HTTP/1.1 `Expect: 100-continue` on a request with a body.
         send_continue: bool,
+        /// The method and target, checked: the request is built from them
+        /// without parsing them again.
+        validated: bridge.ValidatedRequestHead,
     };
 };
 
@@ -250,7 +253,7 @@ pub fn screenHead(
 ) Screen {
     const decision = persistence.decideParsed(request_line.version, headers, head_bytes) catch
         return Screen{ .reject = error_response.Kind.bad_request };
-    bridge.validateParsedRequestHead(head_bytes, request_line) catch |validation_error|
+    const validated = bridge.validateParsedRequestHead(head_bytes, request_line) catch |validation_error|
         return Screen{ .reject = switch (validation_error) {
             error.UnsupportedMethod => error_response.Kind.not_implemented,
             error.InvalidSpan,
@@ -262,7 +265,7 @@ pub fn screenHead(
         expectation.Decision.send_continue => true,
         expectation.Decision.unsupported => return Screen{ .reject = error_response.Kind.expectation_failed },
     };
-    return Screen{ .proceed = .{ .persistence = decision, .send_continue = send_continue } };
+    return Screen{ .proceed = .{ .persistence = decision, .send_continue = send_continue, .validated = validated } };
 }
 
 pub const Session = struct {
@@ -304,6 +307,12 @@ pub const Session = struct {
     access: access_log.Entry = .{},
     answered: bool = false,
     date_cache: http_date.Cache = .{},
+    /// The monotonic time at which the wall clock's second, as last read,
+    /// ends: until then `dateAt` answers from the cache.
+    date_fresh_until: u64 = 0,
+    /// When the last buffered response was written, for the loop's next
+    /// deadline; null after a streamed or file response. Set per request.
+    responded_at: ?u64 = null,
     /// The second of the last stream-limit warning; see `warnStreamLimit`.
     stream_limit_warned_second: ?i64 = null,
 
@@ -329,6 +338,7 @@ pub const Session = struct {
         prefetch: Prefetch,
     ) Error!?Outcome {
         self.answered = false;
+        self.responded_at = null;
         if (access_log.enabled()) self.access.reset();
         const first_byte_timeout = if (self.completed_requests == 0)
             self.limits.initial_request_timeout_milliseconds
@@ -445,22 +455,24 @@ pub const Session = struct {
             ) catch |err| return self.handleReadError(err);
             const token = body_effect.activate(&body_stream);
             body_stream_active = true;
-            break :blk bridge.requestFromParsedStream(
+            break :blk bridge.requestFromValidated(
                 self.reader.headBytes(head),
                 head.request_line,
+                screened.validated,
                 head.headers,
-                token,
+                bridge.RequestBodySource{ .stream = token },
                 self.remoteAddress(),
                 id.slice(),
                 request_host,
             );
         } else blk: {
             const request = self.reader.finish(head);
-            break :blk bridge.requestFromParsed(
+            break :blk bridge.requestFromValidated(
                 request.head_bytes,
                 request.request_line,
+                screened.validated,
                 request.headers,
-                request.body,
+                bridge.RequestBodySource{ .bytes = request.body },
                 self.remoteAddress(),
                 id.slice(),
                 request_host,
@@ -523,13 +535,14 @@ pub const Session = struct {
             persistence_decision.response_connection
         else
             bridge.ResponseConnection.close;
-        const write_deadline = net.Deadline.afterMilliseconds(
-            self.limits.response_write_timeout_milliseconds,
-        ) catch |err| {
+        // One clock read serves the write deadline and the date.
+        const now = net.monotonicNanoseconds() catch |err| {
             response.decref(roc_host);
             return err;
         };
-        const date = self.currentDate();
+        const write_deadline = net.Deadline.fromNow(now, self.limits.response_write_timeout_milliseconds);
+        const date = self.dateAt(now);
+        self.responded_at = now;
         // The head is encoded here and sent (or copied to pending output)
         // before this function returns, so its 32 KiB buffer is allocated
         // only meanwhile: a request waiting on a fiber does not hold one
@@ -1065,6 +1078,18 @@ pub const Session = struct {
     fn currentDate(self: *Session) ?[]const u8 {
         const milliseconds = wall_time.nowUnixMilliseconds() orelse return null;
         return self.date_cache.format(@divFloor(milliseconds, 1000));
+    }
+
+    /// `currentDate` for a caller that has just read the monotonic clock as
+    /// `now`: the wall clock is read once per second rather than for every
+    /// response. A wall clock set meanwhile shows from the next second.
+    fn dateAt(self: *Session, now: u64) ?[]const u8 {
+        if (now < self.date_fresh_until) return self.date_cache.format(self.date_cache.seconds);
+        const milliseconds = wall_time.nowUnixMilliseconds() orelse return null;
+        const date = self.date_cache.format(@divFloor(milliseconds, 1000)) orelse return null;
+        const left: u64 = @intCast(1000 - @mod(milliseconds, 1000));
+        self.date_fresh_until = now +| left * std.time.ns_per_ms;
+        return date;
     }
 };
 

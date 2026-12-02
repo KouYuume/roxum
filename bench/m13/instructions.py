@@ -142,9 +142,10 @@ def callgrind_run(executable, oha, method, path, connections, body, requests, di
 
 
 def oha_count(oha, port, method, path, connections, body, requests):
-    # One extra request validates the response; it is the same in both runs.
+    # The preflight requests are identical in the small and large runs.
     command = [oha, "-n", str(requests), "-c", str(connections), "--http-version", "1.1",
                "--no-tui", "--output-format", "json", "-m", method]
+    command.extend(run.oha_headers(path))
     with tempfile.TemporaryDirectory(prefix="roxum-instructions-") as directory:
         if body is not None:
             body_file = Path(directory) / "body"
@@ -162,7 +163,7 @@ def oha_count(oha, port, method, path, connections, body, requests):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", action="append", choices=[s[0] for s in run.SCENARIOS])
+    parser.add_argument("--scenario", action="append", choices=[s[0] for s in run.SCENARIOS] + ["dynamic-json"])
     parser.add_argument("--small", type=int, default=2000)
     parser.add_argument("--large", type=int, default=12000)
     parser.add_argument("oha")
@@ -177,7 +178,7 @@ def main():
     servers = [item.split("=", 1) for item in args.servers]
     if any(len(item) != 2 for item in servers):
         parser.error("servers are name=executable")
-    selected = [s for s in run.SCENARIOS if not args.scenario or s[0] in args.scenario]
+    selected = run.selected_scenarios(args.scenario)
     result = {"kind": "instruction-count-diagnostic", "schema": 1,
               "started_at": datetime.now(timezone.utc).isoformat(),
               "small": args.small, "large": args.large,

@@ -21,10 +21,15 @@ pub const RequestHeap = struct {
     /// thread's cache, so each cache is still touched by one thread only.
     cache_owner: ?*RequestHeap = null,
     /// Every slab holding a live value. A slab whose last value is freed goes
-    /// back to the page cache at once.
+    /// back to the cache at once.
     slabs: ?*Slab = null,
     /// Per size class, the slabs with a free slot.
     open_slabs: [slot_classes]?*Slab = @splat(null),
+    /// A cached heap's empty slab per size class, kept already laid out for
+    /// the class: most requests empty the same few classes, and the next one
+    /// takes the slab back without going through the page cache. Its page
+    /// counts in `cached_bytes`.
+    spare_slabs: [slot_classes]?*Slab = @splat(null),
     /// A cached heap's part of the worker's live bytes; a heap with a cache
     /// owner counts in the owner's, which is touched by its thread only.
     share: ?*request_memory.Share = null,
@@ -84,6 +89,16 @@ pub const RequestHeap = struct {
         } };
     }
 
+    /// `std.mem.Allocator.rawAlloc` and `rawFree` without the interface, so
+    /// a caller that knows the heap can have them inlined.
+    pub inline fn rawAlloc(self: *RequestHeap, length: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        return allocate(self, length, alignment, ra);
+    }
+
+    pub inline fn rawFree(self: *RequestHeap, bytes: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        release(self, bytes, alignment, ra);
+    }
+
     /// Moves the live blocks to a new heap that shares this heap's cache, and
     /// leaves this heap empty for the next request. A streaming response that
     /// outlives its request keeps its values in the new heap.
@@ -136,7 +151,7 @@ pub const RequestHeap = struct {
         while (self.slabs) |slab| {
             self.subLive(slab.live * slotSize(slab.class));
             self.unlinkSlab(slab);
-            self.givePage(@ptrCast(slab));
+            self.retireSlab(slab);
         }
         self.peak_bytes = 0;
     }
@@ -147,6 +162,12 @@ pub const RequestHeap = struct {
         if (self.cache_owner != null) return;
         if (self.share) |share| request_memory.giveShare(share);
         self.share = null;
+        const page = std.heap.pageSize();
+        for (&self.spare_slabs) |*spare| {
+            const slab = spare.* orelse continue;
+            spare.* = null;
+            self.backing.rawFree(@as([*]u8, @ptrCast(slab))[0..page], std.mem.Alignment.fromByteUnits(page), @returnAddress());
+        }
         for (&self.cached) |*head| {
             while (head.*) |node| {
                 head.* = node.next;
@@ -279,16 +300,26 @@ pub const RequestHeap = struct {
         self.subLive(slotSize(class));
         if (slab.live == 0) {
             self.unlinkSlab(slab);
-            self.givePage(@ptrCast(slab));
+            self.retireSlab(slab);
         } else if (!slab.open) {
             self.openSlab(slab);
         }
     }
 
     fn newSlab(self: *RequestHeap, class: u8) ?*Slab {
-        const page = self.takePage() orelse return null;
-        const slab: *Slab = @ptrCast(@alignCast(page));
-        slab.* = .{ .previous = null, .next = self.slabs, .class = class, .unused = firstSlot() };
+        const store = self.cacheHeap();
+        const slab: *Slab = if (store.spare_slabs[class]) |spare| blk: {
+            store.spare_slabs[class] = null;
+            store.cached_bytes -= std.heap.pageSize();
+            spare.previous = null;
+            spare.next = self.slabs;
+            break :blk spare;
+        } else blk: {
+            const page = self.takePage() orelse return null;
+            const fresh: *Slab = @ptrCast(@alignCast(page));
+            fresh.* = .{ .previous = null, .next = self.slabs, .class = class, .unused = firstSlot() };
+            break :blk fresh;
+        };
         if (self.slabs) |first| first.previous = slab;
         self.slabs = slab;
         self.openSlab(slab);
@@ -327,6 +358,20 @@ pub const RequestHeap = struct {
             return @ptrCast(node);
         }
         return self.backing.rawAlloc(page, std.mem.Alignment.fromByteUnits(page), @returnAddress());
+    }
+
+    /// Keeps an unlinked slab as its class's spare, laid out empty, or gives
+    /// its page back. Values still in it are dead: their request has ended.
+    fn retireSlab(self: *RequestHeap, slab: *Slab) void {
+        const store = self.cacheHeap();
+        const page = std.heap.pageSize();
+        if (store.spare_slabs[slab.class] == null and page <= cache_limit - store.cached_bytes) {
+            slab.* = .{ .previous = null, .next = null, .class = slab.class, .unused = firstSlot() };
+            store.spare_slabs[slab.class] = slab;
+            store.cached_bytes += page;
+            return;
+        }
+        self.givePage(@ptrCast(slab));
     }
 
     fn givePage(self: *RequestHeap, bytes: [*]u8) void {
@@ -552,8 +597,52 @@ test "small values share a slab page until it is full" {
         try std.testing.expectEqual(@as(usize, 0), heap.live_bytes);
         try std.testing.expectEqual(@as(?*RequestHeap.Slab, null), heap.slabs);
     }
-    // Both pages went back to the cache.
+    // Each class keeps one empty slab as its spare. The 16-byte spare cannot
+    // serve the 1024-byte class, which took the cached page and one more;
+    // its second page went back to the cache.
+    try std.testing.expectEqual(3 * page, heap.cached_bytes);
+}
+
+test "an emptied slab is its class's spare and the next slab of the class reuses it" {
+    var heap = RequestHeap.initCached(std.heap.page_allocator);
+    defer heap.deinit();
+    const allocator = heap.allocator();
+    const page = std.heap.pageSize();
+    const size = 64;
+    const per_slab = (page - RequestHeap.firstSlot()) / size;
+
+    // A slot freed mid-slab: the slab empties, and the next value of the
+    // class lands in its first slot again, without the page cache.
+    const first = try allocator.alloc(u8, size);
+    const second = try allocator.alloc(u8, size);
+    const slab_page = std.mem.alignBackward(usize, @intFromPtr(first.ptr), page);
+    allocator.free(second);
+    allocator.free(first);
+    try std.testing.expectEqual(@as(?*RequestHeap.Slab, null), heap.slabs);
+    try std.testing.expectEqual(page, heap.cached_bytes);
+    const again = try allocator.alloc(u8, size);
+    try std.testing.expectEqual(@intFromPtr(first.ptr), @intFromPtr(again.ptr));
+    try std.testing.expectEqual(@as(usize, 0), heap.cached_bytes);
+    allocator.free(again);
+
+    // Two slabs of one class emptied: one is the spare, the other goes to the
+    // page cache, where a block can use it.
+    const values = try std.testing.allocator.alloc([]u8, per_slab + 1);
+    defer std.testing.allocator.free(values);
+    for (values) |*value| value.* = try allocator.alloc(u8, size);
+    try std.testing.expectEqual(slab_page, std.mem.alignBackward(usize, @intFromPtr(values[0].ptr), page));
+    for (values) |value| allocator.free(value);
     try std.testing.expectEqual(2 * page, heap.cached_bytes);
+    try std.testing.expect(heap.cached[std.math.log2_int(usize, page)] != null);
+
+    // A slab still holding values at the end of the request is laid out
+    // empty again when it becomes the spare.
+    _ = try allocator.alloc(u8, size);
+    _ = try allocator.alloc(u8, size);
+    heap.reset();
+    try std.testing.expectEqual(@as(usize, 0), heap.live_bytes);
+    const after_reset = try allocator.alloc(u8, size);
+    try std.testing.expectEqual(slab_page + RequestHeap.firstSlot(), @intFromPtr(after_reset.ptr));
 }
 
 test "a freed slot is reused and a slot resizes only within its class" {

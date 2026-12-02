@@ -227,6 +227,11 @@ handle_for_host! = |model, request| {
 		Ok(pattern) => pattern
 		Err(Unrouted) => ""
 	}
+	# The common case needs none of the streamed, file, or compressed paths
+	# below, each of which would inspect the reply's wrappers again.
+	if Reply.is_plain_response(answered.reply) {
+		return HostResponse.{ response: answered.response, route }
+	}
 	if !List.is_empty(answered.response.trailers) {
 		match (Reply.writer(answered.reply), Reply.file_target(answered.reply)) {
 			(Err(NotStreamed), Err(NotFile)) => {}

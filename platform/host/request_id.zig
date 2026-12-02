@@ -4,6 +4,7 @@
 const std = @import("std");
 const http1_types = @import("http1/types.zig");
 const random = @import("effect/random.zig");
+const sync = @import("sync.zig");
 
 /// Where the ID comes from, as `Server.RequestIdSource` says.
 pub const Source = enum {
@@ -32,15 +33,53 @@ pub fn decide(source: Source, headers: []const http1_types.Header, head_bytes: [
         Source.generate => {},
         Source.trust_incoming => if (incoming(headers, head_bytes)) |value| return copied(value),
     }
-    // Both words from one system call: a request ID is made for every
-    // request.
     var bytes: [16]u8 = undefined;
-    random.fill(&bytes);
+    pool.take(&bytes);
     return generated(
         std.mem.readInt(u64, bytes[0..8], std.builtin.Endian.little),
         std.mem.readInt(u64, bytes[8..16], std.builtin.Endian.little),
     );
 }
+
+/// Kernel random bytes for generated IDs, read 256 at a time: an ID is made
+/// for every request, and one system call each was a measurable part of a
+/// small request. Every byte is used for one ID only. A forked child starts
+/// with an empty pool, so it never repeats its parent's IDs. Values an app
+/// asks for (`Random`) do not come from here.
+const Pool = struct {
+    mutex: sync.Lock = .{},
+    bytes: [256]u8 = undefined,
+    used: usize = 256,
+    fork_hook_registered: bool = false,
+
+    fn take(self: *Pool, out: *[16]u8) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.used == self.bytes.len) {
+            if (!self.fork_hook_registered) {
+                // Without the hook a child could repeat IDs, so fall back to
+                // one read per ID.
+                if (pthread_atfork(null, null, emptyInChild) != 0) return random.fill(out);
+                self.fork_hook_registered = true;
+            }
+            random.fill(&self.bytes);
+            self.used = 0;
+        }
+        out.* = self.bytes[self.used..][0..16].*;
+        self.used += 16;
+    }
+
+    /// The parent's other threads do not exist in the child, so a lock one
+    /// of them held would never be released.
+    fn emptyInChild() callconv(std.builtin.CallingConvention.c) void {
+        pool.mutex = .{};
+        pool.used = pool.bytes.len;
+    }
+};
+
+var pool: Pool = .{};
+
+extern "c" fn pthread_atfork(prepare: ?*const fn () callconv(std.builtin.CallingConvention.c) void, parent: ?*const fn () callconv(std.builtin.CallingConvention.c) void, child: ?*const fn () callconv(std.builtin.CallingConvention.c) void) c_int;
 
 /// HTTP/2 fields have owned slices instead of HTTP/1 parser offsets.
 pub fn decideFields(source: Source, fields: []const @import("http_field.zig").Header) Id {
@@ -158,6 +197,27 @@ test "generate ignores a valid incoming ID and makes a new one each time" {
     try expectGenerated(first);
     try expectGenerated(second);
     try testing.expect(!std.mem.eql(u8, first.slice(), second.slice()));
+}
+
+test "generated IDs stay distinct across a refill of the random pool" {
+    // 256 bytes hold 16 IDs: 15, 16 and 17 IDs end before, at, and after the
+    // refill, whatever the pool held when the test started.
+    var seen: [33][generated_bytes]u8 = undefined;
+    for (&seen, 0..) |*slot, count| {
+        const id = decide(Source.generate, &.{}, "");
+        try expectGenerated(id);
+        slot.* = id.bytes[0..generated_bytes].*;
+        for (seen[0..count]) |earlier| try testing.expect(!std.mem.eql(u8, &earlier, slot));
+    }
+}
+
+test "a forked child starts with an empty random pool" {
+    _ = decide(Source.generate, &.{}, "");
+    try testing.expect(pool.fork_hook_registered);
+    const used = pool.used;
+    Pool.emptyInChild();
+    try testing.expectEqual(pool.bytes.len, pool.used);
+    pool.used = used;
 }
 
 test "an incoming ID of 1 to 128 bytes is kept; 0 and 129 are replaced" {

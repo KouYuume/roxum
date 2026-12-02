@@ -39,9 +39,21 @@ pub fn isToken(byte: u8) bool {
     };
 }
 
-/// The length of the leading run of token bytes.
+/// The length of the leading run of token bytes. Blocks of letters, digits
+/// and `-`, which header names and methods are made of, are checked 16 bytes
+/// at a time; from the first other byte the table decides.
 pub fn tokenRun(bytes: []const u8) usize {
-    return runIn(&token_table, bytes);
+    var index: usize = 0;
+    while (bytes.len - index >= field_vector_length) {
+        const block: FieldVector = bytes[index..][0..field_vector_length].*;
+        const common = commonTokenBytes(block);
+        if (!@reduce(std.builtin.ReduceOp.And, common)) {
+            index += std.simd.firstTrue(common == @as(FieldMask, @splat(false))).?;
+            break;
+        }
+        index += field_vector_length;
+    }
+    return index + runIn(&token_table, bytes[index..]);
 }
 
 /// The length of the leading run of origin-form path bytes other than `%`
@@ -64,7 +76,15 @@ pub fn regNameRun(bytes: []const u8) usize {
 /// The length of the leading run of field-value bytes; it stops at CR, LF
 /// and every other byte a field value cannot contain.
 pub fn fieldValueRun(bytes: []const u8) usize {
-    return runIn(&field_value_table, bytes);
+    var index: usize = 0;
+    while (bytes.len - index >= field_vector_length) {
+        const block: FieldVector = bytes[index..][0..field_vector_length].*;
+        const control = (block < @as(FieldVector, @splat(0x20))) & (block != @as(FieldVector, @splat('\t')));
+        const special = control | (block == @as(FieldVector, @splat(0x7f)));
+        if (@reduce(std.builtin.ReduceOp.Or, special)) return index + std.simd.firstTrue(special).?;
+        index += field_vector_length;
+    }
+    return index + runIn(&field_value_table, bytes[index..]);
 }
 
 /// The index of the last byte that is not SP or HTAB.
@@ -91,6 +111,15 @@ pub fn validateAndCopyToken(output: []u8, bytes: []const u8) bool {
         output[index] = byte;
     }
     return true;
+}
+
+/// Letters, digits and `-`: the token bytes header names and methods are
+/// almost always made of.
+fn commonTokenBytes(block: FieldVector) FieldMask {
+    const lower = (block >= @as(FieldVector, @splat('a'))) & (block <= @as(FieldVector, @splat('z')));
+    const upper = (block >= @as(FieldVector, @splat('A'))) & (block <= @as(FieldVector, @splat('Z')));
+    const digit = (block >= @as(FieldVector, @splat('0'))) & (block <= @as(FieldVector, @splat('9')));
+    return lower | upper | digit | (block == @as(FieldVector, @splat('-')));
 }
 
 pub fn isFieldValue(byte: u8) bool {
@@ -374,6 +403,27 @@ test "token table agrees with scalar classification for every byte" {
     }
 }
 
+test "token and field-value validation copies agree with per-byte classification across blocks" {
+    // Lengths end before, at and after a 16-byte block; every byte value is
+    // placed in the first block, at its last position, in the block after it
+    // and at the last byte.
+    for ([_]usize{ 1, 15, 16, 17, 21 }) |length| {
+        for ([_]usize{ 0, 7, 15, 16, 20 }) |at| {
+            if (at >= length) continue;
+            for (0..256) |byte_value| {
+                const byte: u8 = @intCast(byte_value);
+                var input: [21]u8 = @splat('a');
+                input[at] = byte;
+                var output: [21]u8 = undefined;
+                try std.testing.expectEqual(isToken(byte), validateAndCopyToken(output[0..length], input[0..length]));
+                if (isToken(byte)) try std.testing.expectEqualSlices(u8, input[0..length], output[0..length]);
+                try std.testing.expectEqual(isFieldValue(byte), validateAndCopyFieldValue(output[0..length], input[0..length]));
+                if (isFieldValue(byte)) try std.testing.expectEqualSlices(u8, input[0..length], output[0..length]);
+            }
+        }
+    }
+}
+
 test "field value byte classes cover their boundaries" {
     try std.testing.expect(!isFieldValue(0x08));
     try std.testing.expect(isFieldValue(0x09));
@@ -491,6 +541,38 @@ test "plain runs agree with per-byte classification for every byte" {
         try std.testing.expectEqual(@intFromBool(isQueryByte(byte) and byte != '%'), plainQueryRun(&bytes));
         try std.testing.expectEqual(@intFromBool(isRegNameUnescaped(byte)), regNameRun(&bytes));
         try std.testing.expectEqual(@intFromBool(isFieldValue(byte)), fieldValueRun(&bytes));
+    }
+}
+
+test "token and field-value runs agree with per-byte classification inside 16-byte blocks" {
+    // The runs check whole blocks at once. Every byte value, placed at the
+    // first, a middle and the last position of the first block and at the
+    // first position of the second, must stop the run exactly where the
+    // per-byte rules do; a run of 15, 16 and 17 ordinary bytes ends before,
+    // at and after a block.
+    const lengths = [_]usize{ 15, 16, 17, 33 };
+    for (lengths) |length| {
+        var name: [40]u8 = @splat('a');
+        var value: [40]u8 = @splat('v');
+        name[length] = ':';
+        value[length] = '\r';
+        try std.testing.expectEqual(length, tokenRun(name[0 .. length + 1]));
+        try std.testing.expectEqual(length, fieldValueRun(value[0 .. length + 1]));
+    }
+    for ([_]usize{ 0, 7, 15, 16 }) |at| {
+        for (0..256) |byte_value| {
+            const byte: u8 = @intCast(byte_value);
+            var name: [40]u8 = @splat('a');
+            var value: [40]u8 = @splat('v');
+            name[at] = byte;
+            value[at] = byte;
+            name[39] = ':';
+            value[39] = '\r';
+            const name_end = if (isToken(byte)) 39 else at;
+            const value_end = if (isFieldValue(byte)) 39 else at;
+            try std.testing.expectEqual(name_end, tokenRun(&name));
+            try std.testing.expectEqual(value_end, fieldValueRun(&value));
+        }
     }
 }
 

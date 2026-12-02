@@ -27,7 +27,7 @@ pub const Job = union(enum) {
 };
 
 pub const JobQueue = struct {
-    mutex: sync.Mutex = .{},
+    mutex: sync.Lock = .{},
     items: std.ArrayList(Job) = .empty,
     /// Where the queue starts in `items`; taken items before it are dead.
     head: usize = 0,
@@ -227,6 +227,11 @@ pub const Jobs = struct {
         if (job == Job.request) _ = self.queued_requests.fetchSub(1, std.builtin.AtomicOrder.monotonic);
         if (self.injector.len() != 0 or own.len() != 0) self.wakeIdle();
         return job;
+    }
+
+    /// Whether thread `index`'s own queue holds a job now.
+    pub fn hasOwn(self: *const Jobs, index: usize) bool {
+        return self.queues[index].len() != 0;
     }
 
     fn steal(self: *Jobs, index: usize) ?Job {

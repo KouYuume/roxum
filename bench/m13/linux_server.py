@@ -54,7 +54,7 @@ def start_command(config):
             "--", config["executable"]]
 
 
-def snapshot():
+def snapshot(cgroup_root=Path("/sys/fs/cgroup")):
     begin = time.monotonic_ns()
     properties = command(["systemctl", "show", UNIT,
                           "--property=ActiveState,SubState,Result,MainPID,ControlGroup,InvocationID,"
@@ -64,10 +64,14 @@ def snapshot():
     group = values.get("ControlGroup", "")
     if not group.startswith("/") or ".." in Path(group).parts:
         raise RuntimeError("service has no valid cgroup")
-    directory = Path("/sys/fs/cgroup") / group.lstrip("/")
+    directory = cgroup_root / group.lstrip("/")
     values["cgroup"] = {name: (directory / name).read_text() for name in
                         ("cpu.max", "cpu.stat", "cpuset.cpus.effective", "memory.max",
                          "memory.current", "memory.events", "memory.swap.max")}
+    try:
+        values["cgroup"]["memory.peak"] = (directory / "memory.peak").read_text()
+    except FileNotFoundError:
+        pass  # Older kernels may expose only memory.current.
     values["network_limits"] = network_metrics.snapshot()
     values["timing"] = {"clock": "server_monotonic_ns", "begin_ns": begin,
                         "end_ns": time.monotonic_ns()}

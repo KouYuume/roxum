@@ -150,7 +150,7 @@ TESTS = [
     Test("test-config", {"app": "tests/config/app.roc"}, contract_verify("tests/config/verify.py", "app"), env=CONTRACT_ENV,
          checks=[["bash", "tests/config/checks.sh"]]),
     Test("test-listen-options", {"app": "tests/listen-options/app.roc"}, ["python3", "tests/listen-options/verify.py", "{exe:app}", "{opt}"],
-         allocators=ARENA),
+         allocators=ARENA, timing=True, alone=True),
     Test("test-graceful-shutdown", {"app": "tests/graceful-shutdown/app.roc"},
          contract_verify("tests/graceful-shutdown/verify.py", "app"), env=CONTRACT_ENV, timing=True),
     Test("test-admission", {"app": "tests/admission/app.roc"}, contract_verify("tests/admission/verify.py", "app"),

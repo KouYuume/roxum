@@ -1,8 +1,8 @@
 //! Allocation diagnostic, not an HTTP throughput comparison.
-//! zig run -O ReleaseSafe -lc --dep bridge --dep heap -Mroot=bench/request_bridge.zig -Mbridge=platform/host/bridge.zig -Mheap=platform/host/allocator/request_heap.zig
+//! zig run -O ReleaseSafe -lc --dep bridge -Mroot=bench/request_bridge.zig -Mbridge=platform/host/bridge.zig
 const std = @import("std");
 const bridge = @import("bridge");
-const RequestHeap = @import("heap").RequestHeap;
+const RequestHeap = bridge.RequestHeap;
 const allocation = bridge.host_allocator;
 
 const Environment = struct {

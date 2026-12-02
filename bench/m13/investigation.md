@@ -127,10 +127,9 @@ Only confirmed changes advance to the complete cross-framework comparison.
 Run from the repository root with the pinned Zig compiler:
 
 ```sh
-zig run -O ReleaseSafe -lc --dep bridge --dep heap \
+zig run -O ReleaseSafe -lc --dep bridge \
   -Mroot=bench/request_bridge.zig \
   -Mbridge=platform/host/bridge.zig \
-  -Mheap=platform/host/allocator/request_heap.zig \
   2> request-bridge.csv
 ```
 
@@ -189,6 +188,32 @@ subsystems by source file (inlined code keeps its own file).
 bench/m13/profile/run.sh python3 bench/m13/instructions.py --scenario plaintext \
   /oha reports/<name>.json roxum=bench/m13/out/linux/roxum axum=bench/m13/out/linux/axum
 ```
+
+For the one-core pilot follow-up, select `--scenario routing --scenario dynamic-json`
+and supply the roxum and axum binaries. Both roxum routes split the path, walk
+the trie and decode a parameter. Lookup at the first segment uses the router's
+static-child index once fan-out exceeds eight, so the 100-route workload does
+not scan 100 routes per request. Use `--scenario plaintext` as a fixed-response
+control for request handling common to all three. Differences between the two
+parameterized routes also include path depth, middleware and response encoding;
+isolating any one of these costs requires a matched variant.
+
+Two controls can distinguish work shared by the parameterized routes:
+
+- For capture handling, compare the same path and reply using a literal leaf,
+  a captured leaf with a constant reply, and a handler returning the capture.
+  Trace both allocations and releases: a decoded byte list can become the
+  response body, so eliminating its construction can move an allocation into
+  the reply. The [allocation-site comparison](../../docs/performance.md#where-the-extra-allocations-occur)
+  includes separate decoding and validation variants, and an escaped input.
+- The [request ID diagnostic](../../docs/performance.md#request-id-cost-on-the-guarded-build)
+  confirmed one 16-byte `getrandom` call per routing request on the guarded
+  build. To reproduce the comparison, toggle `Generate` and `TrustIncoming`
+  at startup in the same binary. Supply the same valid 32-character
+  `x-request-id` in both runs. Check the ID visible to the handler separately,
+  including fresh-ID fallback for missing, invalid and duplicated headers.
+  Measure CPU time without tracing and keep the default ID policy for release
+  comparisons.
 
 `profile/run.sh` extends the Linux test image with valgrind, perf and strace and
 mounts a Linux oha binary (`OHA_BINARY`) at `/oha`. Repeated runs of the same

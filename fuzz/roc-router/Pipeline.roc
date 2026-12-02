@@ -14,9 +14,9 @@ Pipeline :: [].{
 	after! : List(List(Middleware.Stage(model, tag, provided))), U64, model, RequestHead(tag, provided), Reply => Reply
 	after! = |_layers, _at, _model, _head, reply| reply
 
-	without_body! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided), (RequestHead(tag, provided) => Reply) => Reply
-	without_body! = |_layers, _model, head, make!| make!(head)
+	without_body! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided), (RequestHead(tag, provided) => Reply) => { reply : Reply, made : Bool }
+	without_body! = |_layers, _model, head, make!| { reply: make!(head), made: Bool.True }
 
-	run! : List(List(Middleware.Stage(model, tag, provided))), U64, Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request, (Reply -> Reply) => Reply
-	run! = |_layers, _start, _handler, _model, _head, _request, mark| mark(Reply.status(500))
+	run! : List(List(Middleware.Stage(model, tag, provided))), U64, Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request => { reply : Reply, made : Bool }
+	run! = |_layers, _start, _handler, _model, _head, _request| { reply: Reply.status(500), made: Bool.True }
 }

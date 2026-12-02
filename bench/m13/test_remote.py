@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 import subprocess
+import tempfile
 from argparse import Namespace
 from unittest.mock import patch
 
@@ -89,6 +90,19 @@ class ResourceTests(unittest.TestCase):
         for text in ["", "-1", "1-0", "0;id", "65536"]:
             with self.assertRaises(ValueError):
                 linux_server.cpu_list(text)
+
+    def test_snapshot_reads_optional_peak_from_service_cgroup(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(linux_server, 'command', return_value='ControlGroup=/unit'), \
+             patch.object(linux_server.network_metrics, 'snapshot', return_value={}):
+            root = Path(tmp)
+            (root / 'memory.peak').write_text('999')
+            service = root / 'unit'
+            service.mkdir()
+            for name in (*SNAPSHOT['cgroup'], 'cpu.stat', 'memory.current'):
+                (service / name).write_text('1')
+            self.assertNotIn('memory.peak', linux_server.snapshot(root)['cgroup'])
+            (service / 'memory.peak').write_text('42\n')
+            self.assertEqual(linux_server.snapshot(root)['cgroup']['memory.peak'], '42\n')
 
     def test_memory_positive_integer_boundary(self):
         config = dict(BUDGET, user="bench", executable="/tmp/server", working_directory="/tmp")

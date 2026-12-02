@@ -92,6 +92,25 @@ pub const Tracker = struct {
         return length;
     }
 
+    /// Consumes the leading run of port digits in one step, with the same
+    /// result as `consume` on each of them. It stops before a digit that
+    /// would take the port past 65535, which `consume` then rejects.
+    pub fn consumePortRun(self: *Tracker, bytes: []const u8) usize {
+        if (self.state != State.port) return 0;
+        var value = self.port_value;
+        var length: usize = 0;
+        for (bytes) |byte| {
+            if (byte < '0' or byte > '9') break;
+            const next = value * 10 + (byte - '0');
+            if (next > maximum_port) break;
+            value = next;
+            length += 1;
+        }
+        self.port_value = value;
+        self.port_length += length;
+        return length;
+    }
+
     pub fn finish(
         self: *const Tracker,
         allow_empty_host: bool,

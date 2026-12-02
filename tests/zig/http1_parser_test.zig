@@ -479,6 +479,83 @@ fn expectSameResultAtEverySplit(input: []const u8, header_count: usize) !void {
     }
 }
 
+test "a head fed whole and fed one byte at a time gives the same result, errors included" {
+    // A header line that is whole in the input is taken in one step; one
+    // fed byte by byte goes through the per-byte states. Each case below is
+    // a line the one-step path must either take exactly as the states would
+    // or leave to them: field-value, Host, Content-Length and
+    // Transfer-Encoding boundaries, and lines it must not accept.
+    const prefix = "GET / HTTP/1.1\r\n";
+    const cases = [_][]const u8{
+        // Values: empty, only OWS, outer OWS, tab inside, obs-text.
+        "Host: x\r\nX-Empty:\r\n\r\n",
+        "Host: x\r\nX-Blank: \t \r\n\r\n",
+        "Host: x\r\nX-Outer: \t a b \t\r\n\r\n",
+        "Host: x\r\nX-Text: caf\xc3\xa9\r\n\r\n",
+        // Bytes a value cannot hold: DEL, NUL, a bare CR or LF.
+        "Host: x\r\nX-Bad: a\x7fb\r\n\r\n",
+        "Host: x\r\nX-Bad: a\x00b\r\n\r\n",
+        "Host: x\r\nX-Bad: a\rb\r\n\r\n",
+        "Host: x\r\nX-Bad: a\nb\r\n\r\n",
+        // Names: punctuation tokens, a space before the colon, an empty name,
+        // obs-fold, a line without a colon.
+        "Host: x\r\n!#$%&'*+-.^_`|~: v\r\n\r\n",
+        "Host: x\r\nX-Name : v\r\n\r\n",
+        "Host: x\r\n: v\r\n\r\n",
+        "Host: x\r\nX-A: v\r\n continued\r\n\r\n",
+        "Host: x\r\nX-No-Colon\r\n\r\n",
+        // Host ports: below, at and above 65535; leading zeros; empty;
+        // letters after the digits; a second Host.
+        "Host: example.com:65534\r\n\r\n",
+        "Host: example.com:65535\r\n\r\n",
+        "Host: example.com:65536\r\n\r\n",
+        "Host: example.com:0000080\r\n\r\n",
+        "Host: example.com:\r\n\r\n",
+        "Host: example.com:80a\r\n\r\n",
+        "Host: 127.0.0.1:49281 \r\n\r\n",
+        "Host: [::1]:8080\r\n\r\n",
+        "Host: a%41b\r\n\r\n",
+        "Host: a b\r\n\r\n",
+        "Host: x\r\nHost: x\r\n\r\n",
+        // Content-Length and Transfer-Encoding.
+        "Host: x\r\nContent-Length: 0\r\n\r\n",
+        "Host: x\r\nContent-Length:  42 \r\n\r\n",
+        "Host: x\r\nContent-Length: 4 2\r\n\r\n",
+        "Host: x\r\nContent-Length: 18446744073709551616\r\n\r\n",
+        "Host: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n",
+        "Host: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "Host: x\r\nTransfer-Encoding: gzip\r\n\r\n",
+        "Host: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n",
+        // A line ending other than CRLF after a value, and a missing Host.
+        "Host: x\r\nX-A: v\rX\r\n\r\n",
+        "X-A: v\r\n\r\n",
+    };
+    for (cases) |headers| {
+        var storage: [256]u8 = undefined;
+        const input = try std.fmt.bufPrint(&storage, "{s}{s}", .{ prefix, headers });
+        var whole = Parser{};
+        const whole_result = whole.feed(input);
+        var single = Parser{};
+        var single_result: FeedResult = FeedResult{ .need_more = {} };
+        for (0..input.len) |index| {
+            single_result = single.feed(input[index .. index + 1]);
+            if (std.meta.activeTag(single_result) != FeedResultTag.need_more) break;
+        }
+        errdefer std.debug.print("case: {s}\n", .{headers});
+        try std.testing.expectEqual(std.meta.activeTag(whole_result), std.meta.activeTag(single_result));
+        switch (whole_result) {
+            FeedResult.err => |parse_error| try std.testing.expectEqual(parse_error, single_result.err),
+            FeedResult.head_complete => |completion| {
+                try std.testing.expectEqual(completion.head_length, single_result.head_complete.head_length);
+                try std.testing.expectEqualDeep(whole.requestLine(), single.requestLine());
+                try std.testing.expectEqualSlices(http1.Header, whole.headers(), single.headers());
+                try std.testing.expectEqualDeep(whole.bodyFraming(), single.bodyFraming());
+            },
+            FeedResult.need_more => {},
+        }
+    }
+}
+
 test "Parser semantic result splits like the original input" {
     const input =
         "GET /a%2Fb?q=1 HTTP/1.1\r\n" ++

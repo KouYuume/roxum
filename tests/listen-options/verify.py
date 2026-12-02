@@ -13,6 +13,7 @@ call on the thread that entered it): `Auto` falls back to one thread without a
 warning, a fixed count above one stops the startup, and `processes` still
 adds processes.
 """
+import contextlib
 import os
 import pathlib
 import signal
@@ -36,9 +37,21 @@ def start(executable, directory, output):
                             start_new_session=True)
 
 
+@contextlib.contextmanager
+def reporting(local_text, output):
+    """Adds the server's stderr to a failure: a server that exits before
+    printing its port, or does not stop, says why there."""
+    try:
+        yield
+    except Exception as error:
+        output.seek(0)
+        log = output.read().decode(errors="replace")
+        raise RuntimeError(f"{local_text!r}: {error}\nserver stderr:\n{log[-4000:]}") from error
+
+
 def serves_with(executable, directory, local, local_text, expected, quiet=False):
     local.write_text(local_text)
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, reporting(local_text, output):
         server = start(executable, directory, output)
         try:
             port = read_port(server)
@@ -69,7 +82,7 @@ def restart_keeps_count(executable, directory, local):
     """Kills a process after the override changes; the restarted process asks
     for another count, which is warned about, and the count stays."""
     local.write_text("processes = 3\n")
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, reporting("processes = 3\n", output):
         server = start(executable, directory, output)
         try:
             port = read_port(server)
@@ -101,7 +114,7 @@ def supervisor_killed(executable, directory, local):
     others: all of them end when the supervisor is killed. If a worker held the
     supervisor's end of the pipe, the others would stay."""
     local.write_text("processes = 3\n")
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, reporting("processes = 3\n", output):
         server = start(executable, directory, output)
         try:
             read_port(server)

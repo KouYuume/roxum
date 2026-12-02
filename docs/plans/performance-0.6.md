@@ -17,6 +17,14 @@ The roxum and axum benchmark apps implement three primary workloads. The
 [runner contract and fixture setup](../../bench/m13/protocol.md#06-workloads)
 describe the requests and pre/post checks. Use the same benchmark sources
 against the released platform and the optimization candidate.
+The [one-core pilot](../performance.md#06-one-core-pilot) records the completed
+routing and JSON trials, the retained path-normalization guard and the file
+network limit. The [two-core pilot](../performance.md#06-two-core-pilot)
+compares the guarded build with axum at saturation and matched load. The [December 2 candidate](../performance.md#06-system-call-and-clock-candidate)
+met the two-core routing p99 and dynamic JSON throughput targets. Its one-core
+dynamic JSON p99 control lacked precision. [File serving](../performance.md#06-file-serving)
+met both targets on the earlier guarded build. The [next comparison](../../bench/m13/remote.md#combined-user-space-candidate)
+measures the combined user-space changes against the December 2 candidate and axum.
 
 | Workload | Observable work to check |
 |---|---|
@@ -26,7 +34,7 @@ against the released platform and the optimization candidate.
 
 Run the existing fixed-response and echo workloads as diagnostic controls.
 Use the [comparison protocol](../../bench/m13/protocol.md) and
-[two-host procedure](../../bench/m13/remote.md) at one and two physical cores
+[two-host pilot procedure](../../bench/m13/remote.md#06-saturation-pilot) at one and two physical cores
 with the same 4 GiB limit. Freeze the route mix, concurrency, toolchain locks,
 production builds, resource settings, and maximum trial budget before confirmation.
 Calibrate with separate pilot data. For each workload and CPU budget, fix a

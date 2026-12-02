@@ -4,6 +4,7 @@ const std = @import("std");
 const Meta = @import("meta.zig").Meta;
 const DecodeHeap = @import("decode_heap.zig").DecodeHeap;
 const Prefix = @import("prefix.zig").Prefix;
+const RequestHeap = @import("request_heap.zig").RequestHeap;
 
 pub const Domain = @import("domain.zig").Domain;
 pub const max_generation = Meta.max_generation;
@@ -32,6 +33,10 @@ fn decodeOwner(ptr: *const anyopaque) ?*DecodeHeap {
 pub const HostAllocator = struct {
     persistent_allocator: std.mem.Allocator,
     request_allocator: std.mem.Allocator,
+    /// The heap behind `request_allocator` when it is a `RequestHeap`. Request
+    /// values are allocated and freed in it by direct calls, which the
+    /// compiler can inline, instead of through the allocator interface.
+    request_heap: ?*RequestHeap = null,
 
     pub fn alloc(
         self: *HostAllocator,
@@ -40,14 +45,17 @@ pub const HostAllocator = struct {
         length: usize,
         alignment: usize,
     ) ?*anyopaque {
-        return allocate(self.allocatorFor(domain), Meta.pack(domain, generation), 0, length, alignment);
+        const meta = Meta.pack(domain, generation);
+        if (domain == Domain.request) if (self.request_heap) |heap| return allocate(heap, meta, 0, length, alignment);
+        return allocate(self.allocatorFor(domain), meta, 0, length, alignment);
     }
 
     pub fn allocDecoded(owner: *DecodeHeap, length: usize, alignment: usize) ?*anyopaque {
         return allocate(owner.allocator(), @intFromPtr(owner), Prefix.decoder_flag, length, alignment);
     }
 
-    fn allocate(backing: std.mem.Allocator, meta: usize, flag: usize, length: usize, alignment: usize) ?*anyopaque {
+    /// `backing` is a `std.mem.Allocator` or a `*RequestHeap`.
+    fn allocate(backing: anytype, meta: usize, flag: usize, length: usize, alignment: usize) ?*anyopaque {
         if (!isValidAlignment(alignment)) return null;
 
         const total_size = checkedTotalSize(
@@ -74,19 +82,39 @@ pub const HostAllocator = struct {
         ptr: *anyopaque,
         alignment: usize,
     ) void {
+        self.deallocChecked(ptr, alignment, null);
+    }
+
+    /// Frees `ptr`. With `live_generation`, first stops unless a request
+    /// value was allocated in that generation, reading the prefix once for
+    /// both (ReleaseSafe keeps the assertion).
+    pub fn deallocChecked(
+        self: *HostAllocator,
+        ptr: *anyopaque,
+        alignment: usize,
+        live_generation: ?usize,
+    ) void {
         std.debug.assert(isValidAlignment(alignment));
 
         const meta = Prefix.storedMeta(ptr);
         const owner = decodeOwner(ptr);
+        if (live_generation) |generation| {
+            const allocated_in = if (owner) |message| message.generation else Meta.generationOf(meta);
+            const domain = if (owner != null) Domain.request else Meta.domainOf(meta);
+            std.debug.assert(domain != Domain.request or allocated_in == generation);
+        }
         const total_size = Prefix.storedTotalSize(ptr);
-        const backing = if (owner) |message| message.allocator() else self.allocatorFor(Meta.domainOf(meta));
+        const bytes = Prefix.basePtr(ptr, alignment)[0..total_size];
+        const backing_alignment = Prefix.backingAlignment(alignment);
 
-        backing.rawFree(
-            Prefix.basePtr(ptr, alignment)[0..total_size],
-            Prefix.backingAlignment(alignment),
-            @returnAddress(),
-        );
-        if (owner) |message| message.releaseIfEmpty();
+        if (owner) |message| {
+            message.allocator().rawFree(bytes, backing_alignment, @returnAddress());
+            message.releaseIfEmpty();
+            return;
+        }
+        const domain = Meta.domainOf(meta);
+        if (domain == Domain.request) if (self.request_heap) |heap| return heap.rawFree(bytes, backing_alignment, @returnAddress());
+        self.allocatorFor(domain).rawFree(bytes, backing_alignment, @returnAddress());
     }
 
     pub fn realloc(

@@ -70,7 +70,17 @@ fn Field(comptime capacity: usize) type {
             const ellipsis = "...";
             const cut = value.len > capacity;
             const kept = if (cut) capacity - ellipsis.len else value.len;
-            for (value[0..kept], self.bytes[0..kept]) |byte, *output| {
+            // Whole blocks of visible ASCII, the common case, are checked
+            // and copied at once; any other block goes byte by byte.
+            const Block = @Vector(16, u8);
+            var index: usize = 0;
+            while (kept - index >= 16) : (index += 16) {
+                const block: Block = value[index..][0..16].*;
+                const visible = (block > @as(Block, @splat(' '))) & (block < @as(Block, @splat(0x7f)));
+                if (!@reduce(std.builtin.ReduceOp.And, visible)) break;
+                self.bytes[index..][0..16].* = value[index..][0..16].*;
+            }
+            for (value[index..kept], self.bytes[index..kept]) |byte, *output| {
                 output.* = if (byte > ' ' and byte < 0x7f) byte else '?';
             }
             if (cut) @memcpy(self.bytes[kept..capacity], ellipsis);
@@ -287,6 +297,29 @@ test "the label drops the query and neutralizes unprintable bytes" {
     try std.testing.expectEqualStrings("/users/42", value.path.slice());
     try std.testing.expectEqualStrings("id?x", value.request_id.slice());
     try std.testing.expectEqual(@as(usize, 0), value.traceparent.len);
+}
+
+test "label values neutralize unprintable bytes in whole blocks and in the tail" {
+    // 16-byte blocks are checked at once: lengths 15, 16 and 17 end before,
+    // at and after a block, and an unprintable byte in a block or in the
+    // tail is replaced either way.
+    for ([_]usize{ 15, 16, 17, 32, 33 }) |length| {
+        var printable: [33]u8 = @splat('a');
+        const clean = Label.init("GET", "/", printable[0..length], null);
+        try std.testing.expectEqualStrings(printable[0..length], clean.request_id.slice());
+        for ([_]usize{ 0, length / 2, length - 1 }) |at| {
+            printable[at] = 0x7f;
+            var expected: [33]u8 = @splat('a');
+            expected[at] = '?';
+            const value = Label.init("GET", "/", printable[0..length], null);
+            try std.testing.expectEqualStrings(expected[0..length], value.request_id.slice());
+            printable[at] = 'a';
+        }
+    }
+    // The boundaries of the visible range: space and DEL are replaced, '!'
+    // and '~' kept, inside a whole block.
+    const edges = Label.init("GET", "/", "! ~\x7f!!!!!!!!!!!!", null);
+    try std.testing.expectEqualStrings("!?~?!!!!!!!!!!!!", edges.request_id.slice());
 }
 
 test "a long label value is cut with an ellipsis" {
