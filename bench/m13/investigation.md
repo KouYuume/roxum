@@ -204,12 +204,9 @@ Two controls can distinguish work shared by the parameterized routes:
   a captured leaf with a constant reply, and a handler returning the capture.
   Trace both allocations and releases: a decoded byte list can become the
   response body, so eliminating its construction can move an allocation into
-  the reply. The [allocation-site comparison](../../docs/performance.md#where-the-extra-allocations-occur)
-  includes separate decoding and validation variants, and an escaped input.
-- The [request ID diagnostic](../../docs/performance.md#request-id-cost-on-the-guarded-build)
-  confirmed one 16-byte `getrandom` call per routing request on the guarded
-  build. To reproduce the comparison, toggle `Generate` and `TrustIncoming`
-  at startup in the same binary. Supply the same valid 32-character
+  the reply. Compare escaped and unescaped inputs separately.
+- To measure the cost of generating request IDs, toggle `Generate` and
+  `TrustIncoming` at startup in the same binary. Supply the same valid 32-character
   `x-request-id` in both runs. Check the ID visible to the handler separately,
   including fresh-ID fallback for missing, invalid and duplicated headers.
   Measure CPU time without tracing and keep the default ID policy for release
