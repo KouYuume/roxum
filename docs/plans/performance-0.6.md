@@ -62,7 +62,7 @@ separately. An interval crossing a margin leaves that metric unresolved.
    with a repeatable benefit and acceptable effects on the other workloads,
    p99 and memory. Reprofile the residual gap before choosing the next change.
 
-## 3. Decide whether to release or resume investigation
+## 3. Decide whether to close the performance phase or resume investigation
 
 If all cells pass, publish the results and scope in [performance status](../performance.md).
 If a cell misses, a profile pointing into Roc is only the start of attribution.
@@ -85,9 +85,11 @@ For each gap proposed for deferral, record the following evidence together:
   Specify which paired workload and budget to rerun when a candidate compiler,
   ABI change or contract-preserving roxum design passes that test.
 
-Close 0.6 with a documented constraint only when every missed target has this
+Close the performance phase with a documented constraint only when every missed target has this
 evidence and reopening test, and the affected correctness checks pass. A noisy
 measurement, an unexplained gap or a viable untested roxum fix keeps the
-investigation open. For either release outcome, publish the accepted changes,
+investigation open. For either performance outcome, publish the accepted changes,
 remaining gaps and reproduction details, and run the normal
 [release verification](../contributing.md#before-pushing).
+
+Before releasing 0.6, also complete the [security, memory safety and code review](hardening-0.6.md).
