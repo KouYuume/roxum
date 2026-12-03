@@ -1,6 +1,18 @@
-# 0.6 HTTP performance findings · 2026-12-01
+# 0.6 HTTP performance findings through December 3, 2026
 
-On December 3 the combined user-space candidate improved saturation throughput over the December 2 build by 6.1–8.8% across four cells. Both two-core workloads pass the throughput target. The one-core throughput targets and all steady p99 targets remain open. The combined-build comparison leaves the separate contributions of the lock and spare slab unresolved. [Native results](../performance.md#06-combined-user-space-candidate) · [Release criteria](performance-0.6.md)
+On December 3, `2d29678` improved saturation throughput by 6.1–8.8%
+over the December 2 build across the four routing and dynamic JSON
+comparisons. Both two-core workloads passed the throughput target against
+axum. Both one-core workloads missed it, and no steady p99 comparison
+established the target. The measurement covered the combined build, so the
+individual effects of the lock and spare slab remain unresolved.
+[Native results](../performance.md#06-combined-user-space-candidate)
+
+After measurement, two timeout corrections changed when the host reads the
+monotonic clock. The timeout and admission checks passed on macOS arm64
+and Linux arm64. The corrected host still needs native comparisons for
+release. The file checks and first-capture prototype results below were
+also collected before those corrections. [Next measurements](#where-to-resume)
 
 ## Native comparisons before the December 2 candidate
 
@@ -373,7 +385,7 @@ Both local arm64 binaries were rebuilt with the same pinned toolchain and
 host build command. Each fresh service copied the identical 64 KiB file
 into its container filesystem before startup. The same six-order design
 compared two labels for the guarded binary with `2d29678`. Each trial
-checked all bytes and headers before and after load, warmed 2,000 requests,
+checked status 200, all 65,536 payload bytes, content length and media type before and after load, warmed 2,000 requests,
 offered 2,000 req/s for three seconds and then served 6,000 requests at
 saturation. CPU is the service cgroup's CPU delta per completed response
 during the fixed-rate run. The p99 includes startup.
@@ -444,7 +456,10 @@ results are under `reports/dec3-offline.r4nFyj/`.
 
 Use `2d29678` as the measured baseline. With axum held fixed, reaching a throughput point ratio of 0.95 requires another 11.4% on one-core routing and 3.8% on one-core dynamic JSON. The release decision uses the paired confidence bounds. The [two-core routing p99 control](../performance.md#two-core-routing-p99-control) lacked precision. File serving needs a separate regression check on hosts with network headroom. The [public API changes](../../CHANGELOG.md#unreleased) require their own compatibility decision before release. Applications that inspect the route after dispatch can use the route returned by `Router.dispatch_with_route!`; middleware replacing a reply now preserves the answering route in logs and metrics.
 
-Two independent native checks can use the archived workloads:
+The two checks below were designed for the measured revision. A release
+comparison must freeze the revised host after the timeout corrections and
+rerun affected cells. The archived configurations still select the original
+candidate.
 
 - **Two-core routing p99.** Repeat just the 146,830 req/s cell on the same
   type of host with the December 2 candidate, `2d29678` and the two identical

@@ -466,10 +466,6 @@ pub const Completion = struct {
 
     request: work_queue.Request,
     action: Action,
-    /// The monotonic time the response was written, when the caller has
-    /// just read it: the loop sets the connection's next deadline from it
-    /// rather than reading the clock again.
-    now: ?u64 = null,
 };
 
 /// What a process's threads share: its connections and their free
@@ -969,11 +965,8 @@ pub const Loop = struct {
         item.lock.lock();
         defer item.lock.unlock();
         if (!item.matchesRequest(completion.request)) return;
-        if (completion.now) |now| {
-            self.now = @max(self.now, now);
-        } else {
-            self.readClock();
-        }
+        // The next timeout starts after the response work and the connection lock wait.
+        self.readClock();
         self.resumeConnection(completion);
     }
 
@@ -2240,8 +2233,11 @@ test "idle read exhaustion preserves notifications pipeline fragments and EOF" {
             try std.testing.expectEqual(@as(c_int, 0), std.c.shutdown(pair[1], std.c.SHUT.WR));
             loop.onEvent(event);
         }
+        const before_completion = try net.monotonicNanoseconds();
         loop.complete(.{ .request = handoff.connections[0].requestIdentity(0), .action = Completion.Action.reuse });
         if (arrival == Arrival.after_completion or arrival == Arrival.fragmented) {
+            const earliest_idle = net.Deadline.fromNow(before_completion, loop.limits.keep_alive_idle_timeout_milliseconds);
+            try std.testing.expect(item.timeout.expires_at_nanoseconds >= earliest_idle.expires_at_nanoseconds);
             try std.testing.expectEqual(Connection.State.reading, item.state);
             try std.testing.expect(handoff.work.injector.pop() == null);
             const split = if (arrival == Arrival.fragmented) 9 else head.len;

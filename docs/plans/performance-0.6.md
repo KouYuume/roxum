@@ -17,16 +17,20 @@ The roxum and axum benchmark apps implement three primary workloads. The
 [runner contract and fixture setup](../../bench/m13/protocol.md#06-workloads)
 describe the requests and pre/post checks. Use the same benchmark sources
 against the released platform and the optimization candidate.
-The [one-core pilot](../performance.md#06-one-core-pilot) records the completed
-routing and JSON trials, the retained path-normalization guard and the file
-network limit. The [two-core pilot](../performance.md#06-two-core-pilot)
-compares the guarded build with axum at saturation and matched load. The [December 2 candidate](../performance.md#06-system-call-and-clock-candidate)
-met the two-core routing p99 and dynamic JSON throughput targets. Its one-core
-dynamic JSON p99 control lacked precision. [File serving](../performance.md#06-file-serving)
-met both targets on the earlier guarded build. The [December 3 comparison](../performance.md#06-combined-user-space-candidate)
-passed both two-core throughput targets. One-core throughput, steady p99
-against axum and the native file-serving regression decision remain open.
-[Local file checks](performance-0.6-findings.md#current-file-service-against-the-december-1-guarded-build) passed response validation at both budgets.
+The [one-core pilot](../performance.md#06-one-core-pilot) established the
+routing and JSON workloads and identified the network limit for file serving.
+The December 1 guarded build met both file targets on a network-capable pair.
+The latest native routing and JSON comparison measured `2d29678` on December 3.
+[File measurements](../performance.md#06-file-serving) · [December 3 results](../performance.md#06-combined-user-space-candidate)
+
+**Next release comparison.** Freeze a commit containing the timeout
+corrections and record its build manifest. Compare routing and dynamic JSON
+at one and two cores, including the two-core throughput cells that passed
+on `2d29678`. Compare the warm file workload at both budgets with verified
+network headroom. Keep the first-capture prototype separate so that the
+effect of the timing changes can be assessed on the corrected host.
+The archived two-core p99 and file configurations still select `2d29678`.
+[Measurement plan and controls](performance-0.6-findings.md#where-to-resume)
 
 | Workload | Observable work to check |
 |---|---|

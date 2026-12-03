@@ -62,7 +62,7 @@ completion. HTTP/2 dispatch additionally carries a stream lease; the connection
 slot stays pinned until every queued/running lease has finished cleanup.
 While a request is dispatched, its handler does not hold the connection lock. A request starts with the shared request heap; its first suspension detaches live allocations into its own heap so the shared heap can serve another request.
 
-A Roc thread looks at the poller before each job while its own queue is empty. While it has jobs of its own waiting it looks once per millisecond or 64 jobs, whichever comes first: a head read in between would queue behind those jobs anyway, and the bounds keep resumed requests and deadlines from waiting behind a long backlog. An idle thread waiting on the poller receives the events in the meantime.
+When no idle thread holds the poller, a Roc thread checks it before each job if its own queue is empty. With a backlog it checks the monotonic clock between jobs and polls once one millisecond or 64 jobs have elapsed since its last poll. A running job can take longer than a millisecond. An idle thread holding the poller receives events in the meantime.
 
 Initialize Roc on one thread before creating the remaining Roc threads. The compiler runtime's lazy process-wide initialization must not race. Fiber switching uses host register-save routines. Socket waits use one-shot poller registration; timeout and readiness compete to resume a wait exactly once. DNS resolution runs on dedicated threads, with the request fiber waiting on a pipe under a deadline.
 

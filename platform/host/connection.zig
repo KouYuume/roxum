@@ -310,9 +310,6 @@ pub const Session = struct {
     /// The monotonic time at which the wall clock's second, as last read,
     /// ends: until then `dateAt` answers from the cache.
     date_fresh_until: u64 = 0,
-    /// When the last buffered response was written, for the loop's next
-    /// deadline; null after a streamed or file response. Set per request.
-    responded_at: ?u64 = null,
     /// The second of the last stream-limit warning; see `warnStreamLimit`.
     stream_limit_warned_second: ?i64 = null,
 
@@ -338,7 +335,6 @@ pub const Session = struct {
         prefetch: Prefetch,
     ) Error!?Outcome {
         self.answered = false;
-        self.responded_at = null;
         if (access_log.enabled()) self.access.reset();
         const first_byte_timeout = if (self.completed_requests == 0)
             self.limits.initial_request_timeout_milliseconds
@@ -542,7 +538,6 @@ pub const Session = struct {
         };
         const write_deadline = net.Deadline.fromNow(now, self.limits.response_write_timeout_milliseconds);
         const date = self.dateAt(now);
-        self.responded_at = now;
         // The head is encoded here and sent (or copied to pending output)
         // before this function returns, so its 32 KiB buffer is allocated
         // only meanwhile: a request waiting on a fiber does not hold one

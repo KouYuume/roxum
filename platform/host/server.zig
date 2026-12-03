@@ -319,7 +319,7 @@ fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.S
         // every job was a system call for every request under load. The
         // bounds keep resumed requests and deadlines from waiting behind a
         // long backlog.
-        if (!work.pollerTaken() and (!work.hasOwn(thread.index) or backlogPollDue(thread))) try pollEvents(Request, thread, false);
+        if (!work.pollerTaken() and (!work.hasOwn(thread.index) or try backlogPollDue(thread))) try pollEvents(Request, thread, false);
         try resumeReady(Request, thread);
         const job = work.next(thread.index) orelse {
             // Nothing queued. Counted idle first, so a job queued after the
@@ -343,19 +343,22 @@ fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.S
     }
 }
 
-/// How long a thread working through its own queue goes without looking at
-/// the poller. Timeouts are in milliseconds, so none is noticed late by more
-/// than the poll before this one already allowed.
+/// Check elapsed time at job boundaries. A running job is not preempted.
 const backlog_poll_nanoseconds: u64 = std.time.ns_per_ms;
 
-/// The most jobs between two looks: a job that never finishes a request,
-/// such as a stream's step, does not read the clock the time bound uses.
+/// Also poll after this many jobs even when they finish within one millisecond.
 const backlog_poll_jobs: u32 = 64;
 
-/// Uses the clock a finished request read last rather than reading it for
-/// every job.
-fn backlogPollDue(thread: anytype) bool {
-    return thread.jobs_since_poll >= backlog_poll_jobs or thread.io.now -| thread.polled_at >= backlog_poll_nanoseconds;
+fn backlogPollDue(thread: anytype) !bool {
+    if (thread.jobs_since_poll >= backlog_poll_jobs) return true;
+    const now = try net.monotonicNanoseconds();
+    return now -| thread.polled_at >= backlog_poll_nanoseconds;
+}
+
+test "backlog polling observes elapsed time even without a completed request" {
+    const now = try net.monotonicNanoseconds();
+    const thread = .{ .jobs_since_poll = @as(u32, 1), .polled_at = now - backlog_poll_nanoseconds, .io = .{ .now = now - backlog_poll_nanoseconds } };
+    try std.testing.expect(try backlogPollDue(thread));
 }
 
 /// Runs a job a Roc thread took: a stream's next step, or a new request on
@@ -1450,7 +1453,7 @@ fn RequestFiber(comptime Environment: type) type {
                 event_loop.Completion.Action.reuse
             else
                 event_loop.Completion.Action.close;
-            self.thread.io.complete(.{ .request = self.dispatch, .action = action, .now = session.responded_at });
+            self.thread.io.complete(.{ .request = self.dispatch, .action = action });
         }
     };
 }

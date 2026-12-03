@@ -1,9 +1,19 @@
 # Performance status
 
-roxum aims for throughput and latency comparable to axum under equal resources
-and equivalent work. It does not reach that yet. This page records where it
-stands, how that was measured, and what is known about the gap. Measurements are
-not repeated for every change; the date and revision of each result are given.
+The 0.6 target compares HTTP/1.1 saturation throughput and steady-state p99
+with axum under equal CPU and memory budgets. The latest native measurements
+cover commit `2d29678` on December 3. At two physical cores, routing and
+dynamic JSON met the throughput target. At one core both missed it. None of
+the four comparisons established the p99 target. The host has since changed
+how it times HTTP/1 completion and polls between queued jobs. Its native
+throughput, p99 and resource costs remain unmeasured.
+
+The first-capture router prototype remains separate. On local arm64 Linux
+it saved one allocation per parameterized request in the tested routes.
+Peak live request-heap storage fell from 512 to 416 bytes on standard
+routing and stayed at 896 bytes on dynamic JSON. The identical-binary
+controls were too variable to decide whole-service peak memory or
+throughput. [Local prototype results](plans/performance-0.6-findings.md#first-capture-prototype-under-repeated-http-load)
 
 ## 0.6 combined user-space candidate
 
@@ -36,6 +46,11 @@ workloads. Both one-core workloads remain below that target. No cell
 establishes the steady p99 target against axum. Against the previous build,
 all four cells pass the CPU and memory regression limits. Three also pass
 the p99 limit. Two-core routing p99 remains unresolved.
+
+These figures apply to `2d29678`. After this measurement, the host began
+reading the monotonic clock again at HTTP/1 completion and at backlogged job
+boundaries to enforce the configured timeouts. The performance impact of
+those changes has not been measured on the comparison hosts.
 
 ### Two-core routing p99 control
 
