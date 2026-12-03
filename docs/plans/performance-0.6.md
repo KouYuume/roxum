@@ -23,8 +23,10 @@ network limit. The [two-core pilot](../performance.md#06-two-core-pilot)
 compares the guarded build with axum at saturation and matched load. The [December 2 candidate](../performance.md#06-system-call-and-clock-candidate)
 met the two-core routing p99 and dynamic JSON throughput targets. Its one-core
 dynamic JSON p99 control lacked precision. [File serving](../performance.md#06-file-serving)
-met both targets on the earlier guarded build. The [next comparison](../../bench/m13/remote.md#combined-user-space-candidate)
-measures the combined user-space changes against the December 2 candidate and axum.
+met both targets on the earlier guarded build. The [December 3 comparison](../performance.md#06-combined-user-space-candidate)
+passed both two-core throughput targets. One-core throughput, steady p99
+against axum and the native file-serving regression decision remain open.
+[Local file checks](performance-0.6-findings.md#current-file-service-against-the-december-1-guarded-build) passed response validation at both budgets.
 
 | Workload | Observable work to check |
 |---|---|

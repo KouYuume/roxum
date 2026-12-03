@@ -5,6 +5,66 @@ and equivalent work. It does not reach that yet. This page records where it
 stands, how that was measured, and what is known about the gap. Measurements are
 not repeated for every change; the date and revision of each result are given.
 
+## 0.6 combined user-space candidate
+
+On December 3 the committed candidate `2d29678` ran against the rebuilt
+December 2 candidate and two identical axum labels. Eight rotating blocks put
+each label in every position twice, at saturation and at the same four frozen
+arrival rates as the [December 2 comparison](#06-system-call-and-clock-candidate).
+All 256 primary trials passed. All four generator capacity checks passed in
+32 additional trials. These results cover HTTP/1.1 routing and dynamic JSON
+on native x86-64 Linux, with 64 connections and a 4 GiB service budget.
+Intervals below are paired 95% intervals across blocks.
+[Protocol](../bench/m13/remote.md#combined-user-space-candidate)
+
+| Cores and workload | Candidate req/s (median) | Throughput new/previous | Throughput new/axum | Steady p99 new/axum |
+|---|---:|---:|---:|---:|
+| 1, routing | 157,485 | 1.077 [1.069, 1.084] | 0.853 [0.845, 0.861] | 1.177 [1.138, 1.217] |
+| 1, dynamic-json | 142,503 | 1.061 [1.053, 1.070] | 0.915 [0.904, 0.925] | 1.071 [1.050, 1.093] |
+| 2, routing | 268,988 | 1.088 [1.080, 1.095] | 1.013 [1.000, 1.026] | 1.100 [1.026, 1.179] |
+| 2, dynamic-json | 247,367 | 1.063 [1.056, 1.071] | 1.082 [1.062, 1.103] | 1.047 [1.009, 1.086] |
+
+| Cores and workload | Steady p99 new/previous | CPU/response new/previous | Peak MiB new − previous |
+|---|---:|---:|---:|
+| 1, routing | 0.953 [0.928, 0.979] | 0.942 [0.935, 0.949] | -0.170 [-0.199, -0.142] |
+| 1, dynamic-json | 0.950 [0.933, 0.968] | 0.948 [0.939, 0.957] | -0.177 [-0.262, -0.093] |
+| 2, routing | 1.010 [0.934, 1.092] | 0.961 [0.950, 0.973] | -1.126 [-1.943, -0.310] |
+| 2, dynamic-json | 0.991 [0.966, 1.018] | 0.958 [0.949, 0.968] | -0.886 [-1.549, -0.224] |
+
+The lower throughput bound exceeds 0.95 against axum on both two-core
+workloads. Both one-core workloads remain below that target. No cell
+establishes the steady p99 target against axum. Against the previous build,
+all four cells pass the CPU and memory regression limits. Three also pass
+the p99 limit. Two-core routing p99 remains unresolved.
+
+### Two-core routing p99 control
+
+At 146,830 req/s, the identical axum labels gave a steady p99 ratio of
+1.009 [0.960, 1.061], outside the required [0.95, 1.05] interval. In block
+order, the eight control/axum ratios were 0.991, 0.956, 1.134, 0.953,
+1.024, 1.018, 1.054 and 0.960. The largest contrast occurred in block 3
+with axum first and the control second (2.296 and 2.604 ms). Block 7
+repeated that order with a ratio of 1.054. Both blocks with the control
+first and axum last gave ratios near 0.96. Two observations per ordering
+cannot isolate an order effect.
+
+In block 3, CPU/response was 8.14 and 8.39 µs respectively. Median sampled
+utilization averaged over the six generator CPUs was 30.9% and 29.1%. Across all
+16 axum trials the generator recorded zero TCP retransmissions and the
+server cgroup recorded zero throttle events. There were no recorded ENA
+allowance events or generator interface drops/errors in the cell. All
+32 trials delivered the offered load with 64 startup connections and zero
+steady reconnects. The saved traces contain sorted corrected durations for each
+phase. They cannot locate an individual slow response in the CPU sampling
+timeline. The cause of the tail variation remains open.
+All eight blocks contribute to the result.
+
+At the one-core fixed routing rate the median user CPU/response was
+3.06 µs for the candidate and 1.97 µs for axum. System CPU was 3.44 and
+3.51 µs respectively. These counters include startup. The [local 64 KiB file checks](plans/performance-0.6-findings.md#current-file-service-against-the-december-1-guarded-build) verified response contents. Their timing controls lacked precision. The native file regression decision remains open.
+The raw trials, phase traces, build manifests and summary are archived in
+`reports/dec3-native.FdNX2X/`.
+
 ## 0.6 one-core pilot
 
 On 2026-11-26 the v0.5.0 platform and the benchmark apps at `bc4b505`

@@ -1,6 +1,6 @@
 # 0.6 HTTP performance findings · 2026-12-01
 
-The December 2 native candidate reached throughput ratios against axum of 0.790 and 0.856 for routing and dynamic JSON on one core, and 0.943 and 1.020 on two cores. Two-core dynamic JSON passed the throughput target and two-core routing passed the p99 target. The one-core dynamic JSON p99 control lacked precision. The 64 KiB file targets passed on the earlier guarded build. The subsequent user-space changes await native comparison. Current evidence leaves the investigation open. [Native results](../performance.md#06-system-call-and-clock-candidate) · [Release criteria](performance-0.6.md)
+On December 3 the combined user-space candidate improved saturation throughput over the December 2 build by 6.1–8.8% across four cells. Both two-core workloads pass the throughput target. The one-core throughput targets and all steady p99 targets remain open. The combined-build comparison leaves the separate contributions of the lock and spare slab unresolved. [Native results](../performance.md#06-combined-user-space-candidate) · [Release criteria](performance-0.6.md)
 
 ## Native comparisons before the December 2 candidate
 
@@ -188,9 +188,9 @@ The scheduling-and-locks row includes the event loop's timer tick, which Callgri
 
 The local VM was too loaded to time these changes, so no throughput result is claimed. Both full check suites passed on the changed tree (macOS 666 jobs, Linux arm64 663 jobs).
 
-### What remains
+### Residual cost at this stage
 
-Per routing request, roxum still runs about 9,000 more user-space instructions than axum. The largest groups:
+Before the December 2 follow-up, roxum ran about 9,000 more user-space instructions than axum. The largest groups:
 
 | Group | roxum | Notes |
 |---|---:|---|
@@ -217,7 +217,7 @@ These changes continue the user-space work above. The working notes describe 556
 
 Three attempts were not kept: a per-thread request slot, which did not reduce the count; a flat `Reply` representation, which increased it; and changes to the public `HeaderName` and `HeaderValue` types, whose gain was small. Finding the allocation context from `RocHost.env` instead of the stack pointer was not attempted: generated Roc code calls the exported `roc_alloc` and `roc_dealloc`, which receive no host pointer, so it would bypass few calls.
 
-The lock change could not be resolved by instruction counts. Two runs each of the tree with the new lock and of the same tree with `Lock` aliased to the mutex differed by less than the variation between runs of one binary (up to about 800 instructions, from the timer tick). In the mutex build Callgrind attributed the event loop's code to `pthread_mutex_unlock`, so function rows cannot be compared either. Routing totals were 19,813 and 20,648 with the lock and 19,844 and 19,864 with the mutex. The direction is unresolved. The next native experiment tests the combined candidate. Independent lock adoption would require a contention comparison including CPU cost and waiting time on the relevant OS. See `reports/dec2-{lock,mutex}-instr-*.json`.
+The lock change could not be resolved by instruction counts. Two runs each of the tree with the new lock and of the same tree with `Lock` aliased to the mutex differed by less than the variation between runs of one binary (up to about 800 instructions, from the timer tick). In the mutex build Callgrind attributed the event loop's code to `pthread_mutex_unlock`, so function rows cannot be compared either. Routing totals were 19,813 and 20,648 with the lock and 19,844 and 19,864 with the mutex. The direction is unresolved. The December 3 native experiment tested the combined candidate. Independent lock adoption would require a contention comparison including CPU cost and waiting time on the relevant OS. See `reports/dec2-{lock,mutex}-instr-*.json`.
 
 After all of the changes, two runs gave the following counts (`reports/dec2-ab-instr-*.json`):
 
@@ -226,10 +226,244 @@ After all of the changes, two runs gave the following counts (`reports/dec2-ab-i
 | Plaintext | 13,988 / 13,979 | 16,455 / 16,453 | 4,064 | 3,057 | 1,735 | 1,648 |
 | Routing | 16,690 / 16,680 | 19,294 / 19,271 | 5,711 | 3,080 | 2,376 | 1,691 |
 
-Rows other than scheduling and locks agreed within 30 instructions between runs. None of these changes has been timed: the local VM cannot qualify throughput, and the native measurement is still to be scheduled. On the changed tree the Linux arm64 suite passed all 663 jobs. The macOS suite passed 664 of 665; the remaining job failed only because the integration manifest's platform source digest had not been refreshed, and passed after the refresh. Earlier Linux listen-options failures at 255 or 256 threads included an exit before port publication and a shutdown timeout. The cause is unresolved. Three standalone passes and a subsequent full pass establish intermittency. On December 3 a Linux arm64 container pinned to four vCPUs ran four CPU burners. Six blocks alternated the candidate and the same sources with `Lock = Mutex` for dev and speed builds at 255 and 256 threads. All 48 startup, HTTP and shutdown checks passed (24 per lock). CPU load alone did not reproduce either failure in this run. The suite runs this high-thread-count test in its exclusive lane. Failure reports retain the configured count and server stderr.
+Rows other than scheduling and locks agreed within 30 instructions between runs. The December 3 native comparison timed the combined build. On the changed tree the Linux arm64 suite passed all 663 jobs. The macOS suite passed 664 of 665; the remaining job failed only because the integration manifest's platform source digest had not been refreshed, and passed after the refresh. Earlier Linux listen-options failures at 255 or 256 threads included an exit before port publication and a shutdown timeout. The cause is unresolved. Three standalone passes and a subsequent full pass establish intermittency. On December 3 a Linux arm64 container pinned to four vCPUs ran four CPU burners. Six blocks alternated the candidate and the same sources with `Lock = Mutex` for dev and speed builds at 255 and 256 threads. All 48 startup, HTTP and shutdown checks passed (24 per lock). CPU load alone did not reproduce either failure in this run. The suite runs this high-thread-count test in its exclusive lane. Failure reports retain the configured count and server stderr.
+
+## December 3 local CPU and lock diagnostics
+
+Two arm64 Linux Callgrind repetitions used the committed candidate built with
+Roc 0.1.0-RC2 and Zig 0.17.1. Each used one vCPU, 64 connections and the
+difference between 12,000 and 2,000 requests. The comparison used the archived
+arm64 axum build with the matching workload and lockfile. An earlier attempt
+with an older local axum binary failed the dynamic JSON middleware header
+check. Both complete repetitions with the matching build passed the response
+checks.
+
+| Workload | Candidate instructions/response | axum instructions/response |
+|---|---:|---:|
+| Routing | 18,722 / 18,797 | 14,718 / 14,923 |
+| Dynamic JSON | 23,491 / 23,620 | 22,523 / 22,658 |
+
+On routing the generated Roc category accounted for 5,711 instructions in
+both runs. One generated function used 1,515 self instructions per response.
+The HTTP/1 parser category used about 3,092 and the bridge about 1,700.
+The same generated function used 2,735 on dynamic JSON.
+
+### The cost of a single path capture
+
+Three diagnostic apps at `2d29678` served the same request
+(`GET /r57/items/42`) and body (`42`) with 100 item routes. Only the selected
+leaf and handler varied. A second probe for `/r57/items/73` returned 404,
+`42`, and `73` respectively, confirming that each app exercised the intended
+path. Two Callgrind repetitions and a separate slab-counting build gave:
+
+| Selected route and reply | Instructions/response excluding scheduling and locks | Generated Roc instructions | Request slab allocations/response |
+|---|---:|---:|---:|
+| Literal leaf, constant reply | 15,433 / 15,434 | 5,279 | 4 |
+| Captured leaf, constant reply | 16,702 / 16,702 | 5,703 | 6 |
+| Captured leaf, reply with its value | 16,710 / 16,709 | 5,711 | 6 |
+
+The captured route with a constant reply added about 1,270 instructions and
+two slots relative to the literal leaf. Reading the captured value into the
+reply added about eight instructions and used the same number of slots.
+The hottest generated function had a different symbol in each build, with
+1,268, 1,506 and 1,515 self instructions respectively. These are rankings
+within each binary. The comparison includes lookup, validation and parameter
+construction together. The uninstrumented eight-block CPU interval for
+capture/literal was 0.969–1.114 and the identical-binary control was
+0.981–1.109. The CPU difference was unresolved.
+
+A separate router prototype stores the first raw capture directly, creates
+a list on the second capture, and still builds the handler's named parameters
+after method selection and validation. All 155 existing Router checks and
+three additional checks for two captures, a third catch-all capture and
+rejection of an invalid later capture passed, as did the 15 HTTP path checks.
+
+| Workload | Instructions/response excluding scheduling and locks, previous → prototype | Slab allocations/response | CPU/response ratio (95% interval) | Throughput ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Routing | 16,707 → 15,870; 16,707 → 15,869 | 6 → 5 | 0.968 [0.931, 1.006] | 1.016 [0.978, 1.055] |
+| Dynamic JSON | 21,372 → 20,574; 21,371 → 20,575 | 9 → 8 | 0.998 [0.952, 1.045] | 0.978 [0.922, 1.038] |
+
+Each slot count repeated on six HTTP requests. On plaintext with no capture,
+the two instruction subtotals changed from 14,013 to 13,995 and 13,994.
+The prototype comparison used eight rotating blocks per workload, with
+identical copies of each binary as timing controls. All 64 trials passed.
+Routing's unchanged-binary throughput interval alone spanned 0.872–1.026.
+The slot and instruction savings reproduce. The timing intervals leave
+throughput and CPU gains unresolved on both workloads. Keep the patch as
+a diagnostic candidate pending native timing and regression checks for tails,
+memory and other routes. The protocol, three-way comparison, raw trials,
+patched source diff and test records are in `reports/dec3-capture.E5OBla/`.
+
+A second local Linux arm64 fixture returned the captured values in order as
+JSON. Both binaries gave the same status, body, content type and Allow header
+on 22 HTTP cases, including long captures, invalid later captures and a method
+mismatch. The router oracle fuzz run on the prototype passed with 9,989
+accepted inputs out of 10,000 attempts.
+
+| Captures over four path segments | Slab allocations/response, baseline → prototype | Total instruction delta/response, runs 1 / 2 | Delta excluding scheduling and locks, runs 1 / 2 |
+|---|---:|---:|---:|
+| None | 4 → 4 | −252 / −151 | −157 / −157 |
+| One ordinary | 7 → 6 | −953 / −950 | −933 / −933 |
+| Two ordinary | 8 → 7 | −892 / −893 | −870 / −871 |
+| Three ordinary | 10 → 9 | −836 / −785 | −828 / −828 |
+| Four ordinary | 11 → 10 | −823 / −812 | −803 / −803 |
+| One catch-all | 9 → 8 | −806 / −803 | −790 / −790 |
+| Two ordinary plus a catch-all | 11 → 10 | −847 / −861 | −855 / −855 |
+
+Each delta compares the prototype with the baseline on the same path. Each
+Callgrind estimate subtracts a 2,000-request run from a 12,000-request run
+and divides by 10,000. The separate allocation counts repeated on six
+requests per shape. Creating the list on the second capture retained the
+one-allocation saving on all tested multi-capture routes. This experiment
+did not measure latency or peak memory. The fixture, binary hashes, raw
+profiles and contract results are in `reports/dec3-multicap.dbegra/`.
+
+### First-capture prototype under repeated HTTP load
+
+Six blocks rotated the current server, an identical current control and the
+prototype through all six possible orders. Each trial used a fresh 4 GiB
+Linux arm64 service cgroup with one or two vCPUs. The generator used four
+other vCPUs in the same VM. After 2,000 warmup responses, 64 connections
+offered 20,000 req/s for routing and JSON or 2,000 req/s for file serving
+for three seconds. A saturation run followed. The 64 KiB fixture was on a
+bind mount. The memory column records the cgroup lifetime peak immediately
+after the fixed-rate phase. Intervals use six paired block differences.
+
+| Workload | vCPUs | Median peak MiB, current / prototype | Peak difference MiB, prototype − current (95% interval) | Identical-current difference (95% interval) |
+|---|---:|---:|---:|---:|
+| routing | 1 | 9.21 / 9.22 | 0.23 [-1.31, 1.78] | 0.35 [-0.53, 1.23] |
+| routing | 2 | 13.64 / 14.54 | 0.39 [-1.17, 1.94] | 0.01 [-1.17, 1.20] |
+| dynamic-json | 1 | 10.12 / 9.34 | -0.54 [-2.25, 1.17] | -0.67 [-1.58, 0.25] |
+| dynamic-json | 2 | 13.84 / 13.71 | -0.35 [-1.93, 1.24] | 0.41 [-1.71, 2.53] |
+| file-64k | 1 | 80.68 / 83.06 | 2.23 [-11.38, 15.83] | -4.17 [-18.80, 10.46] |
+| file-64k | 2 | 85.07 / 90.32 | -0.01 [-7.12, 7.11] | -8.52 [-25.74, 8.71] |
+
+All 108 trials passed HTTP checks before and after loading, including the
+complete file contents. Warmup and measurement byte totals matched in every
+trial. One two-vCPU dynamic JSON control delivered 98.86% of the fixed
+rate. All trials remain in the table. Every identical-binary memory interval
+extended beyond ±1 MiB. Every saturation throughput control interval also
+extended beyond ±5%. Whole-service memory and throughput remain unresolved.
+The three-second latency samples include connection startup.
+
+A separate diagnostic read the request allocator's peak live bytes at
+request reset, immediately before detaching a heap and before releasing
+the detached heap. For each serial request the largest of those readings
+covers suspension on the file path. Measuring reset alone gave zero there.
+Six requests per path and binary gave identical readings on all repetitions.
+
+| Request-heap peak, bytes | Current | Prototype |
+|---|---:|---:|
+| Standard routing | 512 | 416 |
+| Standard dynamic JSON | 896 | 896 |
+| Standard 64 KiB file | 704 | 704 |
+| JSON array of zero through four ordinary captures | 512 / 576 / 640 / 768 / 896 | 512 / 576 / 640 / 768 / 896 |
+| Catch-all alone / two ordinary plus catch-all | 576 / 768 | 576 / 768 |
+| Three ordinary captures with a 22–25 / 128 / 1,024-byte middle capture | 896 / 1,792 / 4,825 | 896 / 1,792 / 4,825 |
+
+The prototype reduced the peak by 96 bytes on the standard routing handler.
+On the other 15 paths the peak stayed the same, including dynamic JSON,
+where the earlier allocation count decreased by one. These counters cover
+live request-heap storage. Host buffers, filesystem cache and the rest of
+the service contribute separately to the cgroup peak.
+
+### Current file service against the December 1 guarded build
+
+Both local arm64 binaries were rebuilt with the same pinned toolchain and
+host build command. Each fresh service copied the identical 64 KiB file
+into its container filesystem before startup. The same six-order design
+compared two labels for the guarded binary with `2d29678`. Each trial
+checked all bytes and headers before and after load, warmed 2,000 requests,
+offered 2,000 req/s for three seconds and then served 6,000 requests at
+saturation. CPU is the service cgroup's CPU delta per completed response
+during the fixed-rate run. The p99 includes startup.
+
+| vCPUs | Median saturation req/s, guard / current | Current/guard throughput | Current/guard p99 | Current/guard CPU | Peak difference MiB, current − guard |
+|---|---:|---:|---:|---:|---:|
+| 1 | 22,373 / 24,562 | 1.081 [0.865, 1.350] | 1.017 [0.517, 1.997] | 0.933 [0.852, 1.021] | 5.480 [-9.910, 20.871] |
+| 2 | 35,485 / 33,519 | 1.015 [0.809, 1.272] | 0.648 [0.231, 1.824] | 0.964 [0.912, 1.019] | 1.447 [-13.086, 15.979] |
+
+All 36 trials passed response and payload checks. One two-vCPU guard trial
+delivered 97.85% of the fixed rate. All six blocks contribute to each
+interval. The identical-guard throughput intervals were 0.92–1.29 and
+0.87–1.24. The p99 and memory controls also missed their precision margins
+at both budgets. Even the narrower one-vCPU CPU control had a lower bound
+of 0.9497. These results establish file correctness in the local workloads.
+A performance regression remains possible at either budget. The binaries,
+hashes, raw records and analysis are in `reports/dec3-regression.Aa9yeF/`.
+
+A separate file soak sampled cgroup memory every 100 ms with one process
+group per build and budget. Each service handled six bursts of 6,000 file
+responses after warmup and a fixed-rate load, with two seconds idle after
+each burst. At the largest sampled current memory in each run, anonymous
+memory accounted for 68–83 MiB and file memory for about 2.8 MiB. Idle
+current memory after the first and sixth bursts was 86.57 → 86.59 MiB
+on one vCPU and 73.00 → 64.31 MiB on two for the December 3 build. The
+guarded build gave 78.86 → 78.85 and 52.98 → 35.93 MiB. These four short
+runs did not show sustained growth between those endpoints. They do not
+identify the allocator behind anonymous memory or establish a long-run
+bound. Samples and load results are under `soak/` in the same directory.
+
+### Contention during HTTP requests
+
+Uninstrumented runs compared the candidate, a build with only `Lock = Mutex`,
+and the matching axum binary in six rotating blocks. Each trial warmed 30,000
+requests and measured 240,000 with 64 connections. The server was pinned to
+one or two vCPUs and oha to four other vCPUs on the same arm64 Linux VM.
+CPU is process-tree user plus system time per completed response.
+
+| vCPUs and workload | Median CPU µs/response, lock / mutex / axum | Lock/mutex CPU ratio (95% interval) | Lock/mutex throughput ratio (95% interval) |
+|---|---:|---:|---:|
+| 1, routing | 7.15 / 7.13 / 7.54 | 1.036 [0.913, 1.176] | 0.959 [0.844, 1.091] |
+| 1, dynamic JSON | 7.77 / 7.90 / 9.58 | 0.966 [0.876, 1.067] | 1.048 [0.959, 1.147] |
+| 2, routing | 9.83 / 10.35 / 10.25 | 0.951 [0.900, 1.005] | 1.052 [0.977, 1.133] |
+| 2, dynamic JSON | 12.21 / 11.02 / 11.65 | 1.072 [0.982, 1.169] | 0.941 [0.844, 1.048] |
+
+A separate diagnostic build counted the first failed atomic acquisition on
+each blocking lock call and timed its subsequent slow path. Each thread kept
+its own counters. Three runs per cell covered 720,000 measured responses.
+On one vCPU, every blocking call acquired its lock on the first attempt
+for both workloads. The connection scans separately recorded five failed
+nonblocking attempts on routing and ten on dynamic JSON.
+
+| Two-vCPU workload | Connection slow / blocking calls | Job queue slow / blocking calls | ID pool slow / blocking calls | Summed slow-path ns/response, connection / queue / ID pool |
+|---|---:|---:|---:|---:|
+| Routing | 60 / 2,160,384 | 2,421 / 1,484,337 | 7,046 / 720,000 | 0.25 / 2.08 / 22.47 |
+| Dynamic JSON | 53 / 2,160,384 | 2,096 / 1,478,166 | 6,155 / 720,000 | 0.52 / 2.11 / 31.51 |
+
+The ID pool accounted for most observed slow-path time on two vCPUs.
+Summed elapsed time can overlap across threads and includes clock-read and
+scheduling costs. The probes also perturb the critical sections. All 84
+HTTP trials passed response checks. The uninstrumented intervals include
+1 in every cell, leaving the independent lock benefit unresolved. This
+evidence gives little reason to prioritize blocking contention for the
+one-core routing gap. Investigation scripts, binary hashes and per-trial
+results are under `reports/dec3-offline.r4nFyj/`.
 
 ## Where to resume
 
-Use the December 2 candidate as the immediate baseline. With axum held fixed, reaching a throughput point ratio of 0.95 requires another 20.3% on one-core routing, 11.0% on one-core dynamic JSON and 0.7% on two-core routing. Two-core dynamic JSON already passed the throughput target. The release decision uses the paired confidence bounds. Two-core routing memory and two-core dynamic JSON p99 against the December 2 baseline remain unresolved. One-core dynamic JSON p99 against axum also lacked control precision.
+Use `2d29678` as the measured baseline. With axum held fixed, reaching a throughput point ratio of 0.95 requires another 11.4% on one-core routing and 3.8% on one-core dynamic JSON. The release decision uses the paired confidence bounds. The [two-core routing p99 control](../performance.md#two-core-routing-p99-control) lacked precision. File serving needs a separate regression check on hosts with network headroom. The [public API changes](../../CHANGELOG.md#unreleased) require their own compatibility decision before release. Applications that inspect the route after dispatch can use the route returned by `Router.dispatch_with_route!`; middleware replacing a reply now preserves the answering route in logs and metrics.
 
-The [next native experiment](../../bench/m13/remote.md#combined-user-space-candidate) compares both roxum builds at saturation and at fixed load. A passing aggregate result leaves the independent contributions of the lock and spare slab open. File serving needs a separate regression check on hosts with network headroom. The [public API changes](../../CHANGELOG.md#unreleased) require their own compatibility decision before release. Applications that inspect the route after dispatch can use the route returned by `Router.dispatch_with_route!`; middleware replacing a reply now preserves the answering route in logs and metrics.
+Two independent native checks can use the archived workloads:
+
+- **Two-core routing p99.** Repeat just the 146,830 req/s cell on the same
+  type of host with the December 2 candidate, `2d29678` and the two identical
+  axum labels. Sixteen rotating blocks give 64 trials. If the previous
+  control's mean and standard deviation of log ratios both persisted, the
+  projected 95% interval would be 0.978–1.042. Analyze the new blocks
+  independently and retain the existing precision gates.
+- **Warm file regression.** Compare the guarded December 1 sources with
+  `2d29678` and the two axum labels on a pair with verified network headroom.
+  Eight rotating blocks per cell give 128 primary trials across one and two
+  cores, saturation and the original fixed rates of 14,733 and 19,324 req/s.
+  Check bytes, generator capacity, CPU/response, peak memory, throughput and
+  steady p99. Capacity checks are additional to the 128 trials.
+
+The five proposed measurement configurations, trial orders, offline checks
+and phase-trace wrapper are in `reports/dec3-regression.Aa9yeF/future/`.
+Replaying the file traces from December 1 (36 trials) and the two-core
+routing traces from December 3 (32 trials) reproduced the response counts
+and whole-run p99. Neither proposed job has been launched. The independent
+prototype is archived as `inline.bundle` in the parent directory. Fetching
+its commit `e666491` into a checkout of `2d29678` reproduced the measured
+Router patch byte for byte.
