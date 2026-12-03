@@ -97,6 +97,7 @@ pub fn ParserWithCapacity(comptime max_headers: usize) type {
                     State.target => self.consumeTargetRun(bytes, &index),
                     State.version => self.consumeVersionRun(bytes, &index),
                     State.header_name => self.consumeHeaderNameRun(bytes, &index),
+                    State.header_line_start => self.consumeHeaderLines(bytes, &index),
                     State.header_value => self.consumeHeaderValueVector(
                         bytes,
                         &index,
@@ -104,7 +105,6 @@ pub fn ParserWithCapacity(comptime max_headers: usize) type {
                     State.leading_line_lf,
                     State.target_start,
                     State.request_line_lf,
-                    State.header_line_start,
                     State.header_value_leading_ows,
                     State.header_line_lf,
                     State.head_end_lf,
@@ -223,6 +223,94 @@ pub fn ParserWithCapacity(comptime max_headers: usize) type {
                 if (index.* == bytes.len) break;
                 if (self.consumeSingleWith(bytes, index, consumeHeaderName)) |parse_error| return parse_error;
             }
+            return null;
+        }
+
+        /// Takes each header line that is whole in `bytes` in one step: the
+        /// line is checked first, then the framing tracker gets the same calls
+        /// in the same order as from the states for its bytes. A line that is
+        /// incomplete or not `token ":" field-value CRLF` with plain bytes is
+        /// left to those states unchanged, so the result, errors included,
+        /// does not depend on which path a line takes.
+        fn consumeHeaderLines(self: *Self, bytes: []const u8, index: *usize) ?ParseError {
+            while (self.state == State.header_line_start) {
+                const rest = self.offsetBudget(bytes, index.*);
+                const line = plainHeaderLine(rest) orelse break;
+                if (self.takeHeaderLine(rest, line)) |parse_error| return parse_error;
+                self.skipAccepted(index, line.cr + "\r\n".len);
+            }
+            if (self.state != State.header_line_start or index.* == bytes.len) return null;
+            return self.consumeSingle(bytes, index);
+        }
+
+        const PlainHeaderLine = struct {
+            name_length: usize,
+            /// The index of the CR that ends the line.
+            cr: usize,
+        };
+
+        /// The shape of a header line at the start of `bytes`, or null when
+        /// the line is incomplete or has any byte the states would treat
+        /// specially. Reads only.
+        fn plainHeaderLine(bytes: []const u8) ?PlainHeaderLine {
+            const name_length = syntax.tokenRun(bytes);
+            if (name_length == 0 or name_length == bytes.len or bytes[name_length] != ':') return null;
+            const value_start = name_length + 1;
+            const cr = value_start + syntax.fieldValueRun(bytes[value_start..]);
+            if (bytes.len - cr < 2 or bytes[cr] != '\r' or bytes[cr + 1] != '\n') return null;
+            return .{ .name_length = name_length, .cr = cr };
+        }
+
+        /// Records a line `plainHeaderLine` accepted, as `consumeHeaderLineStart`,
+        /// `consumeHeaderName`, the value states and `header_line_lf` would
+        /// byte by byte.
+        fn takeHeaderLine(self: *Self, bytes: []const u8, line: PlainHeaderLine) ?ParseError {
+            const name = bytes[0..line.name_length];
+            self.header_name_start = self.offset;
+            self.header_name_length = @intCast(name.len);
+            self.message_framing.startHeader(name[0]);
+            self.message_framing.consumeHeaderNameRun(name[1..]);
+            if (self.message_framing.finishHeaderName()) |parse_error| return parse_error;
+
+            const value = bytes[line.name_length + 1 .. line.cr];
+            const value_offset = self.offset + @as(u32, @intCast(line.name_length + 1));
+            // Leading OWS and the first value byte each go to the tracker,
+            // as in `header_value_leading_ows`; only the headers it reads
+            // need them.
+            const scalar = self.message_framing.needsScalarValue();
+            var first: usize = 0;
+            while (first < value.len) {
+                const byte = value[first];
+                if (scalar) {
+                    if (self.message_framing.consumeValue(byte)) |parse_error| return parse_error;
+                }
+                if (!syntax.isOptionalWhitespace(byte)) break;
+                first += 1;
+            }
+            if (first == value.len) {
+                const cr_offset = value_offset + @as(u32, @intCast(value.len));
+                if (self.prepareHeader(cr_offset, cr_offset)) |parse_error| return parse_error;
+            } else {
+                // The rest of the value reaches the tracker only for the
+                // headers it reads, as in the scalar value loop.
+                if (scalar) {
+                    var at = first + 1;
+                    while (at < value.len) {
+                        at += self.message_framing.consumeValueRun(value[at..]);
+                        if (at == value.len) break;
+                        if (self.message_framing.consumeValue(value[at])) |parse_error| return parse_error;
+                        at += 1;
+                    }
+                }
+                const last = syntax.lastNonWhitespace(value).?;
+                if (self.prepareHeader(
+                    value_offset + @as(u32, @intCast(first)),
+                    value_offset + @as(u32, @intCast(last + 1)),
+                )) |parse_error| return parse_error;
+            }
+            self.parsed_headers[self.parsed_header_count] = self.pending_header;
+            self.parsed_header_count += 1;
+            self.state = State.header_line_start;
             return null;
         }
 

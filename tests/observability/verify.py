@@ -5,8 +5,9 @@ Each response writes one JSON line on stderr, the ones the host answers
 without running the app included:
 
 - the app's answers name their route pattern (a nested one in full, the
-  custom fallback as `fallback`), status, body bytes (none for HEAD, every
-  chunk of a stream), and queue wait
+  custom fallback as `fallback`, one a route's layer replaced after its
+  handler), status, body bytes (none for HEAD, every chunk of a stream), and
+  queue wait
 - a 405, a malformed request (400), a crash (500), and a request refused
   after waiting past the queue timeout (503) name their outcome
 - the path is written without its query, only with `JsonLinesWithPath`
@@ -164,6 +165,7 @@ def with_path(executable, directory):
     check("fallback", server.request("GET", "/nowhere"), (404, b"fallback\n"))
     check("405", server.request("POST", "/users/42")[0], 405)
     check("stream", server.request("GET", "/stream"), (200, b"abcabc"))
+    check("replaced", server.request("GET", "/replaced"), (200, b"replaced\n"))
     check("crash", server.request("GET", "/crash")[0], 500)
     check("malformed", server.raw(b"BAD\r\n\r\n").split(b" ")[1], b"400")
 
@@ -192,6 +194,7 @@ def with_path(executable, directory):
         handled("GET", "fallback", "/nowhere", 404, 9),
         {"method": "POST", "path": "/users/42", "status": 405, "outcome": "handled", "body_bytes": 0},
         handled("GET", "/stream", "/stream", 200, 6),
+        handled("GET", "/replaced", "/replaced", 200, 9),
         {"method": "GET", "path": "/crash", "status": 500, "outcome": "crashed", "body_bytes": 0},
         {"status": 400, "outcome": "bad_request", "body_bytes": 0},
         {"method": "GET", "path": "/users/1", "status": 503, "outcome": "queue_timeout", "body_bytes": 0},

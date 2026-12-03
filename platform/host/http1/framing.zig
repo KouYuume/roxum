@@ -132,7 +132,9 @@ const HostValueTracker = struct {
     /// on each. Returns how many bytes it took.
     fn consumeRun(self: *HostValueTracker, bytes: []const u8) usize {
         if (self.state != HostValueState.value) return 0;
-        return self.authority.consumeRegNameRun(bytes);
+        const host = self.authority.consumeRegNameRun(bytes);
+        if (host != 0) return host;
+        return self.authority.consumePortRun(bytes);
     }
 
     fn finish(self: *const HostValueTracker) ?ParseError {

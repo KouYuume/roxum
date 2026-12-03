@@ -4,6 +4,11 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ## Unreleased
 
+### Breaking changes
+
+- `Reply.with_route` and `Reply.route` are removed. The access log and metrics receive the pattern from the router. Code that inspects the result of dispatch can read `Router.dispatch_with_route!(router, initial, model, request).route`, which returns `Ok(pattern)` or `Err(Unrouted)`. Remove calls to `Reply.with_route`. A handler on a matched route gets its registered pattern automatically.
+- When an `AfterHandler` stage in any layer around a route replaces the reply with a new one, rather than wrapping it, the access log's and metrics' `route` now still names the route. This also holds for a custom fallback's reply (`fallback`) and for the answer to a rejected path parameter (the route's pattern). The name was left out before.
+
 ## 0.5.0
 
 ### Breaking changes

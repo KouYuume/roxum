@@ -10,6 +10,7 @@ const response = @import("bridge/response.zig");
 /// allocator context), so a test that needs both takes it from here: one
 /// file cannot belong to two modules.
 pub const host_allocator = @import("allocator/host_allocator.zig");
+pub const RequestHeap = @import("allocator/request_heap.zig").RequestHeap;
 
 pub const Parser = request.Parser;
 pub const RequestLine = request.RequestLine;
@@ -30,6 +31,9 @@ pub const Http2InputBudget = @import("http2/input.zig").Budget;
 pub const requestFromParsed = request.requestFromParsed;
 pub const requestFromParsedStream = request.requestFromParsedStream;
 pub const validateParsedRequestHead = request.validateParsedHead;
+pub const ValidatedRequestHead = request.ValidatedHead;
+pub const requestFromValidated = request.requestFromValidated;
+pub const RequestBodySource = request.BodySource;
 
 pub const ModelRoot = model.ModelRoot;
 pub const Application = model.Application;

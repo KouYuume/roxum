@@ -50,11 +50,58 @@ pub const HeadValidationError = error{
     UnsupportedMethod,
 };
 
+/// The method and the target's path and query that `validateParsedHead`
+/// found. The parts are kept as positions in the request-target, so they stay
+/// valid when the head's bytes move to another buffer before the request is
+/// built.
+pub const ValidatedHead = struct {
+    method: abi.HttpMethod,
+    path: Range,
+    /// An absolute-form target without a path has the path `/`.
+    implied_root: bool,
+    query: Range,
+
+    const Range = struct { start: usize = 0, len: usize = 0 };
+
+    fn of(parsed: ParsedHead) ValidatedHead {
+        const target = parsed.raw_target;
+        const within = struct {
+            fn range(whole: []const u8, part: []const u8) ?Range {
+                if (part.len == 0) return Range{};
+                const start = @intFromPtr(part.ptr) -% @intFromPtr(whole.ptr);
+                if (start > whole.len or part.len > whole.len - start) return null;
+                return Range{ .start = start, .len = part.len };
+            }
+        };
+        const path = within.range(target, parsed.target.path);
+        return .{
+            .method = parsed.method,
+            .path = path orelse Range{},
+            .implied_root = path == null,
+            .query = within.range(target, parsed.target.query).?,
+        };
+    }
+
+    /// The head `of` described, from `bytes` holding the same head.
+    fn parsedFrom(self: ValidatedHead, bytes: []const u8, request_line: RequestLine) error{InvalidSpan}!ParsedHead {
+        const target = try checkedSlice(bytes, request_line.target);
+        if (self.path.start + self.path.len > target.len or self.query.start + self.query.len > target.len) return error.InvalidSpan;
+        return .{
+            .method = self.method,
+            .raw_target = target,
+            .target = .{
+                .path = if (self.implied_root) "/" else target[self.path.start..][0..self.path.len],
+                .query = target[self.query.start..][0..self.query.len],
+            },
+        };
+    }
+};
+
 pub fn validateParsedHead(
     bytes: []const u8,
     request_line: RequestLine,
-) HeadValidationError!void {
-    _ = try parseHead(bytes, request_line);
+) HeadValidationError!ValidatedHead {
+    return ValidatedHead.of(try parseHead(bytes, request_line));
 }
 
 const ParsedHead = struct {
@@ -91,9 +138,13 @@ fn parseHead(
     };
 }
 
+/// Rejects a `.` or `..` segment, and an empty segment other than the first
+/// before a `/`. One pass over the bytes: paths are short, so a search per
+/// segment costs more in setup than it saves.
 fn validatePath(path: []const u8) error{InvalidTarget}!void {
     var start: usize = 0;
-    while (std.mem.indexOfScalarPos(u8, path, start, '/')) |end| {
+    for (path, 0..) |byte, end| {
+        if (byte != '/') continue;
         if (end == start and start != 0) return error.InvalidTarget;
         try validateSegment(path[start..end]);
         start = end + 1;
@@ -102,7 +153,33 @@ fn validatePath(path: []const u8) error{InvalidTarget}!void {
 }
 
 fn validateSegment(segment: []const u8) error{InvalidTarget}!void {
-    if (std.mem.eql(u8, segment, ".") or std.mem.eql(u8, segment, "..")) return error.InvalidTarget;
+    switch (segment.len) {
+        1 => if (segment[0] == '.') return error.InvalidTarget,
+        2 => if (segment[0] == '.' and segment[1] == '.') return error.InvalidTarget,
+        else => {},
+    }
+}
+
+/// Like `requestFromParsedBody`, for a head `validateParsedHead` already
+/// checked: its method and target are not parsed again.
+pub fn requestFromValidated(
+    bytes: []const u8,
+    request_line: RequestLine,
+    validated: ValidatedHead,
+    headers: []const Header,
+    body_source: BodySource,
+    remote_address: RemoteAddress,
+    request_id: []const u8,
+    host: RequestHost,
+) RequestError!abi.HttpRequest {
+    return buildRequest(try validated.parsedFrom(bytes, request_line), versionOf(request_line), ParsedHeaders{ .bytes = bytes, .headers = headers }, body_source, remote_address, request_id, host);
+}
+
+fn versionOf(request_line: RequestLine) abi.HttpVersion {
+    return switch (request_line.version) {
+        http1.HttpVersion.http_1_0 => abi.HttpVersion.http10,
+        http1.HttpVersion.http_1_1 => abi.HttpVersion.http11,
+    };
 }
 
 pub fn requestFromParsed(
@@ -145,7 +222,7 @@ pub fn requestFromParsedStream(
     );
 }
 
-const BodySource = union(enum) {
+pub const BodySource = union(enum) {
     bytes: []const u8,
     stream: u64,
 };
@@ -200,10 +277,7 @@ fn requestFromParsedBody(
     request_id: []const u8,
     host: RequestHost,
 ) RequestError!abi.HttpRequest {
-    return buildRequest(try parseHead(bytes, request_line), switch (request_line.version) {
-        http1.HttpVersion.http_1_0 => abi.HttpVersion.http10,
-        http1.HttpVersion.http_1_1 => abi.HttpVersion.http11,
-    }, ParsedHeaders{ .bytes = bytes, .headers = headers }, body_source, remote_address, request_id, host);
+    return buildRequest(try parseHead(bytes, request_line), versionOf(request_line), ParsedHeaders{ .bytes = bytes, .headers = headers }, body_source, remote_address, request_id, host);
 }
 
 fn buildRequest(parsed_head: ParsedHead, version: abi.HttpVersion, headers: anytype, body_source: BodySource, remote_address: RemoteAddress, request_id: []const u8, host: RequestHost) RequestError!abi.HttpRequest {
@@ -343,15 +417,20 @@ fn splitAbsoluteTarget(
     return splitPathAndQuery(target[suffix_start..]);
 }
 
+/// Methods are case-sensitive tokens; the length selects the candidates.
 pub fn classifyMethod(method: []const u8) ?abi.HttpMethod {
-    if (std.mem.eql(u8, method, "OPTIONS")) return abi.HttpMethod.options;
-    if (std.mem.eql(u8, method, "GET")) return abi.HttpMethod.get;
-    if (std.mem.eql(u8, method, "HEAD")) return abi.HttpMethod.head;
-    if (std.mem.eql(u8, method, "POST")) return abi.HttpMethod.post;
-    if (std.mem.eql(u8, method, "PUT")) return abi.HttpMethod.put;
-    if (std.mem.eql(u8, method, "DELETE")) return abi.HttpMethod.delete;
-    if (std.mem.eql(u8, method, "PATCH")) return abi.HttpMethod.patch;
-    if (std.mem.eql(u8, method, "QUERY")) return abi.HttpMethod.query;
+    const Candidate = struct { name: []const u8, method: abi.HttpMethod };
+    const candidates: []const Candidate = switch (method.len) {
+        3 => &.{ .{ .name = "GET", .method = abi.HttpMethod.get }, .{ .name = "PUT", .method = abi.HttpMethod.put } },
+        4 => &.{ .{ .name = "HEAD", .method = abi.HttpMethod.head }, .{ .name = "POST", .method = abi.HttpMethod.post } },
+        5 => &.{ .{ .name = "PATCH", .method = abi.HttpMethod.patch }, .{ .name = "QUERY", .method = abi.HttpMethod.query } },
+        6 => &.{.{ .name = "DELETE", .method = abi.HttpMethod.delete }},
+        7 => &.{.{ .name = "OPTIONS", .method = abi.HttpMethod.options }},
+        else => return null,
+    };
+    for (candidates) |candidate| {
+        if (std.mem.eql(u8, method, candidate.name)) return candidate.method;
+    }
     return null;
 }
 

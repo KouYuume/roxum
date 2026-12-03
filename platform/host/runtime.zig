@@ -35,11 +35,7 @@ pub fn rocDealloc(
     alignment: usize,
 ) callconv(std.builtin.CallingConvention.c) void {
     const context = currentAllocatorContext();
-    assertLiveGeneration(ptr, context.generation);
-    context.host_allocator.dealloc(
-        ptr,
-        alignment,
-    );
+    context.host_allocator.deallocChecked(ptr, alignment, context.generation);
 }
 
 pub fn rocRealloc(

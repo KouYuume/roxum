@@ -231,6 +231,30 @@ test "combined application and host header count covers its boundary" {
     );
 }
 
+test "host-owned headers keep the head size bound" {
+    // A host header is copied without checking its bytes, but not past the
+    // head buffer: a value that leaves room for the final CRLF fits, one
+    // byte more does not.
+    const View = struct {
+        fn header(source: *const Header) Header {
+            return source.*;
+        }
+    };
+    const fixed = "HTTP/1.1 200 \r\n".len + "X: ".len + "\r\n".len + "\r\n".len;
+    var value = @as([http1.maximum_head_bytes]u8, @splat('v'));
+    for ([_]usize{ 0, 1 }) |extra| {
+        const length = http1.maximum_head_bytes - fixed + extra;
+        const host_headers = [_]Header{.{ .name = "X", .value = value[0..length] }};
+        var response_buffer = ResponseBuffer{};
+        const result = Encoder.initAdaptedWithExtra(Header, http1.HttpVersion.http_1_1, 200, &[_]Header{}, &host_headers, "", &response_buffer, View.header);
+        if (extra == 0) {
+            _ = try result;
+        } else {
+            try std.testing.expectError(error.HeaderSectionTooLarge, result);
+        }
+    }
+}
+
 test "large header values are copied into the caller response buffer" {
     var value = @as([4096]u8, @splat('x'));
     const headers = [_]Header{

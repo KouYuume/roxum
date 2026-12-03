@@ -50,6 +50,7 @@ pub const ArenaEnvironment = struct {
         return .{
             .persistent_allocator = self.persistent_allocator,
             .request_allocator = self.request_heap.allocator(),
+            .request_heap = &self.request_heap,
         };
     }
 
@@ -88,6 +89,7 @@ pub const ArenaEnvironment = struct {
         return .{
             .persistent_allocator = self.persistent_allocator,
             .request_allocator = stream.heap.allocator(),
+            .request_heap = stream.heap,
         };
     }
 

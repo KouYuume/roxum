@@ -1,6 +1,7 @@
 """Callgrind annotation parsing and per-request differencing contracts."""
 import collections
 import unittest
+from unittest.mock import patch
 
 import instructions
 
@@ -60,6 +61,20 @@ class PerRequestTests(unittest.TestCase):
         large = (300, collections.Counter({"a.zig:startup": 100, "/http1/parser.zig:feed": 200}))
         result = instructions.per_request(small, large, 100)
         self.assertEqual(result["categories"], {"http1 parse": 2.0, "other": 0.0})
+
+
+class LoadTests(unittest.TestCase):
+    def test_dynamic_profile_sends_the_workload_header_only_on_dynamic_requests(self):
+        for path in ("/dynamic/42", "/r57/items/42"):
+            with self.subTest(path=path), patch.object(instructions.subprocess, "run") as process:
+                process.return_value.returncode = 0
+                process.return_value.stdout = '{"statusCodeDistribution":{"200":1}}'
+                result = instructions.oha_count("oha", 8080, "GET", path, 1, None, 1)
+                cmd = result["command"]
+                if path == "/dynamic/42":
+                    self.assertEqual(cmd[cmd.index("-H") + 1], "x-bench-source: bench")
+                else:
+                    self.assertNotIn("-H", cmd)
 
 
 class CategoryTests(unittest.TestCase):

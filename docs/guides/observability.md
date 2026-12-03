@@ -61,6 +61,8 @@ Each worker then writes one JSON line on stderr per response:
 | `pid` | The worker process, as in `dbg` and crash lines |
 | `request_id` | The request's ID (see above) |
 
+When an `AfterHandler` stage replaces an answering route's reply, the log and metrics keep the answering route pattern. This also applies to a custom fallback and to a route whose parameter was rejected.
+
 Bodies, headers, cookies, query strings, and the client's address are never written. The path is left out by default
 because some apps put personal data or tokens in paths; the route pattern carries none and has few values, so it is
 the field to group and count by.

@@ -220,6 +220,36 @@ test "request bridge constructs normalized owned request" {
     try std.testing.expectEqualStrings("9f86d081884c7d659a2feaa0c55ad015", request.request_id.asSlice());
 }
 
+test "a request built from a validated head matches one parsed again, after the head moved" {
+    // Origin form with and without a query, the asterisk form, and absolute
+    // forms with a path, with only a query, and with neither (path `/`).
+    const targets = [_][]const u8{ "/a/b", "/a/b?x=1", "*", "http://example.com/p?q", "http://example.com?q", "http://example.com" };
+    for (targets) |target| {
+        var input_buffer: [128]u8 = undefined;
+        const method = if (std.mem.eql(u8, target, "*")) "OPTIONS" else "GET";
+        const input = try std.fmt.bufPrint(&input_buffer, "{s} {s} HTTP/1.1\r\nHost: example.com\r\n\r\n", .{ method, target });
+        const parsed = try parse(input);
+        const validated = try bridge.validateParsedRequestHead(input, parsed.request_line);
+        // The head moves to another buffer before the request is built.
+        var moved_buffer: [128]u8 = undefined;
+        const moved = moved_buffer[0..input.len];
+        @memcpy(moved, input);
+        @memset(&input_buffer, 0);
+
+        var environment = TestEnvironment{ .allocator = std.testing.allocator };
+        var roc_host = environment.rocHost();
+        const address = bridge.RemoteAddress{ .v4 = .{ .octets = .{ 127, 0, 0, 1 }, .port = 1 } };
+        const built = try bridge.requestFromValidated(moved, parsed.request_line, validated, parsed.parser.headers(), bridge.RequestBodySource{ .bytes = &.{} }, address, "id", TestEnvironment.requestHost(&roc_host));
+        defer built.decref(&roc_host);
+        const reparsed = try bridge.requestFromParsed(moved, parsed.request_line, parsed.parser.headers(), &.{}, address, "id", TestEnvironment.requestHost(&roc_host));
+        defer reparsed.decref(&roc_host);
+        try std.testing.expectEqual(reparsed.method, built.method);
+        try std.testing.expectEqualStrings(reparsed.raw_target.items(), built.raw_target.items());
+        try std.testing.expectEqualStrings(stringBytes(&reparsed.path), stringBytes(&built.path));
+        try std.testing.expectEqualStrings(reparsed.query.items(), built.query.items());
+    }
+}
+
 test "request bridge classifies exactly the supported method set" {
     const cases = [_]struct {
         method: []const u8,
@@ -277,6 +307,9 @@ test "request bridge rejects unsupported method before allocating" {
         "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n\r\n",
         "TRACE / HTTP/1.1\r\nHost: x\r\n\r\n",
         "CUSTOM / HTTP/1.1\r\nHost: x\r\n\r\n",
+        // Shorter and longer than every supported method (3 to 7 bytes).
+        "GE / HTTP/1.1\r\nHost: x\r\n\r\n",
+        "PROPFIND / HTTP/1.1\r\nHost: x\r\n\r\n",
     };
 
     for (cases) |input| {

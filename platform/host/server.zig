@@ -313,7 +313,13 @@ fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.S
         // becomes a job, and a resumed request finishes sooner. While an
         // idle thread waits on the poller it gets the events, and busy
         // threads leave the poller to it rather than contend for it.
-        if (!work.pollerTaken()) try pollEvents(Request, thread, false);
+        // A thread with jobs of its own waiting looks only once per
+        // `backlog_poll_nanoseconds` or `backlog_poll_jobs`: a head read
+        // meanwhile would queue behind those jobs anyway, and a poll for
+        // every job was a system call for every request under load. The
+        // bounds keep resumed requests and deadlines from waiting behind a
+        // long backlog.
+        if (!work.pollerTaken() and (!work.hasOwn(thread.index) or try backlogPollDue(thread))) try pollEvents(Request, thread, false);
         try resumeReady(Request, thread);
         const job = work.next(thread.index) orelse {
             // Nothing queued. Counted idle first, so a job queued after the
@@ -337,9 +343,28 @@ fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.S
     }
 }
 
+/// Check elapsed time at job boundaries. A running job is not preempted.
+const backlog_poll_nanoseconds: u64 = std.time.ns_per_ms;
+
+/// Also poll after this many jobs even when they finish within one millisecond.
+const backlog_poll_jobs: u32 = 64;
+
+fn backlogPollDue(thread: anytype) !bool {
+    if (thread.jobs_since_poll >= backlog_poll_jobs) return true;
+    const now = try net.monotonicNanoseconds();
+    return now -| thread.polled_at >= backlog_poll_nanoseconds;
+}
+
+test "backlog polling observes elapsed time even without a completed request" {
+    const now = try net.monotonicNanoseconds();
+    const thread = .{ .jobs_since_poll = @as(u32, 1), .polled_at = now - backlog_poll_nanoseconds, .io = .{ .now = now - backlog_poll_nanoseconds } };
+    try std.testing.expect(try backlogPollDue(thread));
+}
+
 /// Runs a job a Roc thread took: a stream's next step, or a new request on
 /// a fiber of its own.
 fn runJob(comptime Request: type, thread: *Request.Thread, shared: *Request.Shared, job: work_queue.Job) !void {
+    thread.jobs_since_poll +|= 1;
     switch (job) {
         work_queue.Job.request => |request| try runNewRequest(Request, thread, shared, request),
         work_queue.Job.resumed => |target| try runRequest(Request, thread, target),
@@ -353,12 +378,14 @@ fn runNewRequest(comptime Request: type, thread: *Request.Thread, shared: *Reque
     // Admission: a request that waited too long in the queue, or that
     // would start past the limit of requests in progress, is answered 503
     // without running.
-    if (admit(handoff, dispatch.queued_at, application_limits)) |outcome| {
+    // One clock read serves the queue timeout and the request's start.
+    const now = net.monotonicNanoseconds() catch 0;
+    if (admit(handoff, dispatch.queued_at, now, application_limits)) |outcome| {
         const deadline = net.Deadline.afterMilliseconds(application_limits.response_write_timeout_milliseconds) catch net.Deadline{ .expires_at_nanoseconds = 0 };
         thread.io.rejectTaken(dispatch, deadline, outcome, application_limits.request_id_source);
         return;
     }
-    const request = try thread.pool.acquire(shared, thread, dispatch);
+    const request = try thread.pool.acquire(shared, thread, dispatch, now);
     const target = try thread.fibers.acquire(Request.start, request);
     try runRequest(Request, thread, target);
 }
@@ -366,12 +393,11 @@ fn runNewRequest(comptime Request: type, thread: *Request.Thread, shared: *Reque
 /// Counts the request in progress, or says why it is answered 503 without
 /// running. The place is taken before the check, so threads that admit at
 /// once stay within the limit.
-fn admit(handoff: *event_loop.Handoff, queued_at: u64, limits: connection.Limits) ?access_log.Outcome {
+fn admit(handoff: *event_loop.Handoff, queued_at: u64, now: u64, limits: connection.Limits) ?access_log.Outcome {
     if (handoff.in_progress.fetchAdd(1, std.builtin.AtomicOrder.acq_rel) >= limits.maximum_requests_in_progress) {
         _ = handoff.in_progress.fetchSub(1, std.builtin.AtomicOrder.release);
         return access_log.Outcome.in_progress_full;
     }
-    const now = net.monotonicNanoseconds() catch return null;
     if (now -| queued_at >= limits.queue_timeout_milliseconds * std.time.ns_per_ms) {
         _ = handoff.in_progress.fetchSub(1, std.builtin.AtomicOrder.release);
         return access_log.Outcome.queue_timeout;
@@ -487,6 +513,8 @@ fn pollEvents(comptime Request: type, thread: *Request.Thread, block: bool) !voi
         io.handoff.work.releasePoller();
     }
     io.readClock();
+    thread.polled_at = io.now;
+    thread.jobs_since_poll = 0;
     io.handoff.last_poll_at.store(io.now, std.builtin.AtomicOrder.release);
     var took_wake = false;
     for (reported) |event| {
@@ -538,6 +566,10 @@ fn RequestFiber(comptime Environment: type) type {
             fibers: scheduler_module.FiberPool = .{},
             pool: Pool = .{},
             ready: std.ArrayList(*fiber.Fiber) = .empty,
+            /// When this thread last looked at the poller, and the jobs it
+            /// ran since.
+            polled_at: u64 = 0,
+            jobs_since_poll: u32 = 0,
             /// Kept here rather than on the stack of each poll: a safe
             /// build fills an `undefined` stack array on every call.
             raw_events: [64]poller_backend.RawEvent = undefined,
@@ -552,7 +584,7 @@ fn RequestFiber(comptime Environment: type) type {
 
             const maximum_idle = 64;
 
-            pub fn acquire(self: *Pool, shared: *Shared, thread: *Thread, dispatch: work_queue.Request) !*Self {
+            pub fn acquire(self: *Pool, shared: *Shared, thread: *Thread, dispatch: work_queue.Request, started_at: u64) !*Self {
                 const request = self.idle.pop() orelse try Self.create(shared.limits);
                 request.shared = shared;
                 request.thread = thread;
@@ -562,7 +594,7 @@ fn RequestFiber(comptime Environment: type) type {
                 request.decode_response_sent = false;
                 request.http2_stream_attempted = false;
                 request.http2_stream_started = false;
-                request.http2_stream_head = null;
+                request.has_http2_stream_head = false;
                 request.http2_stream_counted = false;
                 request.http2_output_waiting = false;
                 request.http2_completion_waiting = false;
@@ -574,7 +606,7 @@ fn RequestFiber(comptime Environment: type) type {
                 request.generation = thread.environment.generation;
                 request.host_allocator = thread.environment.hostAllocator();
                 request.roc_host = runtime.makeRocHost(@ptrCast(&request.host_allocator));
-                request.started_at = net.monotonicNanoseconds() catch 0;
+                request.started_at = started_at;
                 return request;
             }
 
@@ -605,7 +637,8 @@ fn RequestFiber(comptime Environment: type) type {
         decode_response_sent: bool = false,
         http2_stream_attempted: bool = false,
         http2_stream_started: bool = false,
-        http2_stream_head: ?@import("http2/deferred_response.zig").Response = null,
+        has_http2_stream_head: bool = false,
+        http2_stream_head: @import("http2/deferred_response.zig").Response = undefined,
         http2_stream_counted: bool = false,
         http2_output_waiting: bool = false,
         http2_completion_waiting: bool = false,
@@ -732,12 +765,12 @@ fn RequestFiber(comptime Environment: type) type {
         }
 
         fn releaseHttp2Stream(self: *Self) void {
-            if (self.http2_stream_head) |*head| {
+            if (self.has_http2_stream_head) {
                 const item = &self.shared.handoff.connections[self.dispatch.slot];
                 item.lock.lock();
                 defer item.lock.unlock();
-                head.deinit();
-                self.http2_stream_head = null;
+                self.http2_stream_head.deinit();
+                self.has_http2_stream_head = false;
             }
             if (self.http2_stream_counted) {
                 _ = self.shared.handoff.active_streams.fetchSub(1, std.builtin.AtomicOrder.monotonic);
@@ -799,6 +832,7 @@ fn RequestFiber(comptime Environment: type) type {
                 // Bodyless and quota replies skip the callback and use the finite
                 // response cleanup path after rocHandle returns.
                 self.http2_stream_head = @import("http2/deferred_response.zig").Response.init(protocol.budget.allocator(), protocol.owner.engine, id, status, if (bodyless) fields[0..field_count] else &.{}, "", &.{}) catch return false;
+                self.has_http2_stream_head = true;
             } else {
                 const engine = protocol.owner.engine;
                 const payload = if (keep_alive == 0) &.{} else keep_alive_bytes;
@@ -961,7 +995,8 @@ fn RequestFiber(comptime Environment: type) type {
             const item = &self.shared.handoff.connections[self.dispatch.slot];
             item.lock.lock();
             defer item.lock.unlock();
-            const head = &(self.http2_stream_head orelse return false);
+            if (!self.has_http2_stream_head) return false;
+            const head = &self.http2_stream_head;
             const protocol = item.http2 orelse return false;
             protocol.expire(net.monotonicNanoseconds() catch return false);
             if (protocol.failed or protocol.closed) return false;
@@ -1305,7 +1340,7 @@ fn RequestFiber(comptime Environment: type) type {
                 }
                 answered.route.decref(&self.roc_host);
                 answered.response.decref(&self.roc_host);
-                if (self.http2_stream_head != null) return !self.submitHttp2StreamHead();
+                if (self.has_http2_stream_head) return !self.submitHttp2StreamHead();
                 return !self.http2_stream_started or !self.finishHttp2Stream();
             }
             defer answered.route.decref(&self.roc_host);
@@ -1366,7 +1401,7 @@ fn RequestFiber(comptime Environment: type) type {
             session.completed_requests = item.completed_requests;
             {
                 const parsed = item.takeParsedHead();
-                defer if (parsed) |parser| event_loop.destroyParser(parser);
+                defer if (parsed) |parser| self.thread.io.recycleParser(parser);
                 try session.reader.seedFrom(&item.buffer, &item.length, parsed);
             }
 

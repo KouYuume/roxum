@@ -17,6 +17,7 @@ The roxum and axum benchmark apps implement three primary workloads. The
 [runner contract and fixture setup](../../bench/m13/protocol.md#06-workloads)
 describe the requests and pre/post checks. Use the same benchmark sources
 against the released platform and the optimization candidate.
+Record results for each measured revision in the [performance summary](../performance.md). Freeze the release candidate before repeating the comparison.
 
 | Workload | Observable work to check |
 |---|---|
@@ -26,7 +27,7 @@ against the released platform and the optimization candidate.
 
 Run the existing fixed-response and echo workloads as diagnostic controls.
 Use the [comparison protocol](../../bench/m13/protocol.md) and
-[two-host procedure](../../bench/m13/remote.md) at one and two physical cores
+[two-host pilot procedure](../../bench/m13/remote.md#06-saturation-pilot) at one and two physical cores
 with the same 4 GiB limit. Freeze the route mix, concurrency, toolchain locks,
 production builds, resource settings, and maximum trial budget before confirmation.
 Calibrate with separate pilot data. For each workload and CPU budget, fix a

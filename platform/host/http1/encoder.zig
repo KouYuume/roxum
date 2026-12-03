@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const syntax = @import("syntax.zig");
 const types = @import("types.zig");
 
@@ -77,6 +78,9 @@ pub const Encoder = struct {
         );
     }
 
+    /// `headers` come from the application and are validated here.
+    /// `extra_headers` are the host's own (framing, `Date`, debug fields),
+    /// built from valid tokens and field values, and are only copied.
     pub fn initAdaptedWithExtra(
         comptime SourceHeader: type,
         version: HttpVersion,
@@ -121,7 +125,7 @@ pub const Encoder = struct {
             try writeHeader(output, &head_offset, header);
         }
         for (extra_headers) |header| {
-            try writeHeader(output, &head_offset, header);
+            try writeHostHeader(output, &head_offset, header);
         }
 
         copyInto(output, &head_offset, line_ending);
@@ -253,6 +257,26 @@ fn writeHeader(
         header.value,
     )) return EncodeError.InvalidHeaderValue;
     head_offset.* += header.value.len;
+    copyInto(output, head_offset, line_ending);
+}
+
+/// A header the host built: the same bounds as `writeHeader`, without
+/// checking its bytes again. Debug builds still check them.
+fn writeHostHeader(
+    output: []u8,
+    head_offset: *usize,
+    header: Header,
+) EncodeError!void {
+    if (builtin.mode == std.builtin.OptimizeMode.Debug) {
+        std.debug.assert(header.name.len != 0 and syntax.tokenRun(header.name) == header.name.len);
+        std.debug.assert(syntax.isFieldValueSlice(header.value));
+    }
+    const field_length = checkedFieldLength(header) orelse
+        return EncodeError.MessageTooLarge;
+    if (field_length > output.len - head_offset.* - line_ending.len) return EncodeError.HeaderSectionTooLarge;
+    copyInto(output, head_offset, header.name);
+    copyInto(output, head_offset, header_separator);
+    copyInto(output, head_offset, header.value);
     copyInto(output, head_offset, line_ending);
 }
 

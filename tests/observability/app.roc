@@ -5,6 +5,7 @@ import pf.Config
 import pf.Handler
 import pf.Instant
 import pf.MethodRouter
+import pf.Middleware
 import pf.Reply
 import pf.Response
 import pf.ResponseBody
@@ -74,6 +75,9 @@ routes =
 		.nest("/api/{tenant}", Router.new.route("/items/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("item\n")))))
 		.route("/teapot", MethodRouter.get(Handler.pure(teapot)))
 		.route("/stream", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| write_chunks!(writer, 2)))))
+		# A layer that answers with a new reply after the handler: the route
+		# still answered.
+		.route("/replaced", MethodRouter.get(Handler.static(|{}| Reply.text("inner\n"))).layer([Middleware.Stage.AfterHandler(|_model, _head, _reply| Reply.text("replaced\n"))]))
 		.route("/crash", MethodRouter.get(Handler.pure(crash_reply)))
 		.route("/busy/{milliseconds}", MethodRouter.get(Handler.effectful(busy!)))
 		.route("/wait/{milliseconds}", MethodRouter.get(Handler.effectful(wait!)))

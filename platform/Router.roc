@@ -309,11 +309,11 @@ Router(model, tag, provided) :: {
 	## `Err` replies from handlers become responses.
 	dispatch! = |router, initial, model, request| (Router.dispatch_with_route!(router, initial, model, request)).response
 
-	## Like `dispatch!`, and also names the route pattern that answered, as the
-	## reply was marked (`Reply.route`): the matched route's pattern, with any
-	## nest prefix and static segments in normalized form, such as
-	## `/api/users/{id}`, or `fallback` for a custom fallback. A 405, the
-	## default 404, and a reply a layer made without the inner one have none.
+	## Like `dispatch!`, and also names the route pattern that answered: the
+	## matched route's pattern, with any nest prefix and static segments in
+	## normalized form, such as `/api/users/{id}`, or `fallback` for a custom
+	## fallback. A 405, the default 404, and a reply a layer made before a
+	## fallback or bad-parameter answer ran have none.
 	## The platform calls this for each request; the access log names the route.
 	dispatch_with_route! = |Router.(router), initial, model, request| dispatch_router!(router, initial, model, request)
 
@@ -648,73 +648,85 @@ split_target = |path|
 		PathTarget(List.drop_first(Str.split_on(path, "/"), 1))
 	}
 
-trie_best_match = |nodes, target|
-	match target {
-		AsteriskTarget =>
-			match (list_get(nodes, 0)).asterisk_child {
-				None => NoMatch
-				Some(child) => Matched(list_get(nodes, child), [])
-			}
-		PathTarget(path) =>
-			match trie_match_node(nodes, 0, path, 0, []) {
-				NoTrieMatch => NoMatch
-				TrieMatch(node_index, captures) => Matched(list_get(nodes, node_index), captures)
-			}
+## The trie node for `path` and the raw segments its parameters captured.
+## The path is matched one segment at a time from the text after its first
+## `/`, without splitting it into a list: `split_target` would give the same
+## segments. A catch-all captures the rest of the path as it is.
+trie_best_match = |nodes, path|
+	if path == "*" {
+		match (list_get(nodes, 0)).asterisk_child {
+			None => NoMatch
+			Some(child) => Matched(list_get(nodes, child), [])
+		}
+	} else {
+		remaining = match Str.split_first(path, "/") {
+			Ok({ before: _, after }) => Segments(after)
+			Err(NotFound) => End
+		}
+		match trie_match_node(nodes, 0, remaining, []) {
+			NoTrieMatch => NoMatch
+			TrieMatch(node_index, captures) => Matched(list_get(nodes, node_index), captures)
+		}
 	}
 
-trie_match_node = |nodes, node_index, path, path_index, captures| {
+## `Segments(rest)`: at least one segment is left, the text before the next
+## `/` of `rest` (possibly empty). `End`: none is.
+trie_match_node = |nodes, node_index, remaining, captures| {
 	node = list_get(nodes, node_index)
-	if path_index == List.len(path) {
-		if List.is_empty(node.endpoints) { NoTrieMatch } else { TrieMatch(node_index, captures) }
-	} else {
-		segment = list_get(path, path_index)
-		match find_static_child(node, normalize_segment(segment)) {
-			None => {}
-			Some(child) => {
-				candidate = trie_match_node(nodes, child, path, path_index + 1, captures)
-				match candidate {
-					TrieMatch(_, _) => return candidate
-					NoTrieMatch => {}
-				}
+	match remaining {
+		End => if List.is_empty(node.endpoints) { NoTrieMatch } else { TrieMatch(node_index, captures) }
+		Segments(rest) => {
+			(segment, next) = match Str.split_first(rest, "/") {
+				Ok({ before, after }) => (before, Segments(after))
+				Err(NotFound) => (rest, End)
 			}
-		}
-		if !Str.is_empty(segment) {
-			match node.param_child {
+			match find_static_child(node, normalize_segment(segment)) {
 				None => {}
 				Some(child) => {
-					candidate = trie_match_node(nodes, child, path, path_index + 1, List.append(captures, segment))
+					candidate = trie_match_node(nodes, child, next, captures)
 					match candidate {
 						TrieMatch(_, _) => return candidate
 						NoTrieMatch => {}
 					}
 				}
 			}
-		}
-		match node.catch_child {
-			None => {}
-			Some(child) => {
-				rest = Str.join_with(List.drop_first(path, path_index), "/")
-				if !Str.is_empty(rest) {
-					candidate = trie_match_node(nodes, child, path, List.len(path), List.append(captures, rest))
-					match candidate {
-						TrieMatch(_, _) => return candidate
-						NoTrieMatch => {}
+			if !Str.is_empty(segment) {
+				match node.param_child {
+					None => {}
+					Some(child) => {
+						candidate = trie_match_node(nodes, child, next, List.append(captures, segment))
+						match candidate {
+							TrieMatch(_, _) => return candidate
+							NoTrieMatch => {}
+						}
 					}
 				}
 			}
+			match node.catch_child {
+				None => {}
+				Some(child) => {
+					if !Str.is_empty(rest) {
+						candidate = trie_match_node(nodes, child, End, List.append(captures, rest))
+						match candidate {
+							TrieMatch(_, _) => return candidate
+							NoTrieMatch => {}
+						}
+					}
+				}
+			}
+			NoTrieMatch
 		}
-		NoTrieMatch
 	}
 }
 
 dispatch_router! = |router, initial, model, request| {
 	head = RequestHead.from_request(request, Instant.now!({}), initial)
 	reply = match before_routing!(router.before_routing_checks, model, head) {
-		Err(answer) => answer
+		Err(answer) => { reply: answer, route: Err(Unrouted) }
 		# With no check, `routed` is the head just made from `request`.
 		Ok(routed) => dispatch_routed!(router, model, routed, if List.is_empty(router.before_routing_checks) { request } else { RequestHead.apply(routed, request) })
 	}
-	{ response: Respond.to_response(reply), route: Reply.route(reply), reply }
+	{ response: Respond.to_response(reply.reply), route: reply.route, reply: reply.reply }
 }
 
 before_routing! = |checks, model, head| {
@@ -727,43 +739,58 @@ before_routing! = |checks, model, head| {
 
 ## Finds the route for the (possibly changed) request and runs it inside its
 ## layers. A 405 or a bad parameter runs only the path's layers; a missing path
-## runs only its fallback's.
+## runs only its fallback's. The route is named when the reply came from the
+## matched route's stages or handler, or from a custom fallback or
+## bad-parameter answer that ran. A 405, the default 404, and a stage that
+## stopped before a fallback or bad-parameter answer leave it unnamed.
 dispatch_routed! = |router, model, head, request|
-	match trie_best_match(router.nodes, split_target(request.path)) {
+	match trie_best_match(router.nodes, request.path) {
 		NoMatch =>
 			match fallback_for(router.fallbacks, request.path) {
-				None => Pipeline.without_body!(router.default_layers, model, { ..head, tags: router.default_tags }, |_ready| Reply.full(empty_response(404, [])))
+				None => unrouted(Pipeline.without_body!(router.default_layers, model, { ..head, tags: router.default_tags }, |_ready| Reply.full(empty_response(404, []))))
 				Some(fallback) =>
-					Pipeline.without_body!(
-						flat_layers(fallback),
-						model,
-						{ ..head, tags: fallback.tags },
-						|ready| Reply.with_route(answer_with!(fallback, Router.Unmatched.NotFound, model, ready), "fallback"),
+					routed(
+						Pipeline.without_body!(
+							flat_layers(fallback),
+							model,
+							{ ..head, tags: fallback.tags },
+							|ready| answer_with!(fallback, Router.Unmatched.NotFound, model, ready),
+						),
+						"fallback",
 					)
 			}
 		Matched(node, captures) =>
 			match select_endpoint(node.endpoints, request.method) {
 				None =>
-					Pipeline.without_body!(
-						node.path_layers,
-						model,
-						{ ..head, tags: node.path_tags },
-						|ready| not_allowed!(router.fallbacks, node.endpoints, model, ready),
+					unrouted(
+						Pipeline.without_body!(
+							node.path_layers,
+							model,
+							{ ..head, tags: node.path_tags },
+							|ready| not_allowed!(router.fallbacks, node.endpoints, model, ready),
+						),
 					)
 				Some(endpoint) =>
 					match decode_params(endpoint.param_names, captures) {
 						Err(_) =>
-							Pipeline.without_body!(
-								node.path_layers,
-								model,
-								{ ..head, tags: node.path_tags },
-								|ready| Reply.with_route(bad_path!(router.fallbacks, model, ready), endpoint.route),
+							routed(
+								Pipeline.without_body!(
+									node.path_layers,
+									model,
+									{ ..head, tags: node.path_tags },
+									|ready| bad_path!(router.fallbacks, model, ready),
+								),
+								endpoint.route,
 							)
 						Ok(path_params) =>
-							Pipeline.run!(endpoint.inner_layers, 0, endpoint.handler, model, { ..head, path_params, tags: endpoint.tags }, request, |reply| Reply.with_route(reply, endpoint.route))
+							routed(Pipeline.run!(endpoint.inner_layers, 0, endpoint.handler, model, { ..head, path_params, tags: endpoint.tags }, request), endpoint.route)
 					}
 			}
 	}
+
+routed = |answered, route| { reply: answered.reply, route: if answered.made { Ok(route) } else { Err(Unrouted) } }
+
+unrouted = |answered| { reply: answered.reply, route: Err(Unrouted) }
 
 answer_with! = |fallback, reason, model, head|
 	match (fallback.answer!)(reason, model, head) {
@@ -835,7 +862,7 @@ prefix_matches = |prefix, parts| {
 }
 
 probe_router = |router, method, path| {
-	match trie_best_match(router.nodes, split_target(path)) {
+	match trie_best_match(router.nodes, path) {
 		NoMatch => RouteProbe.NotFound
 		Matched(node, captures) => {
 			match select_endpoint(node.endpoints, method) {
@@ -877,6 +904,7 @@ decode_params = |names, captures| {
 }
 
 percent_decode = |value| {
+	if !Str.contains(value, "%") { return Ok(value) }
 	bytes = Str.to_utf8(value)
 	var $decoded = []
 	var $index = 0
@@ -904,6 +932,9 @@ percent_decode = |value| {
 ## trailing one. A leading `/` (from `%2F`) would make the value an absolute
 ## path, which many path joins put in place of the base.
 is_safe_param = |value| {
+	if !Str.contains(value, "/") {
+		return value != "." and value != ".." and !Str.contains(value, "\u(0)")
+	}
 	parts = Str.split_on(value, "/")
 	!List.contains(Str.to_utf8(value), 0)
 		and !List.any(parts, |part| part == "." or part == "..")
@@ -917,8 +948,8 @@ is_safe_param = |value| {
 ## form an escape are kept. A segment that does not decode to UTF-8 is kept
 ## as it is; a parameter would reject it.
 normalize_segment = |segment| {
+	if !Str.contains(segment, "%") { return segment }
 	bytes = Str.to_utf8(segment)
-	if !List.contains(bytes, '%') { return segment }
 	var $output = []
 	var $index = 0
 	while $index < List.len(bytes) {
