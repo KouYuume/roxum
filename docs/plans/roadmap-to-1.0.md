@@ -42,12 +42,18 @@ and integration APIs are unchanged. RC2's `roc bump` reports no API change for
 `Server` with `Http.IpAddr`. It cannot compare the complete platform because
 `Config.load!` exposes a type from the local TOML package.
 
-## 0.6 — HTTP performance
+## 0.6 — HTTP performance, security, memory safety and code cleanup
 
 The [0.6 performance plan](performance-0.6.md) defines the axum comparison,
-workloads and acceptance criteria. Close the phase with measured parity or a
+workloads and acceptance criteria. Close the performance work with measured parity or a
 reproducible Roc constraint and a concrete test for reopening each remaining
 gap. The results become the baseline for refactoring.
+
+The [0.6 hardening plan](hardening-0.6.md) covers security boundaries,
+memory ownership and cleanup on failure or cancellation. Resolve confirmed
+security boundary violations, memory corruption and unbounded resource loss
+before release. Remove verified dead code and simplify redundant logic where
+tests establish that observable behavior and ownership contracts are preserved.
 
 ## Refactor before 1.0
 
