@@ -2,6 +2,8 @@
 
 Use local builds, loopback services and the supported Linux checks. Pause AWS measurements for December 2026. Track performance separately under the [existing release criteria](performance-0.6.md). A budget pause supplies no evidence about performance.
 
+Review findings, verification results and remaining coverage are recorded in the [review status](hardening-0.6-status.md).
+
 ## 1. Establish the baseline and coverage
 
 Record the commit, pinned Roc and Zig versions, OS, backend, allocator and baseline check results. Review the delta since the last release first, then the reachable unchanged code it depends on. Inventory the remaining host, platform, integrations, libraries, examples, build tools and release workflows. For each subsystem record the entry points, contracts, reviewer, evidence, outstanding questions and disposition. Record exclusions with a reason. Use the [ownership](../design/execution-model.md), [I/O](../design/io-execution.md) and [public API](../design/public-api-layout.md) contracts as references.
