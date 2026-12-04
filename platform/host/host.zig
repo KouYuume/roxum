@@ -75,6 +75,7 @@ test {
     _ = random_effect;
     _ = file_effect;
     _ = files_effect;
+    _ = compress_effect;
     _ = secret_effect;
     _ = rate_counter_effect;
     _ = concurrency_effect;

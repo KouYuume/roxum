@@ -105,6 +105,27 @@ It passed in ordinary and ThreadSanitizer builds on macOS arm64 and Linux
 arm64. The file-serving integration suite passed all six allocator/backend
 combinations on each platform, including interrupted transfers.
 
+## Compression input ownership
+
+At `5de109e`, the gzip and bounded decompression effects deferred the input
+list's reference release until after the stream stop check. Cancellation can
+suspend the fiber permanently at that check. Request teardown reclaims the
+request heap, but cannot drop the effect's reference to a persistent list.
+
+Both effects now drop the input as soon as the blocking job returns. The
+worker has finished borrowing its bytes by then. Successful jobs release their
+native output after copying it to Roc and before the stop check. The gzip
+failure path returns the ABI's empty byte list directly.
+
+The cancellation regression runs a fiber with a pending disconnect and a
+persistent input backed by a leak-checking allocator. It covers gzip encoding,
+successful decoding at the output limit, decoding one byte over the limit,
+and invalid input. The job runs synchronously in this test. The integration
+tests exercise the scheduled effects through response compression and HTTP
+client decoding. The regression passed with and without ThreadSanitizer on
+macOS arm64 and Linux arm64. Both integration suites passed all six
+allocator/backend combinations on each platform.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
