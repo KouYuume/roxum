@@ -169,15 +169,6 @@ pub fn beginRequest(
     current.capture.reset(enabled);
 }
 
-/// Names the request a streaming response belongs to while one of its
-/// producer steps runs. Its head is already sent, so nothing is captured.
-pub fn beginStreamStep(request: *const Label) void {
-    const current = state();
-    current.label = request.*;
-    current.labeled = true;
-    current.capture.reset(false);
-}
-
 pub fn endRequest() void {
     state().reset();
 }

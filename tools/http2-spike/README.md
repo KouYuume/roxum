@@ -6,7 +6,7 @@ It is not a production listener or a supported Roc API. See the
 
 ## Run
 
-Use the repository's [pinned Zig compiler](../../docs/toolchain.md), Python 3.9 or
+Use the repository's [pinned Zig compiler](../../docs/toolchain.md), Python 3.10 or
 later, and internet access for the pinned dependencies:
 
 ```sh
@@ -19,7 +19,7 @@ zig-out/http2-spike/venv/bin/python tools/http2-spike/verify.py zig-out/http2-sp
 The build verifies the nghttp2 1.71.0 release archive SHA-256, compiles only its
 26 library C sources, and generates C bindings with `zig translate-c`. It does
 not need CMake, a system nghttp2 installation, TLS libraries, or a Roc rebuild.
-The independent client uses hyper-h2 4.3.0 with pinned, hashed dependencies.
+The independent client uses hyper-h2 4.4.1 with pinned, hashed dependencies.
 
 All downloads, generated bindings, and binaries stay under `zig-out/http2-spike/`.
 The build copies the current `platform/host/` sources into that directory so
@@ -36,11 +36,11 @@ python3 tools/http2-spike/build.py --target x86_64-linux-musl
 
 Run `verify.py` with the corresponding executable on the matching Linux machine.
 For the existing arm64 `roxum-linux` Docker image, the pure Python dependencies
-from the host venv can also be used (adjust `python3.9` to the venv's version):
+from the host venv can also be used (adjust `python3.13` to the venv's version):
 
 ```sh
 docker run --rm -v "$PWD:/work" -w /work \
-  -e PYTHONPATH=/work/zig-out/http2-spike/venv/lib/python3.9/site-packages \
+  -e PYTHONPATH=/work/zig-out/http2-spike/venv/lib/python3.13/site-packages \
   roxum-linux python3 tools/http2-spike/verify.py zig-out/http2-spike/server-aarch64-linux-musl
 ```
 

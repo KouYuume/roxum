@@ -1,5 +1,5 @@
 # Independent Python gRPC client and generator, not server runtime dependencies.
-# PyPI wheel hashes for CPython 3.9-3.14 on macOS and Linux (x86_64/aarch64).
+# PyPI wheel hashes for CPython 3.10-3.14 on macOS and Linux (x86_64/aarch64).
 grpcio==1.78.2 \
     --hash=sha256:2edde67bc88cc0cab8712a6f3e3563feb8a48d35aa61e233fc5b1501c8d1d9b4 \
     --hash=sha256:e372ef10bf316930644388156d7989d7c27171656ad7e21970a12964bd0c37a5 \
@@ -47,7 +47,7 @@ grpcio-tools==1.78.2 \
     --hash=sha256:b4193f9733b8ce1da9271d729f6ef14ba2e3cf33a60efcefff635646534c871d \
     --hash=sha256:15ba7fc22f0c8a720d79617c7935b2cd5c848eaf43e48597e42d41792727d54e \
     --hash=sha256:6161fbf80855c89ee14ede60af3d7000c8f579180ae148683923536bd469356f
-setuptools==77.0.3 \
-    --hash=sha256:67122e78221da5cf550ddd04cf8742c8fe12094483749a792d56cd669d6cf58c
+setuptools==84.1.0 \
+    --hash=sha256:5231689c6ac8156cd155cfb98c3fd6fb252c3e7e9bd3d78b64d3c55f132624c9
 # Official platform-independent Python wheel, BSD-3-Clause.
 https://files.pythonhosted.org/packages/py3/p/protobuf/protobuf-6.33.5-py3-none-any.whl --hash=sha256:69915a973dd0f60f31a08b8318b73eab2bd6a392c79184b3612226b0a3f8ec02

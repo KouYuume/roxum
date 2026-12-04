@@ -6,7 +6,7 @@ ownership/state/allocation-failure unit checks. `zig build test` includes them.
 
 Run `zig build test-http2-wire` for independent hyper-h2 wire checks. The command
 creates a local venv under `zig-out/http2-engine/`, installs the hashed dependencies
-in `requirements.txt`, and launches the loopback-only fixture. Python 3.9+ with
+in `requirements.txt`, and launches the loopback-only fixture. Python 3.10+ with
 venv support is required; the first run needs PyPI access. `tools/check.py` includes
 this group, and the Linux test image provides `python3-venv`.
 

@@ -21,7 +21,7 @@ Copy the [example](example/README.md) from the matching release tag: files `app.
 Protobuf source archive into a separate `tools-source` directory. These steps do
 not require any local roxum platform or library source.
 
-Install the generator and independent Python client dependencies:
+The pinned wheels support CPython 3.10 through 3.14 on macOS and glibc-based Linux (arm64 and x86-64). Install the generator and independent client dependencies:
 
 ```sh
 python3 tools-source/tools/protoc-gen-roc/setup.py
