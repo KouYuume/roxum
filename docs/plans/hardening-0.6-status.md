@@ -143,13 +143,28 @@ and returning that last lease removes the empty origin pool. The test passed
 with and without ThreadSanitizer on macOS arm64 and Linux arm64. The TCP and
 HTTP client integration groups passed all six configurations on both platforms.
 
-### Remaining TCP handle checks
+### TCP lease handle limits
 
-The current handle layout reserves 16 bits for the connection slot, while
-the configured per-origin maximum can exceed 65,536 on large thread counts.
-The process-wide 32-bit lease generation also wraps. Review how to preserve
-valid configurations and stale-handle rejection at those representation
-limits before release. The teardown check above covers ordinary lease IDs.
+At `2411fbe`, the handle encoded a 16-bit connection slot even though the
+configured per-origin limit could exceed 65,536. A process-wide 32-bit
+generation counter wrapped and could eventually identify another lease.
+
+The worker now issues opaque, nonzero 64-bit IDs under the pool lock. An
+active lease table maps each ID to its pool and connection. Returning a
+connection, failing to open it, or closing it during request teardown removes
+the entry before the slot can be reused or the origin pool dropped. The table
+retains capacity for reuse. If it cannot grow, acquisition returns `TcpBusy`
+and wakes the next waiter for the available connection. A fault-injection
+test checks that the failed registration consumes no ID or slot and that
+a later registration succeeds.
+Once the worker has used the final ID, further acquisitions return `TcpBusy`
+until worker restart. Pool limits and the Roc handle type are unchanged.
+
+The host boundary test registers and releases connections at slot indices
+65,535, 65,536 and 65,537, using the last three available IDs. It verifies
+lookup while lent, rejection after release, and refusal to wrap. The focused
+lease tests passed with and without ThreadSanitizer on macOS arm64 and Linux
+arm64. The TCP, HTTP client and PostgreSQL integration groups passed on both.
 
 ## Remaining coverage
 

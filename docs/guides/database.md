@@ -143,7 +143,7 @@ Other errors: `PostgresTimedOut`, `PostgresClosed`, `PostgresFailed` (the connec
 process's requests hold more memory than `Server.Limits.request_memory`; answer 503), `PostgresLoginFailed(message)`,
 `PostgresTlsFailed`, `PostgresTlsRefused`, `PostgresDecodeFailed(message)`, `MissingRequiredField(column)` (the row
 type requires a column the result lacks), `PostgresTransactionEnded`, and the `Tcp...` errors of making a connection
-(`TcpConnectFailed`, `TcpBusy` when the pool stayed full, ...).
+(`TcpConnectFailed`, `TcpBusy` when the pool stayed full or the worker could not register a lease, ...).
 
 Messages name the column or the constraint but never the values: PostgreSQL's `DETAIL` field, which often contains
 values, is not read. In an adapter, map the database's errors to what the core understands (`Unavailable` in the

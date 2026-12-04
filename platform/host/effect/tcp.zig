@@ -11,7 +11,7 @@
 //! and are dropped once they have no connections.
 //!
 //! Every thread of the process shares the pools. `state_lock` guards
-//! the pool lists and each connection's `state`, `generation`, `holder`, and
+//! the pool and lease tables and each connection's `state`, `handle`, `holder`, and
 //! `idle_since`, and each pool's `waiters`; it is never held while waiting.
 //! The rest of a lent connection (socket, TLS session, scopes) belongs to
 //! the request that holds it. An origin pool is empty only while the lock
@@ -51,7 +51,7 @@ const OriginLimits = struct {
     idle_connections: ?usize = null,
     idle_nanoseconds: u64 = default_origin_idle_milliseconds * std.time.ns_per_ms,
 };
-/// Handles keep 16 bits for the pool; origin pools follow the fixed ones.
+/// Upper bound on origin pools; their indices follow the fixed pools.
 const maximum_origins = 0xffff - maximum_pools;
 /// The most bytes one read returns.
 pub const maximum_read_bytes = 64 * 1024;
@@ -62,11 +62,8 @@ const Connection = struct {
     state: State = .empty,
     socket: tcp.Socket = -1,
     session: ?*tls.Session = null,
-    /// Changes whenever the connection is lent, so a handle kept past its
-    /// `with!` no longer matches. Drawn from one counter for all
-    /// connections, so a dropped origin pool's slot reused by another
-    /// does not revive an old handle.
-    generation: u32 = 0,
+    /// Nonzero while this connection has an entry in the active lease table.
+    handle: u64 = 0,
     /// When an origin pool's connection last went idle.
     idle_since: u64 = 0,
     /// Opened for the current lease: the client must start its protocol.
@@ -103,7 +100,15 @@ const Connection = struct {
         }
     }
 
+    fn endLease(self: *Connection) void {
+        if (self.handle == 0) return;
+        const removed = leases.remove(self.handle);
+        std.debug.assert(removed);
+        self.handle = 0;
+    }
+
     fn close(self: *Connection) void {
+        self.endLease();
         self.clearScopes();
         if (self.session) |session| session.destroy();
         if (self.socket != -1) tcp.closeSocket(self.socket);
@@ -191,15 +196,23 @@ const Pool = struct {
 
 var pools: [maximum_pools]?*Pool = @splat(null);
 var origins: std.ArrayList(?*Pool) = .empty;
-var next_generation: u32 = 0;
+var leases = std.AutoHashMap(u64, Lease).init(std.heap.smp_allocator);
+var last_handle: u64 = 0;
 
-fn nextGeneration() u32 {
-    next_generation +%= 1;
-    return next_generation;
+/// Called under state_lock. Publish the lease only after its table entry fits.
+fn beginLease(pool: *Pool, pool_index: usize, connection: *Connection) error{Busy}!u64 {
+    // The available slot still needs a waiter if registration fails.
+    errdefer pool.wakeOne();
+    if (last_handle == std.math.maxInt(u64)) return error.Busy;
+    const handle = last_handle + 1;
+    leases.put(handle, .{ .pool = pool, .pool_index = pool_index, .connection = connection }) catch return error.Busy;
+    last_handle = handle;
+    connection.handle = handle;
+    connection.state = State.lent;
+    connection.holder = fiber.current();
+    return handle;
 }
 
-/// The pool with 0-based index `pool_index` in handles: a fixed pool, then
-/// the origin pools.
 fn poolAt(pool_index: usize) ?*Pool {
     if (pool_index < maximum_pools) return pools[pool_index];
     const origin_index = pool_index - maximum_pools;
@@ -207,29 +220,12 @@ fn poolAt(pool_index: usize) ?*Pool {
     return origins.items[origin_index];
 }
 
-const Lease = struct { pool: *Pool, connection: *Connection };
+const Lease = struct { pool: *Pool, pool_index: usize, connection: *Connection };
 
-fn handleOf(pool_index: usize, slot: usize, generation: u32) u64 {
-    return (@as(u64, pool_index + 1) << 48) | (@as(u64, slot) << 32) | generation;
-}
-
-/// The connection behind a handle lent by `acquire`, or null when the
-/// handle is stale or made up.
 fn leaseOf(handle: u64) ?Lease {
     state_lock.lock();
     defer state_lock.unlock();
-    return leaseOfLocked(handle);
-}
-
-fn leaseOfLocked(handle: u64) ?Lease {
-    const pool_number: usize = @intCast(handle >> 48);
-    if (pool_number == 0) return null;
-    const pool = poolAt(pool_number - 1) orelse return null;
-    const slot: usize = @intCast((handle >> 32) & 0xffff);
-    if (slot >= pool.connections.len) return null;
-    const connection = &pool.connections[slot];
-    if (connection.state != .lent or connection.generation != @as(u32, @truncate(handle))) return null;
-    return .{ .pool = pool, .connection = connection };
+    return leases.get(handle);
 }
 
 fn rocHost() abi.RocHost {
@@ -366,20 +362,21 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
     const asked_at = if (metrics.enabled()) tcp.monotonicNanoseconds() catch 0 else 0;
     while (true) {
         // An idle connection the server has not closed meanwhile.
-        for (pool.connections, 0..) |*connection, slot| {
+        for (pool.connections) |*connection| {
             if (!reuse_idle) break;
             if (connection.state != .idle) continue;
             if (!tcp.isQuiet(connection.socket)) {
                 connection.close();
                 continue;
             }
-            connection.state = .lent;
-            connection.generation = nextGeneration();
+            const handle = beginLease(pool, pool_index, connection) catch {
+                state_lock.unlock();
+                return acquired(abi.HostTcpAcquiredTag.Busy, 0);
+            };
             connection.new = false;
-            connection.holder = fiber.current();
             pool.noteLent(connection, asked_at);
             state_lock.unlock();
-            return acquired(.Lent, handleOf(pool_index, slot, connection.generation));
+            return acquired(abi.HostTcpAcquiredTag.Lent, handle);
         }
         // Room for a new one. The slot is taken before connecting, which may
         // suspend this request while others run. Without `reuse_idle`, an
@@ -395,11 +392,12 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
                 }
             }
         }
-        for (pool.connections, 0..) |*connection, slot| {
+        for (pool.connections) |*connection| {
             if (connection.state != .empty) continue;
-            connection.state = .lent;
-            connection.generation = nextGeneration();
-            connection.holder = fiber.current();
+            const handle = beginLease(pool, pool_index, connection) catch {
+                state_lock.unlock();
+                return acquired(abi.HostTcpAcquiredTag.Busy, 0);
+            };
             state_lock.unlock();
             const opened: OpenError!void = if (connect_deadline) |given| open(pool, connection, given) else blk: {
                 const own = tcp.Deadline.afterMilliseconds(pool.connect_timeout_milliseconds) catch break :blk error.ConnectFailed;
@@ -422,7 +420,7 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
             state_lock.lock();
             pool.noteLent(connection, asked_at);
             state_lock.unlock();
-            return acquired(.Lent, handleOf(pool_index, slot, connection.generation));
+            return acquired(abi.HostTcpAcquiredTag.Lent, handle);
         }
         // Every connection is in use: wait for one to come back. Off a
         // request fiber (in `init!`) nothing else could return one.
@@ -634,11 +632,12 @@ fn closeExcessIdle() void {
 pub fn hostedTcpRelease(handle: u64) callconv(std.builtin.CallingConvention.c) void {
     state_lock.lock();
     defer state_lock.unlock();
-    const lease = leaseOfLocked(handle) orelse return;
+    const lease = leases.get(handle) orelse return;
     lease.pool.noteReturned(lease.connection);
     if (lease.connection.broken) {
         lease.connection.close();
     } else {
+        lease.connection.endLease();
         lease.connection.clearScopes();
         lease.connection.state = State.idle;
         lease.connection.new = false;
@@ -652,8 +651,7 @@ pub fn hostedTcpRelease(handle: u64) callconv(std.builtin.CallingConvention.c) v
     lease.connection.idle_since = now;
     if (now != 0) closeExpiredIdle(now);
     closeExcessIdle();
-    const pool_number: usize = @intCast(handle >> 48);
-    if (poolAt(pool_number - 1) != null) dropOriginIfUnused(pool_number - 1 - maximum_pools);
+    dropOriginIfUnused(lease.pool_index - maximum_pools);
 }
 
 /// Closes the connections lent to a request that crashed: its Roc code will
@@ -921,17 +919,78 @@ test "a stopped pool waiter leaves the queue before the acquire deadline" {
     }
 }
 
-test "handles name the pool, the slot, and the lease" {
-    const handle = handleOf(2, 7, 0xdeadbeef);
-    try std.testing.expectEqual(@as(u64, 3), handle >> 48);
-    try std.testing.expectEqual(@as(u64, 7), (handle >> 32) & 0xffff);
-    try std.testing.expectEqual(@as(u32, 0xdeadbeef), @as(u32, @truncate(handle)));
-    try std.testing.expectEqual(@as(?Lease, null), leaseOf(handle));
-    try std.testing.expectEqual(@as(?Lease, null), leaseOf(0));
+test "TCP lease registration failure passes the wake to the next waiter" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const saved = leases;
+    leases = @TypeOf(leases).init(failing.allocator());
+    defer {
+        leases.deinit();
+        leases = saved;
+    }
+    var connections = [_]Connection{.{}};
+    var pool = Pool{ .host = &.{}, .port = 1, .bundle = null, .tls_later = false, .connect_timeout_milliseconds = 1, .acquire_timeout_milliseconds = 1, .connections = &connections };
+    pools[0] = &pool;
+    defer pools[0] = null;
+    var next: fiber.Fiber = undefined;
+    next.wait_serial = 1;
+    next.wait.expires_at_nanoseconds = 100;
+    defer pool.waiters.deinit(std.testing.allocator);
+    try pool.waiters.append(std.testing.allocator, .{ .target = &next, .serial = next.wait_serial });
+    const previous = last_handle;
+    try std.testing.expectEqual(abi.HostTcpAcquiredTag.Busy, hostedTcpAcquire(1).tag);
+    try std.testing.expectEqual(@as(u64, 0), next.wait.expires_at_nanoseconds);
+    try std.testing.expectEqual(previous, last_handle);
+    try std.testing.expectEqual(@as(u32, 0), leases.count());
+    try std.testing.expectEqual(State.empty, connections[0].state);
+    try std.testing.expectEqual(@as(u64, 0), connections[0].handle);
+
+    failing.fail_index = std.math.maxInt(usize);
+    const handle = try beginLease(&pool, 0, &connections[0]);
+    defer connections[0].close();
+    try std.testing.expectEqual(&connections[0], leaseOf(handle).?.connection);
+}
+
+test "TCP lease registration is removed when opening an origin connection fails" {
+    defer clearOrigins();
+    // The resolver rejects an embedded NUL before any network operation.
+    const found = try makeOrigin("bad\x00host", 443, null);
+    const index = maximum_pools + found.index;
+    const before = last_handle;
+    const deadline = tcp.Deadline.fromNow(0, 1);
+    state_lock.lock();
+    const result = lend(found.pool, index, deadline, deadline, true);
+    try std.testing.expectEqual(abi.HostTcpAcquiredTag.ResolveFailed, result.tag);
+    try std.testing.expectEqual(before + 1, last_handle);
+    try std.testing.expect(leaseOf(last_handle) == null);
+    try std.testing.expectEqual(State.empty, found.pool.connections[0].state);
+    dropOriginIfUnused(found.index);
+    try std.testing.expect(poolAt(index) == null);
+}
+
+test "TCP leases preserve high slot indices and stop before handle reuse" {
+    const count = 65_538;
+    const connections = try std.testing.allocator.alloc(Connection, count);
+    defer std.testing.allocator.free(connections);
+    @memset(connections, .{});
+    var pool = Pool{ .host = &.{}, .port = 1, .bundle = null, .tls_later = false, .connect_timeout_milliseconds = 1, .acquire_timeout_milliseconds = 1, .connections = connections };
+    const saved = last_handle;
+    defer last_handle = saved;
+    last_handle = std.math.maxInt(u64) - 3;
+    try std.testing.expect(leaseOf(0) == null);
+    for ([_]usize{ 65_535, 65_536, 65_537 }, 0..) |slot, i| {
+        const handle = try beginLease(&pool, 0, &connections[slot]);
+        defer connections[slot].close();
+        try std.testing.expectEqual(std.math.maxInt(u64) - 2 + @as(u64, i), handle);
+        try std.testing.expectEqual(&connections[slot], leaseOf(handle).?.connection);
+        hostedTcpRelease(handle);
+        try std.testing.expect(leaseOf(handle) == null);
+    }
+    try std.testing.expectError(error.Busy, beginLease(&pool, 0, &connections[0]));
+    try std.testing.expectEqual(State.empty, connections[0].state);
 }
 
 test "scopes end independently and cannot revive in a sibling or a later lease" {
-    var connections = [_]Connection{.{ .state = State.lent, .generation = 1 }};
+    var connections = [_]Connection{.{}};
     var pool = Pool{
         .host = &.{},
         .port = 1,
@@ -944,7 +1003,7 @@ test "scopes end independently and cannot revive in a sibling or a later lease" 
     pools[0] = &pool;
     defer pools[0] = null;
     defer connections[0].close();
-    const handle = handleOf(0, 0, 1);
+    const handle = try beginLease(&pool, 0, &connections[0]);
     const outer = hostedTcpOpenScope(handle);
     const inner = hostedTcpOpenScope(handle);
     try std.testing.expect(outer != 0 and inner != 0);
@@ -962,9 +1021,7 @@ test "scopes end independently and cannot revive in a sibling or a later lease" 
     hostedTcpRelease(handle);
     try std.testing.expectEqual(@as(usize, 0), connections[0].scopes.capacity);
     try std.testing.expect(!hostedTcpScopeActive(handle, remaining));
-    connections[0].state = State.lent;
-    connections[0].generation = 2;
-    const later_handle = handleOf(0, 0, 2);
+    const later_handle = try beginLease(&pool, 0, &connections[0]);
     const later_scope = hostedTcpOpenScope(later_handle);
     try std.testing.expect(hostedTcpScopeActive(later_handle, later_scope));
     try std.testing.expect(!hostedTcpScopeActive(handle, later_scope));
@@ -1026,11 +1083,13 @@ test "abandoning a TCP lease closes its socket and preserves a sibling lease" {
     var sockets: [2]c_int = undefined;
     try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &sockets));
     const slots = found.pool.connections;
-    slots[0] = .{ .state = State.lent, .generation = 1, .socket = sockets[0], .holder = &owner };
-    slots[1] = .{ .state = State.lent, .generation = 2, .socket = sockets[1], .holder = &sibling };
+    slots[0].socket = sockets[0];
+    slots[1].socket = sockets[1];
     const index = maximum_pools + found.index;
-    const first_handle = handleOf(index, 0, 1);
-    const sibling_handle = handleOf(index, 1, 2);
+    const first_handle = try beginLease(found.pool, index, &slots[0]);
+    const sibling_handle = try beginLease(found.pool, index, &slots[1]);
+    slots[0].holder = &owner;
+    slots[1].holder = &sibling;
     try std.testing.expect(hostedTcpOpenScope(first_handle) != 0);
     const scope = hostedTcpOpenScope(sibling_handle);
     try std.testing.expect(scope != 0);

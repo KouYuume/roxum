@@ -101,7 +101,8 @@ Tcp := [].{
 	## When `use!` returns, `Ok` or `Err`, the connection goes back to the pool,
 	## unless a read or write on it failed or `discard!` marked it; then it is
 	## closed. A connection that the server closed while it sat idle is
-	## replaced before it is lent.
+	## replaced before it is lent. Acquisition can return TcpBusy immediately
+	## if the worker cannot register another lease.
 	with! : Tcp.Pool, (Tcp.Connection => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])) => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])
 	with! = |Tcp.Pool.(pool), use!| {
 		connection = match HostTcp.acquire!(pool) {
@@ -139,8 +140,8 @@ Tcp := [].{
 	##   across all origins; beyond that the oldest closes
 	##
 	## `timeout_milliseconds` bounds waiting for a connection, resolving,
-	## connecting, and the TLS handshake together. `TcpBusy` means every
-	## connection stayed in use until then. As with `with!`, the connection
+	## connecting, and the TLS handshake together. `TcpBusy` can mean the pool
+	## stayed full until the deadline or the worker could not register a lease. As with `with!`, the connection
 	## goes back when `use!` returns, unless a read or write failed or
 	## `discard!` marked it.
 	with_origin! : Tcp.Origin, U64, (Tcp.Connection => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])) => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])
