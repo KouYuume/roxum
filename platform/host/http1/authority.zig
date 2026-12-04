@@ -23,15 +23,15 @@ const maximum_port: u32 = 65535;
 
 pub const Tracker = struct {
     state: State = State.host_start,
-    host_length: usize = 0,
-    port_length: usize = 0,
+    has_host: bool = false,
+    has_port_digit: bool = false,
     port_value: u32 = 0,
 
     literal_kind: LiteralKind = LiteralKind.unknown,
     ipv6_bytes: [45]u8 = undefined,
     ipv6_length: usize = 0,
-    ipv_future_version_length: usize = 0,
-    ipv_future_value_length: usize = 0,
+    has_version_digit: bool = false,
+    has_future_value: bool = false,
 
     pub fn consume(self: *Tracker, byte: u8) bool {
         self.state = switch (self.state) {
@@ -50,7 +50,7 @@ pub const Tracker = struct {
             else
                 State.failed,
             State.reg_name_percent_second => if (syntax.isHexDigit(byte)) blk: {
-                self.host_length += 3;
+                self.has_host = true;
                 break :blk State.reg_name;
             } else State.failed,
             State.ip_literal => if (byte == ']')
@@ -71,7 +71,7 @@ pub const Tracker = struct {
                 // must still name a TCP port.
                 self.port_value = self.port_value * 10 + (byte - '0');
                 if (self.port_value > maximum_port) break :blk State.failed;
-                self.port_length += 1;
+                self.has_port_digit = true;
                 break :blk State.port;
             } else State.failed,
             State.failed => State.failed,
@@ -87,7 +87,7 @@ pub const Tracker = struct {
         if (self.state != State.host_start and self.state != State.reg_name) return 0;
         const length = syntax.regNameRun(bytes);
         if (length == 0) return 0;
-        self.host_length += length;
+        self.has_host = true;
         self.state = State.reg_name;
         return length;
     }
@@ -107,7 +107,7 @@ pub const Tracker = struct {
             length += 1;
         }
         self.port_value = value;
-        self.port_length += length;
+        if (length != 0) self.has_port_digit = true;
         return length;
     }
 
@@ -121,19 +121,14 @@ pub const Tracker = struct {
             self.state == State.port or
             (allow_empty_host and self.state == State.host_start);
         if (!host_complete) return false;
-        if (!allow_empty_host and self.host_length == 0) return false;
-        if (require_port and
-            (self.state != State.port or self.port_length == 0))
-        {
-            return false;
-        }
-        return true;
+        if (!allow_empty_host and !self.has_host) return false;
+        return !require_port or self.has_port_digit;
     }
 
     fn consumeRegName(self: *Tracker, byte: u8) State {
         if (byte == '%') return State.reg_name_percent_first;
         if (!syntax.isRegNameUnescaped(byte)) return State.failed;
-        self.host_length += 1;
+        self.has_host = true;
         return State.reg_name;
     }
 
@@ -150,16 +145,16 @@ pub const Tracker = struct {
             LiteralKind.ipv6 => return self.appendIpv6Byte(byte),
             LiteralKind.ipv_future_version => {
                 if (syntax.isHexDigit(byte)) {
-                    self.ipv_future_version_length += 1;
+                    self.has_version_digit = true;
                     return true;
                 }
-                if (byte != '.' or self.ipv_future_version_length == 0) return false;
+                if (byte != '.' or !self.has_version_digit) return false;
                 self.literal_kind = LiteralKind.ipv_future_value;
                 return true;
             },
             LiteralKind.ipv_future_value => {
                 if (!syntax.isIpvFutureValue(byte)) return false;
-                self.ipv_future_value_length += 1;
+                self.has_future_value = true;
                 return true;
             },
         }
@@ -179,9 +174,9 @@ pub const Tracker = struct {
                 self.ipv6_bytes[0..self.ipv6_length],
             ),
             LiteralKind.ipv_future_version => false,
-            LiteralKind.ipv_future_value => self.ipv_future_value_length != 0,
+            LiteralKind.ipv_future_value => self.has_future_value,
         };
-        if (valid) self.host_length = 1;
+        if (valid) self.has_host = true;
         return valid;
     }
 };
@@ -253,6 +248,12 @@ test "authority validates registered names and percent encoding" {
         expected: bool,
     };
     const cases = [_]Case{
+        // A required host may consist of a single escaped byte; port zero
+        // still supplies a digit, unlike an omitted or empty port.
+        .{ .value = "%41:0", .expected = true },
+        .{ .value = ":0", .expected = false },
+        .{ .value = "a:", .expected = false },
+        .{ .value = "a", .expected = false },
         .{ .value = "example.com:443", .expected = true },
         .{ .value = "a%2Eb:1", .expected = true },
         .{ .value = "a%2:1", .expected = false },
@@ -341,7 +342,7 @@ test "a reg-name run leaves the tracker as per-byte consumption does" {
 
         try std.testing.expectEqual(per_byte_ok, with_run_ok);
         try std.testing.expectEqual(per_byte.state, with_run.state);
-        try std.testing.expectEqual(per_byte.host_length, with_run.host_length);
+        try std.testing.expectEqual(per_byte.has_host, with_run.has_host);
         try std.testing.expectEqual(per_byte.finish(false, false), with_run.finish(false, false));
     }
 }
