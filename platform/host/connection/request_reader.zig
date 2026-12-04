@@ -408,9 +408,12 @@ pub const BodyStream = struct {
         recovery_deadline: ?net.Deadline,
     ) Error!RecoveryOutcome {
         var decoder = self.decoder;
-        // The bytes the event loop decoded are only skipped.
+        if (self.predecoded_remaining > maximum_bytes) return RecoveryOutcome.limit_exceeded;
+        // Unread prefetched bytes count toward recovery even though the
+        // decoder already consumed their wire representation.
         var wire_offset = self.wire_offset + self.predecoded_remaining;
-        const decoded_at_start = decoder.decoded_length;
+        const delivered = decoder.decoded_length - self.predecoded_remaining;
+        var body_wire = self.body_wire;
 
         while (true) {
             if (wire_offset == self.reader.end) {
@@ -425,7 +428,7 @@ pub const BodyStream = struct {
                 };
             }
 
-            const discarded = decoder.decoded_length - decoded_at_start;
+            const discarded = decoder.decoded_length - delivered;
             const remaining_budget = maximum_bytes -| discarded;
             const available = self.reader.end - wire_offset;
             const feed_length = if (remaining_budget == 0)
@@ -433,32 +436,26 @@ pub const BodyStream = struct {
             else
                 @min(available, remaining_budget);
             const pending = self.reader.wire_buffer[wire_offset..][0..feed_length];
-            switch (decoder.feed(pending)) {
-                chunked.FeedResult.need_more => |progress| {
-                    if (progress.consumed == 0) return error.InvalidChunkedBody;
-                    wire_offset += progress.consumed;
-                },
-                chunked.FeedResult.data => |data| {
-                    if (data.consumed == 0) return error.InvalidChunkedBody;
-                    if (decoder.decoded_length - decoded_at_start > maximum_bytes) {
-                        return RecoveryOutcome.limit_exceeded;
-                    }
-                    wire_offset += data.consumed;
-                },
-                chunked.FeedResult.complete => |completion| {
-                    if (completion.decoded_length - decoded_at_start > maximum_bytes) {
-                        return RecoveryOutcome.limit_exceeded;
-                    }
-                    wire_offset += completion.consumed;
-                    self.decoder = decoder;
-                    self.wire_offset = wire_offset;
-                    self.predecoded_remaining = 0;
-                    self.finishAt(wire_offset);
-                    return RecoveryOutcome{
-                        .recovered = completion.decoded_length - decoded_at_start,
-                    };
-                },
+            const result = decoder.feed(pending);
+            const consumed = switch (result) {
+                chunked.FeedResult.need_more => |progress| progress.consumed,
+                chunked.FeedResult.data => |data| data.consumed,
+                chunked.FeedResult.complete => |completion| completion.consumed,
                 chunked.FeedResult.err => return error.InvalidChunkedBody,
+            };
+            if (consumed == 0) return error.InvalidChunkedBody;
+            body_wire +|= consumed;
+            if (request_limits.framingIsExcessive(body_wire, decoder.decoded_length)) return error.RequestBodyTooLarge;
+            const recovered = decoder.decoded_length - delivered;
+            if (recovered > maximum_bytes) return RecoveryOutcome.limit_exceeded;
+            wire_offset += consumed;
+            if (result == chunked.FeedResult.complete) {
+                self.decoder = decoder;
+                self.body_wire = body_wire;
+                self.wire_offset = wire_offset;
+                self.predecoded_remaining = 0;
+                self.finishAt(wire_offset);
+                return RecoveryOutcome{ .recovered = recovered };
             }
         }
     }
@@ -874,6 +871,32 @@ test "seeding copies a small head and takes a larger buffer without a copy" {
         } else {
             try std.testing.expectEqual(case.length, length);
             try std.testing.expectEqual(original, buffer.ptr);
+        }
+    }
+}
+
+test "buffered recovery includes the final chunk in the framing allowance" {
+    const terminal = "0\r\n\r\n";
+    const allowance = request_limits.framing_allowance_bytes;
+    for ([_]usize{ allowance - 1, allowance, allowance + 1 }) |total_wire| {
+        var reader = Reader{};
+        defer reader.deinit();
+        try reader.seed(terminal, null);
+        var stream = BodyStream{
+            .reader = &reader,
+            .socket = -1,
+            .framing = http1.BodyFraming.chunked,
+            .wire_offset = 0,
+            .content_remaining = 0,
+            .deadline = try net.Deadline.afterMilliseconds(1000),
+            .body_wire = total_wire - terminal.len,
+        };
+        if (total_wire > allowance) {
+            try std.testing.expectError(error.RequestBodyTooLarge, stream.discardBuffered());
+            try std.testing.expect(!stream.isFullyConsumed());
+        } else {
+            try std.testing.expectEqual(@as(usize, 0), (try stream.discardBuffered()).recovered);
+            try std.testing.expectEqual(total_wire, stream.body_wire);
         }
     }
 }
