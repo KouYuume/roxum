@@ -15,11 +15,11 @@
       "tools/archive-host.sh",
       "platform/NGHTTP2-LICENSE"
     ],
-    "source_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+    "source_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
     "artifact": {
       "kind": "local",
       "location": "platform/main.roc",
-      "content_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523"
+      "content_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4"
     }
   },
   "integrations": [
@@ -31,12 +31,12 @@
         "tests/platform-package/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "tests/platform-package/run.sh",
         "tests/platform-package/verify.py"
       ],
-      "compatibility_sha256": "de74168737616a90e00704be112afebda2b71309eb3c6bfaf26c4b704b7eb465",
+      "compatibility_sha256": "91571107f7b2e8eea7284651e6c9a2e98b5ebbdb34c120ad6528d3192d897188",
       "max_unpacked_bytes": 65536
     },
     {
@@ -47,14 +47,14 @@
         "integrations/roxum-sse/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-sse/example/unsafe-event.roc",
         "integrations/roxum-sse/example/run.sh",
         "integrations/roxum-sse/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "8d41dce05711789dcc2cdb16566aa07b3391961e8895bb58cf85f5e6adf401f1",
+      "compatibility_sha256": "c9ed8b3330f6c4d2a0adf316d5f8e41ee92dc08f5a62e4f9d1eb81c525e8d39e",
       "max_unpacked_bytes": 65536
     },
     {
@@ -65,13 +65,13 @@
         "integrations/roxum-set-header/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-set-header/example/run.sh",
         "integrations/roxum-set-header/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "5b734071af1bb028fc78dafacf3cd26f09ddf3378e91f000a2f27fc43baf7ae4",
+      "compatibility_sha256": "29275cb77752ffec6101fc42c571d1b46c253f8eb2540a9ad18209a78152f074",
       "max_unpacked_bytes": 65536
     },
     {
@@ -82,13 +82,13 @@
         "integrations/roxum-trace/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-trace/example/run.sh",
         "integrations/roxum-trace/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "9023f86fa3bc008750d7abac0e2c3d74ee5018ee49f9df28fd13bcc474c1a260",
+      "compatibility_sha256": "f7b4f683da55a4d5278db6cd1c83f6c14a146f4564cf834c3520b82e1d403545",
       "max_unpacked_bytes": 65536
     },
     {
@@ -99,13 +99,13 @@
         "integrations/roxum-normalize-path/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-normalize-path/example/run.sh",
         "integrations/roxum-normalize-path/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "6f7dadc6d48faf3d7249d7e896a707d192e6de5fd6f53e55c330a1821a2a3829",
+      "compatibility_sha256": "8d2dd984caf79258560893831367a121f10253aa85c115ce2b8436a9ea48e357",
       "max_unpacked_bytes": 65536
     },
     {
@@ -116,13 +116,13 @@
         "integrations/roxum-cors/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-cors/example/run.sh",
         "integrations/roxum-cors/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "f36c9cf6c605e2583083e29ba6d7e96a22661854886bfc55ee63f7b83db75e75",
+      "compatibility_sha256": "f5ac728b15168c2ae6756f44eed7b7a4a5e45eb982a4406c78865ac69c87dd0d",
       "max_unpacked_bytes": 65536
     },
     {
@@ -134,13 +134,13 @@
         "integrations/roxum-proxy-headers/example/untrusted-app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-proxy-headers/example/run.sh",
         "integrations/roxum-proxy-headers/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "cc309a5ec3a828ebe0cff3f9efede9444b1bde15a60d32569f11a99bdba5dfde",
+      "compatibility_sha256": "c9b32889487f90c009e66a23bea4eec4e77e8bb0bb39a7edf9aba649628d4022",
       "max_unpacked_bytes": 65536
     },
     {
@@ -152,7 +152,7 @@
         "integrations/roxum-postgres/tests/protocol.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-postgres/example/run.sh",
         "integrations/roxum-postgres/example/run.py",
@@ -161,7 +161,7 @@
         "tests/support/roxum_process.py",
         "integrations/roxum-postgres/tests/protocol.py"
       ],
-      "compatibility_sha256": "e69f699b62b403fc06ed0f5ef4666fac9c1f08c74ad9eaa5ffb36b030eca4bb0",
+      "compatibility_sha256": "7df85bcb38b2fb10e3c5f86b81145c38d25fdd0b84889e059a87d28e6e18cde3",
       "max_unpacked_bytes": 131072
     },
     {
@@ -172,13 +172,13 @@
         "tests/http-client/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "tests/http-client/run.sh",
         "tests/http-client/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "92bed944f22cf984b809bfeab2501741337a4be20eb70aa4d91b3036e7ccb379",
+      "compatibility_sha256": "dd27689fe9b721f125dcef5f24e573d970ad4185760368b0305b80282419200e",
       "max_unpacked_bytes": 131072
     },
     {
@@ -189,13 +189,13 @@
         "integrations/roxum-cookie/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-cookie/example/run.sh",
         "integrations/roxum-cookie/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "dd2f065268ccd7b160b63ce48ceb455eeaaa882054b9a1627c73f1b1a8cea185",
+      "compatibility_sha256": "126f2bfc78b5702500fb4b397036244da888e6cb0b0f029fe6c5b7163cbdece7",
       "max_unpacked_bytes": 65536
     },
     {
@@ -206,13 +206,13 @@
         "integrations/roxum-rate-limit/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-rate-limit/example/run.sh",
         "integrations/roxum-rate-limit/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "97d20c69c1e7990df369b85130dca8798a61b7df668cd0dedf7103ad1a204a74",
+      "compatibility_sha256": "1e42d47604fcab7e3981dc08b9d6b6d5b4d23ec23fb62fff107e45e2fc006f14",
       "max_unpacked_bytes": 65536
     },
     {
@@ -223,13 +223,13 @@
         "integrations/roxum-concurrency-limit/example/app.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "integrations/roxum-concurrency-limit/example/run.sh",
         "integrations/roxum-concurrency-limit/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "7c4d33fe79a98bd0add918258627ff8a10a025c9769d78c9b680a795c8043cd9",
+      "compatibility_sha256": "cf23cc909d391ea30d0106490afeec96a4cf1b78109a76f4530b64bb458a8419",
       "max_unpacked_bytes": 65536
     },
     {
@@ -244,7 +244,7 @@
         "tests/grpc-streaming/acceptance.roc"
       ],
       "platform_versions": "^0.5",
-      "requires_platform_sha256": "d8addd6f51461573d0cbce19a55d7f35050decf64abb501bc1e66ffef2974523",
+      "requires_platform_sha256": "f8fca4c5c3659d2f721c8b99245eb53bb5ab4393638aaf0b16c078327db98ca4",
       "compatibility_files": [
         "tests/grpc-wire/checks.sh",
         "tests/grpc-wire/verify.py",
@@ -300,7 +300,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "591408359153a1d23b7415219252b65775e16e98dae25c9376260b508d13069c",
+      "compatibility_sha256": "2aa47eee31ee5e1c25560a9d9fa1c8ef12fca52ff76676e1bb68cea4654eefa8",
       "max_unpacked_bytes": 65536
     }
   ]
