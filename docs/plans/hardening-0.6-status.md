@@ -15,7 +15,7 @@ Use `git diff --name-only v0.5.0 3637c3e8` to reproduce the change inventory.
 |---|---|
 | Python dependencies | On December 4, the ten open Dependabot alerts cover five advisories. Both the gRPC example and unary test pin setuptools (GHSA-xmj3-9gf7-h52w, GHSA-h35f-9h28-mq5c, GHSA-5rjg-fvgr-3xxf). The HTTP/2 test and transport spike each pin h2 (GHSA-6hr6-w5qg-qmwg) and hpack (GHSA-8v8h-hg4w-mvq2). Updated all four manifests to hashed wheels for setuptools 84.1.0, h2 4.4.1 and hpack 4.2.0 as applicable. In a fresh CPython 3.10.21 environment on arm64mac, the example and wire manifests installed together with hashes enforced. pip check, service stub generation and importing the generated client passed. The distributed gRPC example installs Python tooling on developer machines. The Roc server runs independently. |
 | Interoperability | On arm64mac, the HTTP/2 wire, gRPC unary and gRPC example check groups passed. The spike's independent client passed its multiplexing and disconnect checks after rebuilding the spike from this tree. On Linux arm64 a fresh virtual environment accepted the hashed wheels, imported the HTTP/2 client and ran the Python gRPC compiler. |
-| Request ownership | Traced the new direct heap pointer in ArenaEnvironment.hostAllocator and streamHostAllocator to HostAllocator allocation and deallocation. The stream allocator uses the detached heap after adoption, and releaseStream deinitializes that heap. Decoder-owned frees take the decoder allocator path. The 36 tests rooted at platform/host/allocator/arena.zig passed on Darwin arm64 and Linux arm64, including reset, stream detach, worker clone, alignment and budget recovery. Concurrent scheduler completion and cancellation remain open. |
+| Request ownership | Traced the new direct heap pointer in ArenaEnvironment.hostAllocator and streamHostAllocator to HostAllocator allocation and deallocation. The stream allocator uses the detached heap after adoption, and releaseStream deinitializes that heap. Decoder-owned frees take the decoder allocator path. The 36 tests rooted at platform/host/allocator/arena.zig passed on Darwin arm64 and Linux arm64, including reset, stream detach, worker clone, alignment and budget recovery. Wait registration and wake ordering are covered below. |
 | Host cleanup | The changed host files contain one public Zig function name that occurs just once across tracked Zig files, beginStreamStep. Checked the entire repository for the name and traced the internal request_debug imports. HTTP/1 uses beginRequest with deferred endRequest, and the server handles the HTTP/2 request label. The function is neither a hosted ABI export nor a Roc API. Removed it and verified the debug/crash log contract with `python3 tools/check.py --only test-m9b-4` on arm64mac. This search covers named functions only. |
 
 ## Integration and distribution checks
@@ -33,12 +33,36 @@ listener setup script. The additional groups `test-http2-roc`,
 `test-http2-listener`, `test-grpc-wire`, `test-grpc-streaming`, `test-files`,
 `test-sse-subscription` and `test-inbound-tls` passed on arm64mac.
 
+## Wait registration and blocking completion
+
+Reviewed the scheduler starting at `9365935`. A fiber numbers successive waits
+across pool reuse. A wake may arrive before the scheduler registers the wait.
+A later notification carrying an older serial could overwrite the pending wake:
+the regression test expected one runnable fiber and collected zero. The registry
+now retains the highest notified serial. Under its mutex it checks slot ownership
+before reading the suspended fiber's wait state. The registry slot lives outside
+the wait record that a running fiber resets.
+
+A second test delivers a real socket event and a wake for the same wait. It
+checks both orders of event consumption and expiry collection, rejects a replayed
+event, and observes a single runnable fiber. A separate case consumes readiness
+first, registers a different fiber in the same slot and delivers both a stale
+completion and the old event. The new wait still expires once at its own deadline.
+
+Blocking workers publish completion after the final access to the fiber, under
+the wait registry lock. A caller resumed by that notification already sees the
+completed job. An independent wake while the job is still running uses the
+existing 50 ms recheck. The ordinary and ThreadSanitizer scheduler suites passed
+on macOS arm64 (130 tests per run) and Linux arm64 (131).
+The HTTP/2 Roc fixture and graceful shutdown passed on both platforms. File I/O
+and gRPC streaming also passed across their configured arm64mac variants.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
 | HTTP/1 parser, framing, authority and response encoder | Trace the changed parsing and serialization paths through the connection and proxy-header consumer. Record acceptance and rejection at field and message boundaries. |
-| Event loop, scheduler, request bridge and streaming handles | Follow acquisition through normal release, timeout, cancellation and worker shutdown. Check suspended and detached ownership on affected backends. |
+| Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. Check resource release when registration or ready-queue allocation fails. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
 | Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |

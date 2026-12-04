@@ -179,7 +179,7 @@ fn runReady(waits: *scheduler.Waits, environment: *Environment, handled: *usize,
         const job: *Job = @ptrCast(@alignCast(target.userdata.?));
         if (!job.registered or job.target != target) return error.InvalidReadyJob;
         // A slot may be reused by an earlier resumed job from this batch.
-        if (waits.slots.items[target.wait.slot]) |entry| {
+        if (waits.slots.items[target.wait_slot]) |entry| {
             if (entry.target == target) return error.ResumeWhileRegistered;
         }
         job.registered = false;
