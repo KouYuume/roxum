@@ -180,11 +180,35 @@ and above the unread length, and parsing the next pipelined request. A
 counter-boundary test covers framing totals one byte below, at and one byte
 above the allowance. Both passed on macOS arm64 and Linux arm64.
 
+### HTTP/1 authority and forwarded addresses
+
+The HTTP/1 parser shares an authority tracker between the Host field,
+absolute-form targets and CONNECT targets. Host permits an empty value.
+HTTP(S) absolute-form requires a host and rejects userinfo. CONNECT syntax
+requires both a host and port digits; the request bridge does not expose a
+CONNECT tunnel to the application.
+
+Four counters recorded lengths used only to detect a nonempty component.
+The tracker now records presence for the host, port digits, IPvFuture
+version digits and IPvFuture value. Its size on macOS arm64 fell from 96
+to 64 bytes. Port range checks still use the numeric value. Tests distinguish
+a zero port from an empty or omitted port and a percent-encoded host from
+an empty one. Existing parser tests exercise fragmented input, malformed
+escapes, IP literals and the port limit.
+
+The proxy-headers integration bases trust on the direct peer address.
+Its trusted-peer path reads forwarded addresses independently of the
+request-target authority. The integration fixture checks repeated fields,
+bracketed IPv6 with a port, malformed addresses and forwarding-field removal
+for an untrusted peer. The fixture passed on all six backend and allocator
+combinations on macOS arm64 and Linux arm64. The Zig test suite also passed
+on both platforms.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| HTTP/1 parser, framing, authority and response encoder | Trace the changed parsing and serialization paths through the connection and proxy-header consumer. Record acceptance and rejection at field and message boundaries. |
+| HTTP/1 parser, framing and response encoder | Review remaining field and message boundaries, including response serialization through the connection. |
 | Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
