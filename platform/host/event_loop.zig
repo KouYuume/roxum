@@ -1669,7 +1669,7 @@ pub const Loop = struct {
             }
             if (scheduler.isFiberToken(event.token)) {
                 const waits = handoff.waits orelse continue;
-                const resumed = waits.onEvent(event.token, self.now) catch diagnostics.fatal("out of memory resuming a fiber");
+                const resumed = waits.onEvent(event.token, self.now);
                 if (resumed) |target| handoff.work.push(.{ .resumed = target }) catch diagnostics.fatal("out of memory queueing a fiber");
                 continue;
             }
@@ -1678,7 +1678,7 @@ pub const Loop = struct {
         const waits = handoff.waits orelse return;
         var ready: std.ArrayList(*fiber.Fiber) = .empty;
         defer ready.deinit(std.heap.smp_allocator);
-        waits.collectExpired(self.now, &ready) catch diagnostics.fatal("out of memory resuming a fiber");
+        waits.collectExpired(self.now, &ready, std.heap.smp_allocator) catch diagnostics.fatal("out of memory resuming a fiber");
         // A wake meant for the thread blocked on the poller (`passOnWake`).
         if (took_wake) waits.passOnWake();
         for (ready.items) |target| handoff.work.push(.{ .resumed = target }) catch diagnostics.fatal("out of memory queueing a fiber");

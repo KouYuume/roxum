@@ -523,12 +523,12 @@ fn pollEvents(comptime Request: type, thread: *Request.Thread, block: bool) !voi
             continue;
         }
         if (scheduler_module.isFiberToken(event.token)) {
-            if (try waits.onEvent(event.token, io.now)) |target| try thread.ready.append(std.heap.smp_allocator, target);
+            try waits.collectEvent(event.token, io.now, &thread.ready, std.heap.smp_allocator);
             continue;
         }
         io.onEvent(event);
     }
-    try waits.collectExpired(io.now, &thread.ready);
+    try waits.collectExpired(io.now, &thread.ready, std.heap.smp_allocator);
     if (!block and took_wake) waits.passOnWake();
 }
 

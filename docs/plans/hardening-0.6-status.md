@@ -57,12 +57,41 @@ on macOS arm64 (130 tests per run) and Linux arm64 (131).
 The HTTP/2 Roc fixture and graceful shutdown passed on both platforms. File I/O
 and gRPC streaming also passed across their configured arm64mac variants.
 
+## Wait registry allocation failures
+
+At `33d0647`, removing a wait decremented the registered count before a
+fallible append to the free-slot list. The deadline collector could also remove
+a socket watch and its entry before the ready list had room for the fiber.
+Production propagates these errors to worker exit. The ordering matters to the
+registry contract even when the process cannot continue serving that request.
+
+The registry reserves space to recycle each slot when it grows. Returning a
+slot after a failed watch, socket event or timeout now requires no allocation.
+The Roc thread reserves room for a valid event under the registry mutex before
+taking ownership. Stale events do not grow the queue. Expiry collection reserves
+one destination entry before removing the watch. If a batch stops early, earlier
+entries belong to the ready list and remaining waits stay registered.
+
+Fault-injection checks cover a delivered socket token with an empty destination,
+a two-fiber expiry batch with space for one, and retry after either failure.
+The remaining socket watch delivers its token after expiry collection runs out
+of space. Separate checks fail each of the two registry-growth allocations,
+then register and collect the same suspended fiber once.
+A failed OS watch also returns its slot for reuse. The ordinary and
+ThreadSanitizer scheduler suites passed on macOS arm64 (133 tests per run)
+and Linux arm64 (134 per run). Replaying a token in the registry test uses
+the token retained by the test caller. The production poll loop exits the worker
+on an unhandled error. The acceptor also exits if its shared work queue cannot
+accept a collected fiber. The HTTP/2 Roc fixture and admission checks passed
+on arm64mac and arm64musl. Graceful shutdown and the three platform-package
+checks also passed on arm64mac.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
 | HTTP/1 parser, framing, authority and response encoder | Trace the changed parsing and serialization paths through the connection and proxy-header consumer. Record acceptance and rejection at field and message boundaries. |
-| Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. Check resource release when registration or ready-queue allocation fails. |
+| Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
 | Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |
