@@ -105,7 +105,7 @@ pub const Waits = struct {
         if (target.wait.socket >= 0) {
             self.poller.watchOnce(target.wait.socket, readable(target), fiberToken(slot, self.generation)) catch return error.PollerChangeFailed;
         }
-        target.wait.slot = slot;
+        target.wait_slot = slot;
         self.slots.items[slot] = .{ .target = target, .generation = self.generation };
         self.waiting += 1;
         if (target.woken_serial == target.wait_serial) target.wait.expires_at_nanoseconds = 0;
@@ -122,15 +122,22 @@ pub const Waits = struct {
     /// waits for comes back to its pool. `serial` names the wait; a wake for
     /// a wait that has not registered yet is kept for it.
     pub fn wake(self: *Waits, target: *fiber.Fiber, serial: u64) void {
+        self.wakeAndPublish(target, serial, null);
+    }
+
+    /// A blocking job's completion releases its job and target. Publish it
+    /// after the last target access and before a collector can take the wake.
+    pub fn wakeAndPublish(self: *Waits, target: *fiber.Fiber, serial: u64, done: ?*std.atomic.Value(bool)) void {
         {
             self.mutex.lock();
             defer self.mutex.unlock();
-            target.woken_serial = serial;
-            if (target.wait_serial != serial) return;
-            const slot = target.wait.slot;
+            defer if (done) |flag| flag.store(true, std.builtin.AtomicOrder.release);
+            target.woken_serial = @max(target.woken_serial, serial);
+            const slot = target.wait_slot;
             if (slot >= self.slots.items.len) return;
             const entry = self.slots.items[slot] orelse return;
-            if (entry.target != target) return;
+            // Only a registered fiber is suspended and has a stable wait_serial.
+            if (entry.target != target or target.wait_serial != serial) return;
             target.wait.expires_at_nanoseconds = 0;
             self.earliest.store(0, std.builtin.AtomicOrder.release);
         }
@@ -339,6 +346,86 @@ test "a waiting fiber resumes when its socket becomes readable" {
     setup.pool.release(target);
 }
 
+test "a socket event and a wake deliver a registered wait exactly once" {
+    for ([_]bool{ false, true }) |collect_first| {
+        var setup: TestSetup = undefined;
+        try setup.init();
+        defer setup.deinit();
+        const ends = try socketPair();
+        defer _ = std.c.close(ends[0]);
+        defer _ = std.c.close(ends[1]);
+        var probe = WaitProbe{ .socket = ends[0], .expires_at = std.math.maxInt(u64) };
+        const target = try setup.pool.acquire(WaitProbe.start, &probe);
+        fiber.resumeFiber(target);
+        try setup.waits.addWaiting(target);
+        try testing.expectEqual(@as(isize, 1), std.c.write(ends[1], "x", 1));
+
+        var raw: [8]poller_backend.RawEvent = undefined;
+        var events: [8 * poller_backend.events_per_raw]poller_backend.Event = undefined;
+        const reported = try setup.poller.wait(&raw, &events, 1000);
+        try testing.expectEqual(@as(usize, 1), reported.len);
+        const token = reported[0].token;
+        var ready: std.ArrayList(*fiber.Fiber) = std.ArrayList(*fiber.Fiber).empty;
+        defer ready.deinit(std.heap.smp_allocator);
+        var done = std.atomic.Value(bool).init(false);
+        setup.waits.wakeAndPublish(target, target.wait_serial, &done);
+        try testing.expect(done.load(std.builtin.AtomicOrder.acquire));
+        if (collect_first) try setup.waits.collectExpired(1, &ready);
+        if (try setup.waits.onEvent(token, 1)) |woken| try ready.append(std.heap.smp_allocator, woken);
+        try setup.waits.collectExpired(1, &ready);
+        try testing.expectEqual(@as(usize, 1), ready.items.len);
+        try testing.expectEqual(target, ready.items[0]);
+        try testing.expectEqual(null, try setup.waits.onEvent(token, 1));
+        try testing.expect(!setup.waits.hasWaiting());
+        fiber.resumeFiber(target);
+        try testing.expectEqual(fiber.Wait.Outcome.timed_out, probe.outcome.?);
+        setup.pool.release(target);
+    }
+}
+
+test "a late completion leaves a reused socket wait slot registered" {
+    var setup: TestSetup = undefined;
+    try setup.init();
+    defer setup.deinit();
+    const ends = try socketPair();
+    defer _ = std.c.close(ends[0]);
+    defer _ = std.c.close(ends[1]);
+    var first = WaitProbe{ .socket = ends[0], .expires_at = 10 };
+    const previous = try setup.pool.acquire(WaitProbe.start, &first);
+    fiber.resumeFiber(previous);
+    try setup.waits.addWaiting(previous);
+    try testing.expectEqual(@as(isize, 1), std.c.write(ends[1], "x", 1));
+    var raw: [8]poller_backend.RawEvent = undefined;
+    var events: [8 * poller_backend.events_per_raw]poller_backend.Event = undefined;
+    const reported = try setup.poller.wait(&raw, &events, 1000);
+    try testing.expectEqual(@as(usize, 1), reported.len);
+    const token = reported[0].token;
+    try testing.expectEqual(previous, (try setup.waits.onEvent(token, 1)).?);
+    fiber.resumeFiber(previous);
+    defer setup.pool.release(previous);
+    try testing.expectEqual(fiber.Wait.Outcome.ready, first.outcome.?);
+
+    var next = WaitProbe{ .socket = -1, .expires_at = 10 };
+    const current = try setup.pool.acquire(WaitProbe.start, &next);
+    fiber.resumeFiber(current);
+    try setup.waits.addWaiting(current);
+    try testing.expectEqual(previous.wait_slot, current.wait_slot);
+    var done = std.atomic.Value(bool).init(false);
+    setup.waits.wakeAndPublish(previous, previous.wait_serial, &done);
+    try testing.expect(done.load(std.builtin.AtomicOrder.acquire));
+    try testing.expectEqual(first.expires_at, previous.wait.expires_at_nanoseconds);
+    try testing.expectEqual(null, try setup.waits.onEvent(token, 1));
+    var ready: std.ArrayList(*fiber.Fiber) = std.ArrayList(*fiber.Fiber).empty;
+    defer ready.deinit(std.heap.smp_allocator);
+    try setup.waits.collectExpired(9, &ready);
+    try testing.expectEqual(@as(usize, 0), ready.items.len);
+    try setup.waits.collectExpired(10, &ready);
+    try testing.expectEqual(@as(usize, 1), ready.items.len);
+    try testing.expectEqual(current, ready.items[0]);
+    fiber.resumeFiber(current);
+    setup.pool.release(current);
+}
+
 test "a deadline sooner than the blocked poller's wakes it, whatever the earliest is" {
     var setup: TestSetup = undefined;
     try setup.init();
@@ -484,8 +571,11 @@ test "a wake that comes before the wait registers is kept for it" {
     var probe = WaitProbe{ .socket = -1, .expires_at = (try net.monotonicNanoseconds()) + 10 * std.time.ns_per_s };
     const target = try setup.pool.acquire(WaitProbe.start, &probe);
     fiber.resumeFiber(target);
-    // The fiber has suspended but is not registered yet.
-    setup.waits.wake(target, target.wait_serial);
+    // A delayed wake for the previous wait must not overwrite the pending one.
+    var done = std.atomic.Value(bool).init(false);
+    setup.waits.wakeAndPublish(target, target.wait_serial, &done);
+    try testing.expect(done.load(std.builtin.AtomicOrder.acquire));
+    setup.waits.wake(target, target.wait_serial - 1);
     try setup.waits.addWaiting(target);
     var ready: std.ArrayList(*fiber.Fiber) = .empty;
     defer ready.deinit(std.heap.smp_allocator);

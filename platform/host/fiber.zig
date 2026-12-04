@@ -240,6 +240,9 @@ pub const Fiber = struct {
     /// scheduler's that resumed it last (`tsan`).
     tsan_fiber: ?*anyopaque = null,
     tsan_scheduler: ?*anyopaque = null,
+    /// Last slot assigned under the wait registry mutex. The fiber must not
+    /// reset it while preparing its next wait.
+    wait_slot: u32 = 0,
     /// The wait a wake asked to end (`fiber_wait.wake`), which may come
     /// before the wait is registered.
     woken_serial: u64 = 0,
@@ -310,8 +313,6 @@ pub const Wait = struct {
     events: i16 = 0,
     expires_at_nanoseconds: u64 = 0,
     outcome: Outcome = .ready,
-    /// The wait's slot in the process's waits while it is registered.
-    slot: u32 = 0,
 
     pub const Outcome = enum { ready, timed_out };
 };

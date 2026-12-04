@@ -68,11 +68,7 @@ fn work(owner: *Queue) void {
     while (true) {
         const job = owner.pop();
         job.run(job);
-        // Read before `done`: once it is set the waiter may free the job.
-        const target = job.target;
-        const serial = job.serial.load(std.builtin.AtomicOrder.acquire);
-        job.done.store(true, std.builtin.AtomicOrder.release);
-        fiber_wait.wake(target, serial);
+        fiber_wait.waits.?.wakeAndPublish(job.target, job.serial.load(std.builtin.AtomicOrder.acquire), &job.done);
     }
 }
 
@@ -86,6 +82,7 @@ const recheck_nanoseconds: u64 = 50 * std.time.ns_per_ms;
 /// is seen at the request's next wait.
 pub fn run(job: *Job) void {
     const target = fiber.current() orelse return job.run(job);
+    if (fiber_wait.waits == null) return job.run(job);
     const locals = fiber.currentLocals() orelse unreachable;
     const guard = locals.stream_guard;
     locals.stream_guard = null;
