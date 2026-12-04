@@ -707,6 +707,37 @@ test "a chunked body goes on from what the event loop decoded" {
     try std.testing.expect(stream.isFullyConsumed());
 }
 
+test "chunked recovery counts unread prefetched bytes and preserves the next head" {
+    const head_bytes = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const next_request = "GET /next HTTP/1.1\r\nHost: x\r\n\r\n";
+    for ([_]?usize{ 1, 2, 3, 4, 5, null }) |budget| {
+        const sockets = try openSocketPair();
+        defer _ = close(sockets[0]);
+        defer _ = close(sockets[1]);
+        var decoder = host.chunked.Decoder{};
+        _ = decoder.feed("5\r\n");
+        _ = decoder.feed("abc");
+        var reader = host.RequestReader{};
+        defer reader.deinit();
+        try reader.seed(head_bytes ++ "abcde\r\n0\r\n\r\n" ++ next_request, null);
+        const head = (try reader.nextHead(sockets[0], timeouts())).?;
+        var stream = try reader.beginBodyStreamWith(sockets[0], head, .{
+            .deadline = try host.net.Deadline.afterMilliseconds(5_000),
+            .predecoded = .{ .decoder = decoder, .length = 3, .wire = 6 },
+        });
+        try std.testing.expectEqualStrings("a", (try stream.read(1)).chunk);
+        var outcome = if (budget) |limit| try stream.drainBounded(limit, 5_000) else try stream.discardBuffered();
+        if (budget != null and budget.? < 4) {
+            try std.testing.expectEqual(host.RequestRecoveryOutcome.limit_exceeded, outcome);
+            outcome = try stream.discardBuffered();
+        }
+        try std.testing.expectEqual(@as(usize, 4), outcome.recovered);
+        try std.testing.expectEqual(@as(u64, "5\r\nabcde\r\n0\r\n\r\n".len), stream.body_wire);
+        const next = (try reader.nextHead(sockets[0], timeouts())).?;
+        try std.testing.expectEqualStrings("/next", next.request_line.target.slice(reader.headBytes(next)));
+    }
+}
+
 test "a whole Content-Length body already received is read in one chunk" {
     // All of the body received: one chunk, exactly the body, then the end.
     // Part of it received, or a chunked body: null, and parts as before.

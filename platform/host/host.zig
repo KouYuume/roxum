@@ -65,6 +65,7 @@ pub const max_generation = host_allocator.max_generation;
 test {
     _ = @import("allocator/context.zig");
     _ = @import("raw_bytes.zig");
+    _ = request_reader;
     _ = body_effect;
     _ = log_effect;
     _ = time_effect;

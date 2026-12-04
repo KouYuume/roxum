@@ -166,6 +166,20 @@ lookup while lent, rejection after release, and refusal to wrap. The focused
 lease tests passed with and without ThreadSanitizer on macOS arm64 and Linux
 arm64. The TCP, HTTP client and PostgreSQL integration groups passed on both.
 
+### HTTP/1 unread chunked bodies
+
+At `cc9066b`, keep-alive recovery skipped unread bytes already decoded by
+the event loop when counting discarded bytes. It also advanced its local
+decoder without checking the framing allowance applied by ordinary reads.
+Recovery now counts all unread decoded bytes against the drain budget and
+checks total wire bytes through the terminal chunk. It commits the counters
+and the next request boundary together on success.
+
+Socket-pair tests cover a partly read prefetched prefix, limits below, at
+and above the unread length, and parsing the next pipelined request. A
+counter-boundary test covers framing totals one byte below, at and one byte
+above the allowance. Both passed on macOS arm64 and Linux arm64.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
