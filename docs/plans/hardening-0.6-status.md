@@ -126,6 +126,31 @@ client decoding. The regression passed with and without ThreadSanitizer on
 macOS arm64 and Linux arm64. Both integration suites passed all six
 allocator/backend combinations on each platform.
 
+## TCP lease cleanup
+
+At `390a180`, returning a discarded or broken TCP connection cleared its
+scope list twice: once in the release effect and again in `Connection.close`.
+The first clear reset the list, so the second saw an empty list. The close
+path now owns that cleanup; a reusable connection still clears its scopes
+before returning to idle.
+
+On cancellation or crash, request teardown calls `closeHeldBy` before the
+fiber returns to its pool. A socket-pair test assigns two leases in the same
+origin pool to different holders. After one holder is abandoned, its handle
+is stale, its scope storage is released, and the other socket sees EOF.
+The other holder retains its scope; repeating cleanup and then discarding
+and returning that last lease removes the empty origin pool. The test passed
+with and without ThreadSanitizer on macOS arm64 and Linux arm64. The TCP and
+HTTP client integration groups passed all six configurations on both platforms.
+
+### Remaining TCP handle checks
+
+The current handle layout reserves 16 bits for the connection slot, while
+the configured per-origin maximum can exceed 65,536 on large thread counts.
+The process-wide 32-bit lease generation also wraps. Review how to preserve
+valid configurations and stale-handle rejection at those representation
+limits before release. The teardown check above covers ordinary lease IDs.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

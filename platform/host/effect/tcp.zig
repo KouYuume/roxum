@@ -636,11 +636,11 @@ pub fn hostedTcpRelease(handle: u64) callconv(std.builtin.CallingConvention.c) v
     defer state_lock.unlock();
     const lease = leaseOfLocked(handle) orelse return;
     lease.pool.noteReturned(lease.connection);
-    lease.connection.clearScopes();
     if (lease.connection.broken) {
         lease.connection.close();
     } else {
-        lease.connection.state = .idle;
+        lease.connection.clearScopes();
+        lease.connection.state = State.idle;
         lease.connection.new = false;
         lease.connection.holder = null;
         lease.connection.lent_at = 0;
@@ -960,6 +960,7 @@ test "scopes end independently and cannot revive in a sibling or a later lease" 
     try std.testing.expect(!hostedTcpScopeActive(handle, sibling));
     const remaining = hostedTcpOpenScope(handle);
     hostedTcpRelease(handle);
+    try std.testing.expectEqual(@as(usize, 0), connections[0].scopes.capacity);
     try std.testing.expect(!hostedTcpScopeActive(handle, remaining));
     connections[0].state = State.lent;
     connections[0].generation = 2;
@@ -1015,6 +1016,38 @@ test "origin pools are found by host, port, and CA, and dropped when empty" {
     const second = try makeOrigin("b.example", 443, null);
     try std.testing.expectEqual(first.index, second.index);
     dropOriginIfUnused(second.index);
+}
+
+test "abandoning a TCP lease closes its socket and preserves a sibling lease" {
+    defer clearOrigins();
+    const found = try makeOrigin("a.example", 443, null);
+    var owner: fiber.Fiber = undefined;
+    var sibling: fiber.Fiber = undefined;
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &sockets));
+    const slots = found.pool.connections;
+    slots[0] = .{ .state = State.lent, .generation = 1, .socket = sockets[0], .holder = &owner };
+    slots[1] = .{ .state = State.lent, .generation = 2, .socket = sockets[1], .holder = &sibling };
+    const index = maximum_pools + found.index;
+    const first_handle = handleOf(index, 0, 1);
+    const sibling_handle = handleOf(index, 1, 2);
+    try std.testing.expect(hostedTcpOpenScope(first_handle) != 0);
+    const scope = hostedTcpOpenScope(sibling_handle);
+    try std.testing.expect(scope != 0);
+
+    closeHeldBy(&owner);
+    try std.testing.expect(leaseOf(first_handle) == null);
+    try std.testing.expect(hostedTcpScopeActive(sibling_handle, scope));
+    try std.testing.expectEqual(@as(usize, 0), slots[0].scopes.capacity);
+    // EOF on the surviving peer proves the abandoned descriptor was closed.
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(isize, 0), std.c.recv(sockets[1], &byte, 1, std.c.MSG.DONTWAIT));
+
+    closeHeldBy(&owner);
+    try std.testing.expect(hostedTcpScopeActive(sibling_handle, scope));
+    hostedTcpDiscard(sibling_handle);
+    hostedTcpRelease(sibling_handle);
+    try std.testing.expect(poolAt(index) == null);
 }
 
 test "idle origin connections close after the idle limit" {
