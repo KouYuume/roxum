@@ -339,6 +339,21 @@ test "framed response bridge rejects application framing and releases ownership"
     );
     var response_buffer = bridge.ResponseBuffer{};
 
+    // Both written modes borrow the response, even when the head is rejected.
+    var scratch = bridge.HeadScratch{};
+    for ([_]?u64{ null, 5 }) |length| {
+        try std.testing.expectError(error.ApplicationControlsMessageFraming, bridge.WrittenHead.init(
+            &response,
+            &response_buffer,
+            &scratch,
+            bridge.ResponseHttpVersion.http_1_1,
+            bridge.ResponseConnection.omit,
+            bridge.ResponseRequestSemantics.regular,
+            null,
+            &.{},
+            length,
+        ));
+    }
     try std.testing.expectError(
         error.ApplicationControlsMessageFraming,
         bridge.OwnedResponseEncoder.initForRequest(
@@ -609,10 +624,12 @@ test "host diagnostic fields follow Date in buffered and written heads" {
     }
 }
 
-test "a written body is chunked on HTTP/1.1 and sent as it is on HTTP/1.0" {
+test "written responses use the declared length, chunking or connection close" {
     const Case = struct {
         version: bridge.ResponseHttpVersion,
         semantics: bridge.ResponseRequestSemantics,
+        length: ?u64 = null,
+        force_close: bool = false,
         expected: []const u8,
     };
     const cases = [_]Case{
@@ -624,12 +641,25 @@ test "a written body is chunked on HTTP/1.1 and sent as it is on HTTP/1.0" {
         .{
             .version = bridge.ResponseHttpVersion.http_1_0,
             .semantics = bridge.ResponseRequestSemantics.regular,
+            .force_close = true,
             .expected = "HTTP/1.0 200 \r\nx-test: 1\r\nConnection: close\r\n\r\nabcde",
         },
         .{
             .version = bridge.ResponseHttpVersion.http_1_1,
             .semantics = bridge.ResponseRequestSemantics.head,
             .expected = "HTTP/1.1 200 \r\nx-test: 1\r\n\r\n",
+        },
+        .{
+            .version = bridge.ResponseHttpVersion.http_1_0,
+            .semantics = bridge.ResponseRequestSemantics.regular,
+            .length = 5,
+            .expected = "HTTP/1.0 200 \r\nx-test: 1\r\nContent-Length: 5\r\n\r\nabcde",
+        },
+        .{
+            .version = bridge.ResponseHttpVersion.http_1_1,
+            .semantics = bridge.ResponseRequestSemantics.head,
+            .length = 5,
+            .expected = "HTTP/1.1 200 \r\nx-test: 1\r\nContent-Length: 5\r\n\r\n",
         },
     };
     for (cases) |case| {
@@ -639,7 +669,7 @@ test "a written body is chunked on HTTP/1.1 and sent as it is on HTTP/1.0" {
         defer response.decref(&roc_host);
         var buffer = bridge.ResponseBuffer{};
         var scratch = bridge.HeadScratch{};
-        var head = try bridge.WrittenHead.init(&response, &buffer, &scratch, case.version, bridge.ResponseConnection.omit, case.semantics, null, &.{}, null);
+        var head = try bridge.WrittenHead.init(&response, &buffer, &scratch, case.version, bridge.ResponseConnection.omit, case.semantics, null, &.{}, case.length);
         var output: [256]u8 = undefined;
         var writer = Writer{ .output = &output };
         try head.send(@ptrCast(&writer), Writer.write);
@@ -649,7 +679,7 @@ test "a written body is chunked on HTTP/1.1 and sent as it is on HTTP/1.0" {
             if (head.chunked) try bridge.writeBodyEnd(@ptrCast(&writer), Writer.write);
         }
         try std.testing.expectEqualStrings(case.expected, output[0..writer.length]);
-        try std.testing.expectEqual(case.version == bridge.ResponseHttpVersion.http_1_0, head.force_connection_close);
+        try std.testing.expectEqual(case.force_close, head.force_connection_close);
     }
 }
 

@@ -123,22 +123,19 @@ pub const OwnedResponseEncoder = struct {
             response_connection,
             request_semantics,
         );
-        try validateApplicationHeaders(response);
-
         const framing_headers = framing_plan.syntheticHeaders(
             &scratch.content_length,
             &scratch.framing_headers,
         );
-        const synthetic_headers = withDate(response.headers.items(), framing_headers, date, extra, &scratch.synthetic_headers);
-        const encoder = try http1.Encoder.initAdaptedWithExtra(
-            abi.HttpResponseHeader,
+        const encoder = try encodeFramedResponse(
+            &response,
             version,
-            response.status,
-            response.headers.items(),
-            synthetic_headers,
+            framing_headers,
+            date,
+            extra,
             if (framing_plan.transmit_body) body else &.{},
+            &scratch.synthetic_headers,
             response_buffer,
-            responseHeaderView,
         );
 
         return .{
@@ -242,19 +239,17 @@ pub const WrittenHead = struct {
             response_connection,
             request_semantics,
         );
-        try validateApplicationHeaders(response.*);
         const framing_headers = plan.syntheticHeaders(&scratch.framing_headers);
-        const synthetic_headers = withDate(response.headers.items(), framing_headers, date, extra, &scratch.synthetic_headers);
         return .{
-            .encoder = try http1.Encoder.initAdaptedWithExtra(
-                abi.HttpResponseHeader,
+            .encoder = try encodeFramedResponse(
+                response,
                 version,
-                response.status,
-                response.headers.items(),
-                synthetic_headers,
+                framing_headers,
+                date,
+                extra,
                 &.{},
+                &scratch.synthetic_headers,
                 response_buffer,
-                responseHeaderView,
             ),
             .chunked = plan.chunked,
             .transmit_body = plan.transmit_body,
@@ -282,19 +277,17 @@ pub const WrittenHead = struct {
             response_connection,
             request_semantics,
         );
-        try validateApplicationHeaders(response.*);
         const framing_headers = plan.syntheticHeaders(&scratch.content_length, &scratch.framing_headers);
-        const synthetic_headers = withDate(response.headers.items(), framing_headers, date, extra, &scratch.synthetic_headers);
         return .{
-            .encoder = try http1.Encoder.initAdaptedWithExtra(
-                abi.HttpResponseHeader,
+            .encoder = try encodeFramedResponse(
+                response,
                 version,
-                response.status,
-                response.headers.items(),
-                synthetic_headers,
+                framing_headers,
+                date,
+                extra,
                 &.{},
+                &scratch.synthetic_headers,
                 response_buffer,
-                responseHeaderView,
             ),
             .chunked = false,
             .transmit_body = plan.transmit_body,
@@ -412,13 +405,18 @@ pub const ExtraHeader = http1.Header;
 /// Framing (2) + Date + extra fields.
 const synthetic_header_capacity: usize = 3 + maximum_extra_headers;
 
-fn withDate(
-    headers: []const abi.HttpResponseHeader,
+fn encodeFramedResponse(
+    response: *const abi.HttpResponse,
+    version: HttpVersion,
     framing: []const http1.Header,
     date: ?[]const u8,
     extra: []const http1.Header,
+    body: []const u8,
     output: *[synthetic_header_capacity]http1.Header,
-) []const http1.Header {
+    response_buffer: *http1.ResponseBuffer,
+) EncodeError!http1.Encoder {
+    try validateApplicationHeaders(response.*);
+    const headers = response.headers.items();
     std.debug.assert(extra.len <= maximum_extra_headers);
     @memcpy(output[0..framing.len], framing);
     var count = framing.len;
@@ -432,5 +430,14 @@ fn withDate(
         }
     }
     @memcpy(output[count..][0..extra.len], extra);
-    return output[0 .. count + extra.len];
+    return http1.Encoder.initAdaptedWithExtra(
+        abi.HttpResponseHeader,
+        version,
+        response.status,
+        headers,
+        output[0 .. count + extra.len],
+        body,
+        response_buffer,
+        responseHeaderView,
+    );
 }
