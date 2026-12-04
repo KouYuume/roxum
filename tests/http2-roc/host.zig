@@ -169,12 +169,12 @@ fn runReady(waits: *scheduler.Waits, environment: *Environment, handled: *usize,
             continue;
         }
         if (!scheduler.isFiberToken(event.token)) return error.UnexpectedSocketEvent;
-        if (try waits.onEvent(event.token, try host.net.monotonicNanoseconds())) |target| {
+        if (waits.onEvent(event.token, try host.net.monotonicNanoseconds())) |target| {
             ready.appendAssumeCapacity(target);
             std.debug.print("socket-ready\n", .{});
         }
     }
-    try waits.collectExpired(try host.net.monotonicNanoseconds(), &ready);
+    try waits.collectExpired(try host.net.monotonicNanoseconds(), &ready, std.heap.smp_allocator);
     for (ready.items) |target| {
         const job: *Job = @ptrCast(@alignCast(target.userdata.?));
         if (!job.registered or job.target != target) return error.InvalidReadyJob;
