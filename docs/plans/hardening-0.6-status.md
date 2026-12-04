@@ -204,11 +204,30 @@ for an untrusted peer. The fixture passed on all six backend and allocator
 combinations on macOS arm64 and Linux arm64. The Zig test suite also passed
 on both platforms.
 
+### HTTP/1 response framing
+
+Buffered responses and written responses of known or unknown length now
+share the final header validation and encoding step. After selecting the
+framing plan, the bridge rejects application framing fields and
+HTTP/1 trailers, then passes application headers and host-generated fields
+to the encoder. The buffered path owns the Roc response through the write
+and releases it on encoding failure. Both written paths borrow the response
+while copying the head into the connection's response buffer.
+
+Wire tests cover a known-length HTTP/1.0 body, which can be delimited
+without forcing a close, and a known-length HEAD response, which reports
+the representation length and sends no body. Existing cases cover unknown
+lengths with chunking on HTTP/1.1 and connection close on HTTP/1.0. An
+ownership test checks that both written modes reject an application
+Content-Length and that the buffered path releases the same response.
+The Zig suite and all six file-serving integration configurations passed on
+macOS arm64 and Linux arm64.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| HTTP/1 parser, framing and response encoder | Review remaining field and message boundaries, including response serialization through the connection. |
+| HTTP/1 parser and encoder | Review remaining request-field boundaries and response buffer limits, including partial writes and error responses. |
 | Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
