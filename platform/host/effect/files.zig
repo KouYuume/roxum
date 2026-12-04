@@ -67,20 +67,19 @@ const OpenJob = struct {
 };
 
 pub fn hostedFilesOpen(root: u64, path: abi.RocStr) callconv(std.builtin.CallingConvention.c) abi.HostFilesFileOpened {
-    var roc_host = rocHost();
-    defer path.decref(&roc_host);
     closeCurrent();
     var open = OpenJob{ .root = root, .path = path.asSlice() };
     blocking.run(&open.job);
+    var roc_host = rocHost();
+    path.decref(&roc_host);
+    defer fiber_wait.stopIfStreamEnds();
     const entry = open.result catch |err| {
-        fiber_wait.stopIfStreamEnds();
         return fileResult(switch (err) {
             error.NotFound => abi.HostFilesFileOpenedTag.NotFound,
             error.Failed => abi.HostFilesFileOpenedTag.Failed,
         }, null);
     };
     slot().* = entry.descriptor;
-    fiber_wait.stopIfStreamEnds();
     return fileResult(abi.HostFilesFileOpenedTag.Opened, entry);
 }
 
@@ -168,4 +167,39 @@ fn fileResult(tag: abi.HostFilesFileOpenedTag, entry: ?files.Entry) abi.HostFile
 fn rocHost() abi.RocHost {
     const context = allocator_context.current() orelse @panic("allocator context is not set");
     return runtime.makeRocHost(@ptrCast(context.host_allocator));
+}
+
+test "a cancelled file open releases its persistent path and hands any descriptor to teardown" {
+    const allocator = @import("../allocator/host_allocator.zig");
+    const Probe = struct {
+        root: u64,
+        memory: allocator.HostAllocator,
+
+        fn start(target: *fiber.Fiber) void {
+            const self: *@This() = @ptrCast(@alignCast(target.userdata.?));
+            allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.persistent, .generation = 0 });
+            var host = rocHost();
+            // A heap-backed path resolving to the root directory.
+            const path = abi.RocStr.fromSlice("././././././././././././././././.", &host);
+            allocator_context.clearCurrent();
+            allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.request, .generation = 1 });
+            target.stop.store(fiber.Stop.client_gone, std.builtin.AtomicOrder.release);
+            _ = hostedFilesOpen(self.root, path);
+        }
+    };
+
+    const root = try files.openRoot(".");
+    for ([_]u64{ 0, root }) |handle| {
+        var probe = Probe{ .root = handle, .memory = .{
+            .persistent_allocator = std.testing.allocator,
+            .request_allocator = std.testing.allocator,
+        } };
+        const target = try fiber.Fiber.create();
+        defer target.destroy();
+        target.prepare(Probe.start, &probe);
+        fiber.resumeFiber(target);
+        defer closeHeldBy(target);
+        try std.testing.expect(target.cancelled);
+        try std.testing.expectEqual(handle == root, target.locals.file >= 0);
+    }
 }

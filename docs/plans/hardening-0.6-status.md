@@ -86,6 +86,25 @@ accept a collected fiber. The HTTP/2 Roc fixture and admission checks passed
 on arm64mac and arm64musl. Graceful shutdown and the three platform-package
 checks also passed on arm64mac.
 
+## File-open cancellation
+
+At `32acc7c`, the hosted file-open effect deferred releasing its Roc path
+until function return. A pending stop after the blocking open permanently
+suspends the request fiber, so that defer could be skipped on either result.
+Request teardown reclaims the request heap, but cannot release a reference
+the effect held to a persistent string.
+
+The effect now releases the path once the blocking job has finished borrowing
+its bytes. On success it stores the descriptor in the fiber before processing
+the stop. Request teardown closes that descriptor. A regression test enters
+the hosted effect on a stopped fiber with a heap-backed persistent path. Both
+a valid root and an invalid handle must cancel without leaking the path, and
+only the successful open may leave a descriptor for teardown. The test uses
+the synchronous blocking-job fallback to make the cancellation point deterministic.
+It passed in ordinary and ThreadSanitizer builds on macOS arm64 and Linux
+arm64. The file-serving integration suite passed all six allocator/backend
+combinations on each platform, including interrupted transfers.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
