@@ -134,7 +134,7 @@ nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. A
 | error | meaning | typical handling |
 |---|---|---|
 | `HttpClientTimedOut` | the deadline passed | 503 or 504 |
-| `HttpClientBusy` | every connection to that origin stayed in use until the deadline | 503 |
+| `HttpClientBusy` | the origin pool stayed full until the deadline, or the worker could not register a lease | 503 |
 | `HttpClientClosed` | the server closed the connection before the response ended | 502 |
 | `HttpClientInvalidResponse(Str)` | the answer was not HTTP/1.x | 502 |
 | `HttpClientBodyTooLarge` | the body is over `maximum_body_bytes` | 502 |
