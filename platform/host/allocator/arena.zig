@@ -67,13 +67,14 @@ pub const ArenaEnvironment = struct {
         generation: usize,
     };
 
-    /// Moves the current request's live values into a stream that outlives
-    /// the request. Call before `resetRequest`; the request heap then starts
-    /// the next request empty.
-    pub fn detachRequest(self: *ArenaEnvironment) error{OutOfMemory}!Stream {
+    /// Transfers the live allocations and advances the shared heap's generation.
+    pub fn detachRequest(self: *ArenaEnvironment) error{ OutOfMemory, GenerationExhausted }!Stream {
+        if (self.generation >= Meta.max_generation) return error.GenerationExhausted;
         const heap = try std.heap.smp_allocator.create(RequestHeap);
         heap.* = self.request_heap.detachLive();
-        return .{ .heap = heap, .generation = self.generation };
+        const stream = Stream{ .heap = heap, .generation = self.generation };
+        self.generation += 1;
+        return stream;
     }
 
     /// The stream's values go on on the thread running this environment:
@@ -271,5 +272,29 @@ test "request heap allocator lifecycle preserves every contract alignment" {
         }
         try environment.resetRequest();
         try std.testing.expectEqual(@as(usize, 0), environment.request_heap.live_bytes);
+    }
+}
+
+test "detaching the last generation leaves subsequent allocations on the shared heap" {
+    var environment = ArenaEnvironment.init(std.testing.allocator);
+    defer environment.deinit();
+    environment.generation = Meta.max_generation - 1;
+    const allocator = environment.request_heap.allocator();
+    const previous = try allocator.alloc(u8, 1);
+    var stream = try environment.detachRequest();
+    defer environment.abandonStream(&stream);
+    try std.testing.expectEqual(Meta.max_generation - 1, stream.generation);
+    try std.testing.expectEqual(Meta.max_generation, environment.generation);
+    try std.testing.expectEqual(@as(usize, 0), environment.request_heap.live_bytes);
+    stream.heap.allocator().free(previous);
+
+    const kept = try allocator.alloc(u8, 1);
+    defer allocator.free(kept);
+    const live = environment.request_heap.live_bytes;
+    for ([_]usize{ Meta.max_generation, Meta.max_generation + 1 }) |generation| {
+        environment.generation = generation;
+        try std.testing.expectError(error.GenerationExhausted, environment.detachRequest());
+        try std.testing.expectEqual(live, environment.request_heap.live_bytes);
+        try std.testing.expectEqual(generation, environment.generation);
     }
 }

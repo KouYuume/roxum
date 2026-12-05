@@ -99,7 +99,6 @@ const Job = struct {
             if (self.heap == null) {
                 self.heap = try environment.detachRequest();
                 std.debug.print("detached-request\n", .{});
-                try environment.resetRequest();
                 self.allocator = environment.streamHostAllocator(&self.heap.?);
             }
             try self.waits.addWaiting(target);

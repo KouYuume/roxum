@@ -24,9 +24,6 @@ pub const Environment = struct {
     request: TrackingAllocator,
     generation: usize = 0,
     persistent_baseline: ?usize = null,
-    /// Set by `detachRequest`: the request's checks and marker move to the
-    /// end of its stream.
-    request_detached: bool = false,
 
     pub fn init(
         backing_allocator: std.mem.Allocator,
@@ -85,12 +82,17 @@ pub const Environment = struct {
         generation: usize,
     };
 
-    pub fn detachRequest(self: *Environment) error{OutOfMemory}!Stream {
+    pub fn detachRequest(self: *Environment) !Stream {
+        const next = requestTracker(self.request.backing_allocator);
+        // The live tracker is checked on stream release. Validate the new
+        // request and the persistent domain before transferring ownership.
+        try self.checkReset(&next);
         const tracker = try self.request.backing_allocator.create(TrackingAllocator);
         tracker.* = self.request;
-        self.request = requestTracker(tracker.backing_allocator);
-        self.request_detached = true;
-        return .{ .tracker = tracker, .generation = self.generation };
+        self.request = next;
+        const stream = Stream{ .tracker = tracker, .generation = self.generation };
+        self.generation += 1;
+        return stream;
     }
 
     /// A tracker keeps no cache, so it needs nothing to go on on another
@@ -139,7 +141,6 @@ pub const Environment = struct {
         const backing = self.request.backing_allocator;
         self.request.deinit();
         self.request = requestTracker(backing);
-        self.request_detached = false;
         self.generation += 1;
     }
 
@@ -149,7 +150,7 @@ pub const Environment = struct {
         backing.destroy(stream.tracker);
     }
 
-    pub fn resetRequest(self: *Environment) error{
+    fn checkReset(self: *Environment, request: *const TrackingAllocator) error{
         RequestLeak,
         PersistentLeak,
         PersistentBaselineMissing,
@@ -157,18 +158,18 @@ pub const Environment = struct {
         InvalidFree,
         GenerationExhausted,
     }!void {
-        if (self.request.live_count != 0) return error.RequestLeak;
+        if (request.live_count != 0) return error.RequestLeak;
         const baseline = self.persistent_baseline orelse
             return error.PersistentBaselineMissing;
         if (self.persistent.liveCount() != baseline) {
             return error.PersistentLeak;
         }
-        if (self.request.canary_violations != 0 or
+        if (request.canary_violations != 0 or
             self.persistent.canary_violations != 0)
         {
             return error.CanaryViolation;
         }
-        if (self.request.invalid_frees != 0 or
+        if (request.invalid_frees != 0 or
             self.persistent.invalid_frees != 0)
         {
             return error.InvalidFree;
@@ -176,13 +177,11 @@ pub const Environment = struct {
         if (self.generation >= host.max_generation) {
             return error.GenerationExhausted;
         }
+    }
 
+    pub fn resetRequest(self: *Environment) !void {
+        try self.checkReset(&self.request);
         self.generation += 1;
-        // A detached request reports when its stream ends.
-        if (self.request_detached) {
-            self.request_detached = false;
-            return;
-        }
         self.reportRequest(&self.request);
     }
 };
@@ -249,7 +248,7 @@ test "a request detached on one thread ends on another, with that thread's envir
     const alignment: usize = 8;
     const kept = started.alloc(Domain.request, first.generation, 16, alignment) orelse return error.OutOfMemory;
     var stream = try first.detachRequest();
-    try first.resetRequest();
+    try std.testing.expectEqual(stream.generation + 1, first.generation);
 
     // It resumes on the second thread, allocates more, frees everything,
     // and ends there.
@@ -295,4 +294,30 @@ test "the persistent tracker counts allocations from every thread" {
     Churn.run(&first);
     other.join();
     try std.testing.expectEqual(first.persistent_baseline.?, first.persistent.liveCount());
+}
+
+test "a failed detach keeps the live tracker and generation" {
+    var environment = Environment.init(std.testing.allocator);
+    defer environment.deinit();
+    var allocator = environment.hostAllocator();
+    const kept = allocator.alloc(Domain.request, 0, 16, 8) orelse return error.OutOfMemory;
+    defer allocator.dealloc(kept, 8);
+    try std.testing.expectError(error.PersistentBaselineMissing, environment.detachRequest());
+    try std.testing.expectEqual(@as(usize, 1), environment.request.live_count);
+    try std.testing.expectEqual(@as(usize, 0), environment.generation);
+}
+
+test "running out of memory for the detached tracker keeps the original owner" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var environment = Environment.init(failing.allocator());
+    defer environment.deinit();
+    try environment.capturePersistentBaseline();
+    var allocator = environment.hostAllocator();
+    const kept = allocator.alloc(Domain.request, environment.generation, 16, 8) orelse return error.OutOfMemory;
+    defer allocator.dealloc(kept, 8);
+
+    failing.fail_index = failing.alloc_index;
+    try std.testing.expectError(error.OutOfMemory, environment.detachRequest());
+    try std.testing.expectEqual(@as(usize, 1), environment.request.live_count);
+    try std.testing.expectEqual(@as(usize, 0), environment.generation);
 }
