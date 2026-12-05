@@ -288,11 +288,29 @@ after disconnect, and a second request on the connection after a stalled
 write. The graceful-shutdown tests check that a drain ends opted-in streams
 during a timer or outbound call and lets an unmarked download finish.
 
+### Detached request heaps
+
+On a request's first suspension, the host moves its live allocations into a
+detached heap and advances the Roc thread's shared heap to the next generation.
+These steps previously spanned two calls. A reset error could occur after the
+allocations had moved, before the fiber's allocator had been redirected.
+Detachment now checks the generation and obtains storage for the detached heap
+before transferring ownership. Tracking mode also checks the persistent domain
+before the transfer and checks the detached request's allocations on release.
+
+The arena test exercises the last permitted transition and rejects detachment
+at and immediately above the generation limit with allocations still live.
+Tracking tests check that a missing persistent baseline or failure to allocate
+the detached tracker leaves the original tracker and generation intact.
+The cross-thread tracking test frees the original allocation and a
+new allocation on the resuming thread. On cancellation the host abandons the
+detached heap, which reclaims the remaining allocations.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits, detached heap ownership and worker shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
+| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits and worker shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
 | Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |

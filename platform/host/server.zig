@@ -674,7 +674,6 @@ fn RequestFiber(comptime Environment: type) type {
         fn detach(self: *Self) !void {
             const environment = self.thread.environment;
             self.heap = try environment.detachRequest();
-            try environment.resetRequest();
             self.host_allocator = environment.streamHostAllocator(&self.heap.?);
         }
 
