@@ -25,6 +25,10 @@ fn active() ?Active {
 
 fn apply(current: Active, duration: ?u64) u64 {
     if (current.apply(current.context, duration)) |elapsed| return elapsed;
+    cancelClosedRequest();
+}
+
+fn cancelClosedRequest() noreturn {
     const target = fiber.current() orelse unreachable;
     _ = target.stop.cmpxchgStrong(fiber.Stop.none, fiber.Stop.client_gone, std.builtin.AtomicOrder.acq_rel, std.builtin.AtomicOrder.acquire);
     fiber_wait.cancelCurrent();
@@ -129,11 +133,7 @@ pub fn hostedLimitWithResponse(duration: u64, response: abi.HttpResponse) callco
             switch (callback(value.context, duration, response, &roc_host)) {
                 Result.installed => return 0,
                 Result.invalid => return 2,
-                Result.closed => {
-                    const target = fiber.current() orelse unreachable;
-                    _ = target.stop.cmpxchgStrong(fiber.Stop.none, fiber.Stop.client_gone, std.builtin.AtomicOrder.acq_rel, std.builtin.AtomicOrder.acquire);
-                    fiber_wait.cancelCurrent();
-                },
+                Result.closed => cancelClosedRequest(),
             }
         }
     }
@@ -146,11 +146,7 @@ pub fn hostedLimitWithTrailers(duration: u64, trailers: abi.RocList(abi.HttpResp
     var roc_host = @import("../runtime.zig").makeRocHost(@ptrCast(context.host_allocator));
     const result: u8 = if (active()) |current| if (current.limit_trailers) |callback| callback(current.context, duration, trailers.items()) else 1 else 1;
     abi.decrefListOfHttpResponseHeader(trailers, &roc_host);
-    if (result == 3) {
-        const target = fiber.current() orelse unreachable;
-        _ = target.stop.cmpxchgStrong(fiber.Stop.none, fiber.Stop.client_gone, std.builtin.AtomicOrder.acq_rel, std.builtin.AtomicOrder.acquire);
-        fiber_wait.cancelCurrent();
-    }
+    if (result == 3) cancelClosedRequest();
     return result;
 }
 
@@ -206,7 +202,18 @@ test "execution controls follow their fiber and stop without returning after clo
     try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), live.limit);
     try std.testing.expect(live.returned and a.finished and !a.cancelled);
     try std.testing.expect(b.cancelled and b.finished and !closing.returned);
+    try std.testing.expectEqual(@as(?u64, null), closing.limit);
+    try std.testing.expectEqual(fiber.Stop.client_gone, b.stop.load(std.builtin.AtomicOrder.acquire));
     try std.testing.expectEqual(@as(u64, 7), closing.seen[0]);
+    closing.elapsed = 7;
+    b.prepare(Probe.run, &closing);
+    fiber.resumeFiber(b);
+    b.stop.store(fiber.Stop.drained, std.builtin.AtomicOrder.release);
+    closing.elapsed = null;
+    fiber.resumeFiber(b);
+    try std.testing.expect(b.cancelled and b.finished and !closing.returned);
+    try std.testing.expectEqual(@as(?u64, null), closing.limit);
+    try std.testing.expectEqual(fiber.Stop.drained, b.stop.load(std.builtin.AtomicOrder.acquire));
     b.prepare(Probe.reused, &closing);
     fiber.resumeFiber(b);
     try std.testing.expect(closing.returned and b.finished and !b.cancelled);

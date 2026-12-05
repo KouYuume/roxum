@@ -256,6 +256,20 @@ suite checks field-count boundaries, and the wire suite checks oversized
 heads and targets, malformed requests and unsupported versions. The Zig
 suite and all six E2E configurations passed on macOS arm64 and Linux arm64.
 
+### HTTP/2 request execution cancellation
+
+The elapsed-time and deadline effects share one cancellation path when their
+owner reports that execution has ended. The response callback consumes its Roc
+response before returning. The trailers callback borrows the fields and the
+effect releases the list before cancelling. Cancellation drops any registered
+decoder fallback before the fiber suspends for the last time.
+
+The fiber test checks that closure records a client disconnect when no stop
+reason is set, preserves a pending worker drain, and prevents a return to
+application code in both cases. It also checks that a reused fiber starts
+without the previous request's execution controls. The Zig suite and all four
+HTTP/2 listener configurations passed on macOS arm64 and Linux arm64.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
