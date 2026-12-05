@@ -342,6 +342,16 @@ at and after expiry. The graceful-shutdown suite checks the worker's exit
 status and cut count for outstanding requests, and clean completion for
 requests and streams that finish draining.
 
+### Release publishing permissions
+
+The release workflow runs on pushes to `main`. Version detection, the full
+checks and the bundle build use a read-only repository token. Previously the
+compiler setup and bundle build shared the publishing job's write permission.
+The build now uploads the release archives, manifests and notes as a workflow
+artifact. A separate job downloads it from the same run and creates the
+release at the triggering commit. Only that job grants `contents: write`;
+it runs without a source checkout.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
@@ -349,5 +359,5 @@ requests and streams that finish draining.
 | Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits and per-connection shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
-| Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |
+| Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and permissions in other workflows. The Python manifest review covers only the four changed manifests. |
 | Release candidate | Record remaining findings and exclusions. Run the full checks on the candidate tree and applicable Linux checks before sign-off under the [hardening plan](hardening-0.6.md). |
