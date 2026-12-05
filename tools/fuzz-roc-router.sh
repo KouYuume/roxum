@@ -9,20 +9,7 @@ repo_root="$(cd -- "$script_dir/.." && pwd)"
 temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/roxum-router-fuzz.XXXXXX")"
 trap 'rm -rf -- "$temporary_dir"' EXIT
 
-roc_fuzz_url="https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.7.0/HBigHQhVZWEF2EkLxpYK35u8P6UNsAmPYxpNFTxXK1Br.tar.zst"
-roc_fuzz_sha256="94130c93aa2abb204beb21f06338ecc39c5808e1358d905f219769ecf260e5f2"
-roc_fuzz_archive="$temporary_dir/roc-fuzz-0.7.0.tar.zst"
-
-curl -fsSL "$roc_fuzz_url" -o "$roc_fuzz_archive"
-if command -v sha256sum >/dev/null; then
-    actual_sha256="$(sha256sum "$roc_fuzz_archive" | awk '{print $1}')"
-else
-    actual_sha256="$(shasum -a 256 "$roc_fuzz_archive" | awk '{print $1}')"
-fi
-if [[ "$actual_sha256" != "$roc_fuzz_sha256" ]]; then
-    echo "roc-fuzz 0.7.0 checksum mismatch" >&2
-    exit 1
-fi
+bash "$repo_root/tools/prepare-roc-fuzz.sh" "$temporary_dir"
 
 cp "$repo_root/fuzz/roc-router/target.roc" "$temporary_dir/target.roc"
 cp "$repo_root/platform/Handler.roc" "$temporary_dir/Handler.roc"

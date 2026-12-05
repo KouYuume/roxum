@@ -14,6 +14,8 @@ recreate the test venvs under `zig-out/` so they use the selected interpreter.
 
 Host builds use CMake, Ninja, Python 3, curl, shasum and tar with bzip2 support to build the pinned Mbed TLS release with Zig. Applications using a published bundle only need Roc.
 
+The Roc router and Protobuf fuzz targets need tar with Zstandard support to extract the pinned runner. On Linux with GNU tar, install the `zstd` command.
+
 Install Zig 0.17.1. From the roxum repository, install the pinned Roc build, and clone the Roc source at the recorded revision beside it:
 
 ```sh
