@@ -270,11 +270,29 @@ application code in both cases. It also checks that a reused fiber starts
 without the previous request's execution controls. The Zig suite and all four
 HTTP/2 listener configurations passed on macOS arm64 and Linux arm64.
 
+### HTTP/1 streaming waits
+
+The stream guard calls the event loop's client-watch hooks directly. For a
+timer or outbound socket wait, it registers the fiber and wait serial with
+the connection. A disconnect or eligible drain removes the waiter before
+waking it. On resumption the guard clears the registration under the same
+connection lock. After a wait on the client socket, the guard attempts to
+restore the connection's read watch. When the request hands the connection
+back, the event loop restores the watch again and closes the connection if
+that attempt fails. Heartbeat writes and end-of-stream framing still use
+the request's session. The request owns the watch and session throughout
+suspension, including when a different worker thread resumes the fiber.
+
+The stream-limit tests check heartbeat delivery, recovery of the stream slot
+after disconnect, and a second request on the connection after a stalled
+write. The graceful-shutdown tests check that a drain ends opted-in streams
+during a timer or outbound call and lets an unmarked download finish.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
+| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits, detached heap ownership and worker shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
 | Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |

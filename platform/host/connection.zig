@@ -88,15 +88,6 @@ pub const Outcome = enum {
     close,
 };
 
-/// What a written body's guard needs from the connection: see
-/// `fiber.StreamGuard`.
-pub const ClientHooks = struct {
-    context: *anyopaque,
-    arm: *const fn (context: *anyopaque, target: *fiber.Fiber, serial: u64, ends_on_drain: bool) fiber.Stop,
-    disarm: *const fn (context: *anyopaque) void,
-    restore: *const fn (context: *anyopaque) void,
-};
-
 /// A body the handler writes as it goes: what its head needs, and
 /// how far it got.
 const Written = struct {
@@ -288,7 +279,7 @@ pub const Session = struct {
     written: ?Written = null,
     /// The connection's side of a written body's guard, which the
     /// caller sets when the session runs on a request fiber.
-    client_hooks: ?ClientHooks = null,
+    client_hooks: ?fiber.ClientHooks = null,
     /// While a written body is on: what the request fiber's waits also do.
     guard: fiber.StreamGuard = undefined,
     /// The written body's keep-alive bytes, a `raw_bytes` copy.
@@ -822,16 +813,14 @@ pub const Session = struct {
     /// with `ends_on_drain`, and a quiet body gets its keep-alive
     /// bytes. Off a request fiber nothing watches.
     fn guardWritten(self: *Session, keep_alive_milliseconds: u64, keep_alive_bytes: []const u8, ends_on_drain: bool) error{ OutOfMemory, ClockFailed }!void {
-        if (self.client_hooks == null) return;
+        const hooks = self.client_hooks orelse return;
         const locals = fiber.currentLocals() orelse return;
         const beats = keep_alive_milliseconds != 0 and keep_alive_bytes.len != 0;
         if (beats) self.keep_alive_bytes = try raw_bytes.dupe(keep_alive_bytes);
         self.guard = .{
             .context = @ptrCast(self),
             .client_socket = self.accepted.socket,
-            .arm = armThunk,
-            .disarm = disarmThunk,
-            .restore = restoreThunk,
+            .client = hooks,
             .beat = beatThunk,
             .end = endThunk,
             .ends_on_drain = ends_on_drain,
@@ -846,24 +835,6 @@ pub const Session = struct {
         if (fiber.currentLocals()) |locals| locals.stream_guard = null;
         raw_bytes.free(self.keep_alive_bytes);
         self.keep_alive_bytes = &.{};
-    }
-
-    fn armThunk(context: *anyopaque, target: *fiber.Fiber, serial: u64, ends_on_drain: bool) fiber.Stop {
-        const self: *Session = @ptrCast(@alignCast(context));
-        const hooks = self.client_hooks.?;
-        return hooks.arm(hooks.context, target, serial, ends_on_drain);
-    }
-
-    fn disarmThunk(context: *anyopaque) void {
-        const self: *Session = @ptrCast(@alignCast(context));
-        const hooks = self.client_hooks.?;
-        hooks.disarm(hooks.context);
-    }
-
-    fn restoreThunk(context: *anyopaque) void {
-        const self: *Session = @ptrCast(@alignCast(context));
-        const hooks = self.client_hooks.?;
-        hooks.restore(hooks.context);
     }
 
     fn beatThunk(context: *anyopaque) bool {
