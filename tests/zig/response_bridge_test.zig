@@ -683,6 +683,43 @@ test "written responses use the declared length, chunking or connection close" {
     }
 }
 
+test "chunk writes resume at every byte boundary" {
+    const chunk = "3\r\nabc\r\n";
+    const expected = chunk ++ "0\r\n\r\n";
+    var output: [expected.len]u8 = undefined;
+    for (1..chunk.len + 1) |maximum_write| {
+        var writer = Writer{ .output = &output, .maximum_write = maximum_write };
+        try bridge.writeBodyPart(&writer, Writer.write, "abc", true);
+        try bridge.writeBodyEnd(&writer, Writer.write);
+        try std.testing.expectEqualStrings(expected, output[0..writer.length]);
+    }
+
+    // Only the last byte remains on the second call.
+    const FinalWrite = struct {
+        count: usize,
+        calls: usize = 0,
+
+        fn write(context: *anyopaque, iovecs: []const std.posix.iovec_const) bridge.ResponseWriteError!usize {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            if (self.calls == 1) return chunk.len - 1;
+            if (self.calls != 2 or iovecs.len != 1 or iovecs[0].len != 1 or iovecs[0].base[0] != '\n') return error.WriteFailed;
+            return self.count;
+        }
+    };
+    for ([_]usize{ 0, 1, 2 }) |reported| {
+        var writer = FinalWrite{ .count = reported };
+        const result = bridge.writeBodyPart(&writer, FinalWrite.write, "abc", true);
+        switch (reported) {
+            0 => try std.testing.expectError(error.WriteZero, result),
+            1 => try result,
+            2 => try std.testing.expectError(error.WriteBeyondEnd, result),
+            else => unreachable,
+        }
+        try std.testing.expectEqual(@as(usize, 2), writer.calls);
+    }
+}
+
 test "HTTP/2 response owns normalized fields and preserves duplicate values until release" {
     var environment = TestEnvironment{ .allocator = std.testing.allocator };
     var host = environment.rocHost();

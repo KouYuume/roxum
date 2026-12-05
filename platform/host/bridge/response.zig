@@ -346,18 +346,14 @@ fn writeSlices(
     while (remaining.len > 0) {
         var written = try write_fn(context, remaining);
         if (written == 0) return WriteError.WriteZero;
-        var available: usize = 0;
-        for (remaining) |iovec| available += iovec.len;
-        if (written > available) return WriteError.WriteBeyondEnd;
-        while (written > 0) {
-            if (written < remaining[0].len) {
-                remaining[0].base += written;
-                remaining[0].len -= written;
-                written = 0;
-            } else {
-                written -= remaining[0].len;
-                remaining = remaining[1..];
-            }
+        while (remaining.len != 0 and written >= remaining[0].len) {
+            written -= remaining[0].len;
+            remaining = remaining[1..];
+        }
+        if (written != 0) {
+            if (remaining.len == 0) return WriteError.WriteBeyondEnd;
+            remaining[0].base += written;
+            remaining[0].len -= written;
         }
     }
 }

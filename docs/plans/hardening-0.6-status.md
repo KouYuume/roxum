@@ -223,11 +223,28 @@ Content-Length and that the buffered path releases the same response.
 The Zig suite and all six file-serving integration configurations passed on
 macOS arm64 and Linux arm64.
 
+### HTTP/1 partial writes and error responses
+
+A streamed chunk consists of its size line, payload and trailing CRLF.
+After a short write, the body writer now advances through the slices once,
+dropping whole slices and retaining the unwritten suffix of a partial
+slice. This removes the separate sum of all remaining slice lengths.
+Tests check the exact chunk and terminal bytes at every first-write split.
+With one byte left, they check zero progress, exact completion and a writer
+reporting one byte too many. A failed stream closes at teardown.
+
+The buffered encoder has separate boundary tests for the combined header
+count, maximum head size, coalesced and borrowed bodies, and partial writes.
+Host-generated error responses use a separate fixed buffer and specify zero
+content length and connection close. Existing tests cover each error status
+for HTTP/1.0 and HTTP/1.1. The Zig suite and all six SSE subscription
+integration configurations passed on macOS arm64 and Linux arm64.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| HTTP/1 parser and encoder | Review remaining request-field boundaries and response buffer limits, including partial writes and error responses. |
+| HTTP/1 request parser and framing | Review the remaining request-field boundaries and their error mapping in the connection. |
 | Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
