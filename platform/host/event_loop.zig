@@ -640,7 +640,7 @@ pub fn run(
                 else if (event.token == drain_token)
                     loop.onDrainSignal(),
                 poller_backend.Event.Kind.writable => {},
-                poller_backend.Event.Kind.timer => loop.tick(),
+                poller_backend.Event.Kind.timer => if (loop.tick()) |remaining| loop.finishDrain(remaining),
                 // A Roc thread freed a slot while accept was paused.
                 poller_backend.Event.Kind.wake => if (loop.accept_paused and !loop.overload_paused) {
                     loop.setAcceptPaused(false);
@@ -655,7 +655,7 @@ pub fn run(
             loop.setAcceptPaused(false);
             loop.acceptPending();
         }
-        loop.finishDrainWhenEmpty();
+        if (loop.draining and handoff.openConnections() == 0) loop.finishDrain(0);
     }
 }
 
@@ -1598,7 +1598,8 @@ pub const Loop = struct {
     /// connections while every Roc thread is busy, and retries an accept
     /// paused by exhaustion or failure (a paused listener raises no new
     /// edge-triggered event).
-    fn tick(self: *Loop) void {
+    /// At the drain deadline, returns the remaining count for immediate exit.
+    fn tick(self: *Loop) ?usize {
         self.publishGauges();
         for (self.handoff.connections, 0..) |*item, index| {
             if (!item.open.load(std.builtin.AtomicOrder.acquire)) continue;
@@ -1607,7 +1608,7 @@ pub const Loop = struct {
             defer item.lock.unlock();
             self.expireIfDue(@intCast(index));
         }
-        if (self.draining and self.drain_deadline.hasPassedAt(self.now)) self.cutDrain("the drain timeout passed");
+        if (self.draining and self.drain_deadline.hasPassedAt(self.now)) return self.handoff.openConnections();
         self.rejectExpiredQueue();
         self.standIn();
         // An overload past its grace is taken here and answered 503.
@@ -1615,6 +1616,7 @@ pub const Loop = struct {
             self.setAcceptPaused(false);
             self.acceptPending();
         }
+        return null;
     }
 
     /// Called with the connection's lock held.
@@ -1712,7 +1714,7 @@ pub const Loop = struct {
     /// gets, and for a stop on the next one.
     fn onDrainSignal(self: *Loop) void {
         const requests = drain_signal.consume();
-        if (requests.stop) self.cutDrain("a second termination signal arrived");
+        if (requests.stop) cutDrain("a second termination signal arrived", self.handoff.openConnections());
         if (requests.drain and !self.draining) self.startDrain();
     }
 
@@ -1753,21 +1755,19 @@ pub const Loop = struct {
         }
     }
 
-    /// Every connection has finished: the drain is complete.
-    fn finishDrainWhenEmpty(self: *Loop) void {
-        if (!self.draining or self.handoff.openConnections() != 0) return;
-        // Queued access log lines are written within the drain timeout.
+    fn finishDrain(self: *Loop, remaining: usize) noreturn {
+        if (remaining != 0) cutDrain("the drain timeout passed", remaining);
         access_log.finish(self.drain_deadline.expires_at_nanoseconds, monotonicReading);
         std.c._exit(0);
     }
 
     /// Ends the drain with connections still open: exit 1, after saying how
     /// many were cut (D10).
-    fn cutDrain(self: *Loop, reason: []const u8) noreturn {
+    fn cutDrain(reason: []const u8, remaining: usize) noreturn {
         var buffer: [160]u8 = undefined;
         const message = std.fmt.bufPrint(&buffer, "stopping: {s}; {d} connections were cut", .{
             reason,
-            self.handoff.openConnections(),
+            remaining,
         }) catch "stopping with connections cut";
         diagnostics.warning(message);
         std.c._exit(1);
@@ -1975,6 +1975,43 @@ pub const Loop = struct {
         self.advance(slot);
     }
 };
+
+test "the drain deadline counts connections after expiry and before queue maintenance" {
+    var poller = try poller_backend.Poller.init();
+    defer poller.deinit();
+    var handoff = try Handoff.init(1);
+    defer std.heap.page_allocator.free(handoff.connections);
+    defer std.heap.page_allocator.free(handoff.free_slots);
+    handoff.poller = &poller;
+    var loop = Loop.init(&handoff);
+    loop.draining = true;
+    loop.drain_deadline = .{ .expires_at_nanoseconds = 100 };
+
+    for ([_]u64{ 99, 100, 101 }) |now| {
+        loop.now = now;
+        var pair: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
+        defer net.closeSocket(pair[1]);
+        const slot = handoff.takeSlot().?;
+        const item = &handoff.connections[slot];
+        item.accepted.socket = pair[0];
+        item.state = Connection.State.lingering;
+        item.open.store(true, std.builtin.AtomicOrder.release);
+        item.timeout = .{ .expires_at_nanoseconds = now + 1 };
+        defer if (item.open.load(std.builtin.AtomicOrder.acquire)) loop.close(slot);
+
+        const due = now >= loop.drain_deadline.expires_at_nanoseconds;
+        try std.testing.expectEqual(if (due) @as(?usize, 1) else null, loop.tick());
+        item.timeout.expires_at_nanoseconds = now;
+        loop.setAcceptPaused(true);
+        try std.testing.expectEqual(if (due) @as(?usize, 0) else null, loop.tick());
+        try std.testing.expectEqual(@as(usize, 0), handoff.openConnections());
+        // Before the deadline the freed slot resumes accept; at expiry the
+        // tick hands the count straight back to the worker's exit path.
+        try std.testing.expectEqual(due, loop.accept_paused);
+        loop.setAcceptPaused(false);
+    }
+}
 
 fn headReadExhausted(count: usize, capacity: usize) bool {
     return builtin.os.tag == std.Target.Os.Tag.linux and count < capacity;
@@ -2326,7 +2363,7 @@ test "a paused accept resumes on the timer tick" {
 
     // While paused, nothing is accepted; the tick resumes and accepts it.
     try std.testing.expectEqual(@as(usize, 0), handoff.openConnections());
-    loop.tick();
+    try std.testing.expectEqual(@as(?usize, null), loop.tick());
     try std.testing.expect(!loop.accept_paused);
     try std.testing.expectEqual(@as(usize, 1), handoff.openConnections());
     const slot = handoff.free_slots[1];
@@ -2336,7 +2373,7 @@ test "a paused accept resumes on the timer tick" {
     // With no free slot, the tick leaves accept paused.
     loop.setAcceptPaused(true);
     handoff.free_count = 0;
-    loop.tick();
+    try std.testing.expectEqual(@as(?usize, null), loop.tick());
     try std.testing.expect(loop.accept_paused);
 }
 
