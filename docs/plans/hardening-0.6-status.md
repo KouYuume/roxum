@@ -325,6 +325,23 @@ and errno, and checks delivery again after consumption. The graceful-shutdown
 suite exercises a second termination signal during a drain, outstanding
 requests at the deadline, and workers losing their supervisor.
 
+### Worker drain completion
+
+At the worker drain deadline, the timer expires connections and then counts
+the remaining slots before processing queued requests or taking over poller
+work. Previously, the timer could close the last connection and then report
+a timeout. The worker now uses the observed count to decide its exit status.
+With zero connections it waits for queued access logs only until the existing
+deadline and exits successfully. With connections remaining it reports that
+count and exits with status 1. The acceptor also finishes an empty drain
+after an ordinary event batch. A second termination signal still requests an
+immediate stop.
+
+The deadline test checks zero and one remaining connection immediately before,
+at and after expiry. The graceful-shutdown suite checks the worker's exit
+status and cut count for outstanding requests, and clean completion for
+requests and streams that finish draining.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

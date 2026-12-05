@@ -215,7 +215,6 @@ def times_out(executable, directory, delay, path):
         elapsed = time.monotonic() - started
         check(f"{path}: exit status after the timeout", status, 1)
         check(f"{path}: the cut request", call.join() in ("RemoteDisconnected", "ConnectionResetError"), True)
-        # The worker checks the timeout on its 250 ms tick.
         if not 0.5 <= elapsed < 1.5:
             raise RuntimeError(f"{path}: stopped {elapsed:.2f} s after the signal, with a 0.5 s drain timeout")
         log = server.log()
