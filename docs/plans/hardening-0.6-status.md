@@ -306,11 +306,30 @@ The cross-thread tracking test frees the original allocation and a
 new allocation on the resuming thread. On cancellation the host abandons the
 detached heap, which reclaims the remaining allocations.
 
+### Worker shutdown notifications
+
+The supervisor requests a drain on the first termination signal and an
+immediate stop on the next. A worker also requests a drain when the supervisor
+lifeline reaches EOF. Previously the request was encoded in a byte written
+to a nonblocking pipe. A full pipe could drop a stop even though the acceptor
+was about to wake for a drain.
+
+The worker now records both requests in atomic flags. The first pending
+request writes a wake byte. The acceptor empties the pipe before taking and
+clearing the flags, so a later request can wake it again. A stop takes
+precedence when both are pending. Interrupted reads and writes retry, and the
+signal handler preserves the interrupted thread's errno.
+
+A unit test fills the pipe before delivering stop and drain, checks both flags
+and errno, and checks delivery again after consumption. The graceful-shutdown
+suite exercises a second termination signal during a drain, outstanding
+requests at the deadline, and workers losing their supervisor.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits and worker shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
+| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits and per-connection shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
 | Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and publishing permissions. The Python manifest review covers only the four changed manifests. |
