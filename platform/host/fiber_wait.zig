@@ -27,11 +27,11 @@ pub fn waitSocketHook(socket: c_int, events: i16, expires_at_nanoseconds: u64) ?
 /// run), where the caller waits by itself.
 pub fn waitSocket(socket: c_int, events: i16, expires_at_nanoseconds: u64) ?Outcome {
     const target = fiber.current() orelse return null;
-    const locals = fiber.currentLocals() orelse unreachable;
+    const locals = &target.locals;
     if (socket >= 0 and socket == locals.client_socket) {
         if (locals.client_watch_replaced) |replaced| replaced.* = true;
     }
-    const guard = (fiber.currentLocals() orelse unreachable).stream_guard orelse {
+    const guard = locals.stream_guard orelse {
         target.wait_serial += 1;
         target.wait = .{
             .socket = socket,
@@ -67,7 +67,7 @@ fn waitGuarded(target: *fiber.Fiber, guard: *fiber.StreamGuard, socket: c_int, e
         // replaced by this one (epoll): a gone client fails the wait.
         if (stops(target, stopping)) return Outcome.timed_out;
         if (!own_socket) {
-            const stop = guard.arm(guard.context, target, target.wait_serial, guard.ends_on_drain);
+            const stop = guard.client.arm(guard.client.context, target, target.wait_serial, guard.ends_on_drain);
             if (stop != fiber.Stop.none) return stopWith(target, stop);
         }
         target.wait = .{
@@ -76,7 +76,7 @@ fn waitGuarded(target: *fiber.Fiber, guard: *fiber.StreamGuard, socket: c_int, e
             .expires_at_nanoseconds = @min(expires_at_nanoseconds, beat_at),
         };
         fiber.suspendCurrent();
-        if (own_socket) guard.restore(guard.context) else guard.disarm(guard.context);
+        if (own_socket) guard.client.restore(guard.client.context) else guard.client.disarm(guard.client.context);
         if (stops(target, stopping)) return Outcome.timed_out;
         const outcome = target.wait.outcome;
         if (outcome == Outcome.timed_out and beats and expires_at_nanoseconds > beat_at) {
@@ -112,7 +112,7 @@ pub fn stopIfStreamEnds() void {
         fiber.Stop.none => return,
         fiber.Stop.client_gone => {},
         fiber.Stop.drained => {
-            const locals = fiber.currentLocals() orelse unreachable;
+            const locals = &target.locals;
             if (locals.stream_guard) |guard| guard.end(guard.context);
             if (locals.http2_drain) |action| {
                 locals.http2_drain = null;

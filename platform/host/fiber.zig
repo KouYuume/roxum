@@ -179,6 +179,17 @@ pub const Stop = enum(u8) {
     drained,
 };
 
+/// Connection-side registration for a request writing its HTTP/1 response.
+pub const ClientHooks = struct {
+    context: *anyopaque,
+    /// Names the waiting fiber to the connection, which wakes it when the
+    /// client goes, or when the worker drains and `ends_on_drain`. `none`
+    /// once named; otherwise why the request stops now.
+    arm: *const fn (context: *anyopaque, target: *Fiber, serial: u64, ends_on_drain: bool) Stop,
+    disarm: *const fn (context: *anyopaque) void,
+    restore: *const fn (context: *anyopaque) void,
+};
+
 /// What the waits of a request writing its response body also do:
 /// end the request when the client goes, or when the worker drains and the
 /// body may end then, and write the keep-alive bytes when the body
@@ -188,12 +199,7 @@ pub const StreamGuard = struct {
     /// The client's socket: a wait on it (to write the body) puts back the
     /// connection's registration after (`restore`).
     client_socket: c_int,
-    /// Names the waiting fiber to the connection, which wakes it when the
-    /// client goes, or when the worker drains and `ends_on_drain`. `none`
-    /// once named; otherwise why the request stops now.
-    arm: *const fn (context: *anyopaque, target: *Fiber, serial: u64, ends_on_drain: bool) Stop,
-    disarm: *const fn (context: *anyopaque) void,
-    restore: *const fn (context: *anyopaque) void,
+    client: ClientHooks,
     /// Writes the keep-alive bytes; false when the body is over.
     beat: *const fn (context: *anyopaque) bool,
     /// Ends the body cleanly, as the request stops for a drain.
