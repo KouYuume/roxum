@@ -352,6 +352,16 @@ artifact. A separate job downloads it from the same run and creates the
 release at the triggering commit. Only that job grants `contents: write`;
 it runs without a source checkout.
 
+### Protobuf compiler archive
+
+The Protobuf generator setup ships in the source distribution and is also
+used by the codegen and gRPC checks. On a cache hit it now extracts
+`bin/protoc` from the same bytes it hashed. On a miss or a stale cache entry
+it verifies the download against the platform pin before caching and
+extracting it. Previously it reopened the cache path after verification.
+Offline regression tests cover cache eviction after reading and rejection
+of a download with the wrong hash before the installer writes either file.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

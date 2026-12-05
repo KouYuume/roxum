@@ -22,14 +22,18 @@ def main():
     target, digest = ARCHIVES[(platform.system(), platform.machine())]
     DEST.mkdir(parents=True, exist_ok=True)
     archive = DEST / ('protoc-33.5-' + target + '.zip')
-    if not archive.exists() or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+    try:
+        data = archive.read_bytes()
+    except FileNotFoundError:
+        data = None
+    if data is None or hashlib.sha256(data).hexdigest() != digest:
         url = 'https://github.com/protocolbuffers/protobuf/releases/download/v33.5/' + archive.name
         with urllib.request.urlopen(url, timeout=60) as response:
             data = response.read()
         if hashlib.sha256(data).hexdigest() != digest:
             raise RuntimeError('protoc archive hash mismatch')
         archive.write_bytes(data)
-    with zipfile.ZipFile(io.BytesIO(archive.read_bytes())) as source:
+    with zipfile.ZipFile(io.BytesIO(data)) as source:
         # Schema imports are supplied by the caller; well-known types are unsupported.
         binary = DEST / 'bin/protoc'
         binary.parent.mkdir(exist_ok=True)
