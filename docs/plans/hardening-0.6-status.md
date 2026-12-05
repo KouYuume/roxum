@@ -240,11 +240,26 @@ content length and connection close. Existing tests cover each error status
 for HTTP/1.0 and HTTP/1.1. The Zig suite and all six SSE subscription
 integration configurations passed on macOS arm64 and Linux arm64.
 
+### HTTP/1 request limits and error responses
+
+At `8624f6f`, the request reader could reject an incomplete request once
+the target exceeded 8 KiB, but the event loop could still wait for more
+bytes before handing it to the reader. The loop now checks the same target
+limit on an incomplete parse. A fragmented-input test checks that it keeps
+waiting one byte below and exactly at the limit, then marks the head ready
+on the next byte. The reader maps this condition to 414.
+
+The parser accepts up to 128 fields. Excess fields and heads over 32 KiB
+map to 431. Malformed fields, duplicate Host, and conflicting message
+framing map to 400; an unsupported HTTP version maps to 505. The parser
+suite checks field-count boundaries, and the wire suite checks oversized
+heads and targets, malformed requests and unsupported versions. The Zig
+suite and all six E2E configurations passed on macOS arm64 and Linux arm64.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
 |---|---|
-| HTTP/1 request parser and framing | Review the remaining request-field boundaries and their error mapping in the connection. |
 | Event loop, scheduler, request bridge and streaming handles | Trace effect-specific disarm, request teardown, detached ownership and worker shutdown beyond the tested wait-registry handoff. |
 | HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
 | Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |

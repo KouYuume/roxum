@@ -241,7 +241,8 @@ pub const Connection = struct {
         self.parsed_length = self.length;
         switch (result) {
             http1.FeedResult.head_complete, http1.FeedResult.err => return HeadProgress.ready,
-            http1.FeedResult.need_more => {},
+            // The reader can already answer 414 without the rest of the head.
+            http1.FeedResult.need_more => if (!request_limits.requestTargetLengthIsAllowed(parser.targetLength())) return HeadProgress.ready,
         }
         if (self.head_parser == null) {
             const own = createParser() orelse return HeadProgress.out_of_memory;
@@ -2407,6 +2408,24 @@ test "a head arriving one byte at a time is parsed once overall" {
         } else {
             try std.testing.expectEqual(HeadProgress.ready, progress);
         }
+    }
+}
+
+test "an incomplete head is ready when its target first exceeds the limit" {
+    const limit = request_limits.maximum_request_target_bytes;
+    const prefix = "GET ";
+    var shared = http1.Parser{};
+    var item = Connection{};
+    defer item.release();
+    item.buffer = try raw_bytes.alloc(prefix.len + limit + 1);
+    @memcpy(item.buffer[0..prefix.len], prefix);
+    item.buffer[prefix.len] = '/';
+    @memset(item.buffer[prefix.len + 1 ..], 'a');
+
+    for ([_]usize{ limit - 1, limit, limit + 1 }) |target_length| {
+        item.length = prefix.len + target_length;
+        const expected = if (target_length <= limit) HeadProgress.incomplete else HeadProgress.ready;
+        try std.testing.expectEqual(expected, item.feedHead(&shared));
     }
 }
 
