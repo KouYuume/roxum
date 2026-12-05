@@ -10,18 +10,8 @@ esac
 temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/roxum-protobuf-fuzz.XXXXXX")"
 trap 'rm -rf -- "$temporary_dir"' EXIT
 
-# Same pinned runner as the Roc router fuzz target.
-url="https://github.com/lukewilliamboswell/roc-fuzz/releases/download/0.7.0/HBigHQhVZWEF2EkLxpYK35u8P6UNsAmPYxpNFTxXK1Br.tar.zst"
-curl -fsSL "$url" -o "$temporary_dir/runner.tar.zst"
-if command -v sha256sum >/dev/null; then
-    actual="$(sha256sum "$temporary_dir/runner.tar.zst" | awk '{print $1}')"
-else
-    actual="$(shasum -a 256 "$temporary_dir/runner.tar.zst" | awk '{print $1}')"
-fi
-if [[ "$actual" != 94130c93aa2abb204beb21f06338ecc39c5808e1358d905f219769ecf260e5f2 ]]; then
-    echo 'roc-fuzz 0.7.0 checksum mismatch' >&2
-    exit 1
-fi
+bash "$repo_root/tools/prepare-roc-fuzz.sh" "$temporary_dir"
+
 cp "$repo_root/fuzz/roc-protobuf/target.roc" "$temporary_dir/target.roc"
 cp "$repo_root/fuzz/roc-protobuf/ScopeFuzz.roc" "$temporary_dir/ScopeFuzz.roc"
 cp "$repo_root/libraries/roc-protobuf/package/ProtobufWire.roc" "$temporary_dir/ProtobufWire.roc"

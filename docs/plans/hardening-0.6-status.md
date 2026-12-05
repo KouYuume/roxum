@@ -362,6 +362,14 @@ extracting it. Previously it reopened the cache path after verification.
 Offline regression tests cover cache eviction after reading and rejection
 of a download with the wrong hash before the installer writes either file.
 
+### Roc fuzz runner archive
+
+The router and Protobuf fuzz scripts previously checked a downloaded runner
+archive while their Roc targets still selected the platform by URL. Both
+scripts now extract the pinned roc-fuzz 0.7.0 archive after checking its
+SHA-256. The staged targets build against that local platform. The runner
+is a test dependency and is absent from the release bundles.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

@@ -19,7 +19,7 @@ ARG ROC_SHA256_MACOS_ARM64=50e044ad7d44a4c175ad6ac9c642ab9b82a2fbd3b9da207a33ec1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash build-essential bzip2 cmake ninja-build libdigest-sha-perl ca-certificates curl git libssl-dev openssl postgresql procps python3 python3-venv xz-utils \
+        bash build-essential bzip2 cmake ninja-build libdigest-sha-perl ca-certificates curl git libssl-dev openssl postgresql procps python3 python3-venv xz-utils zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Downloads are checked against pinned digests before they are unpacked.
