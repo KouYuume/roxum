@@ -378,6 +378,14 @@ extract that copy, and the host trial passes it to the release build as
 `-Dmbedtls-archive`. Previously the trials maintained a second digest and
 reopened the caller's archive after verification.
 
+### Cancellation during TCP pool acquisition
+
+A request waiting for a TCP pool slot removes its waiter under the pool lock
+before stopping. If the pool had already selected that waiter, the request
+passes the notification to the next waiter. Previously every cancellation
+woke the next waiter, even when all slots were still in use. The fiber test
+covers both selected and unselected waiters for client disconnect and worker drain.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
