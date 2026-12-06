@@ -411,6 +411,14 @@ table owns the stored copy. The 4096-byte limit applies after removing
 one line ending. Tests cover 4095, 4096 and 4097 payload bytes with no
 line ending, LF, CR and CRLF.
 
+### Request diagnostic log escaping
+
+Debug and crash diagnostics first format the escaped message in a fixed
+buffer. When the next byte or four-byte escape does not fit, the formatter
+reports the shortfall immediately. A retry against the same remaining space
+could never consume another byte. The stderr fallback continues to escape
+long messages in chunks.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
