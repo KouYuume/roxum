@@ -14,22 +14,24 @@ else
     echo "       $0 --host-trial MBEDTLS_SOURCE_TARBALL NEW_WORK_DIRECTORY" >&2
     exit 2
 fi
-mkdir "$3"
-cd "$3"
-digest=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126
-echo "$digest  $source_archive" | shasum -a 256 -c -
+mkdir -m 700 -- "$3"
+cd -- "$3"
+verified_archive=mbedtls.tar.bz2
+bash "$probe_dir/../../tools/fetch-mbedtls.sh" "$verified_archive" "$source_archive"
 if "$host_trial"; then
+    trial_archive="$PWD/$verified_archive"
     mkdir source
     git -C "$probe_dir/../.." archive HEAD | tar xf - -C source
-    (cd source && patch -f -p1 < "$probe_dir/accept.patch" && zig build release)
+    (cd source && patch -f -p1 < "$probe_dir/accept.patch" && zig build release "-Dmbedtls-archive=$trial_archive")
     release="$PWD/source/zig-out/release"
     bundle_name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["platform"]["file"])' "$release/release.json")
     platform_bundle="$release/$bundle_name"
 fi
 mkdir platform extracted
 tar xf "$platform_bundle" -C platform
-tar xf "$source_archive"
-src="$PWD/mbedtls-4.1.2"
+src="$PWD/mbedtls"
+mkdir "$src"
+tar xf "$verified_archive" --strip-components=1 -C "$src"
 thread_flags="-DMBEDTLS_THREADING_C -DMBEDTLS_THREADING_PTHREAD"
 if "$host_trial"; then
     # Only the temporary source tree changes. Keep the upstream PSA algorithms

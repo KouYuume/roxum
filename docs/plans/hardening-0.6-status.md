@@ -370,6 +370,14 @@ scripts now extract the pinned roc-fuzz 0.7.0 archive after checking its
 SHA-256. The staged targets build against that local platform. The runner
 is a test dependency and is absent from the release bundles.
 
+### Mbed TLS packaging trials
+
+The standalone and host packaging trials copy the supplied Mbed TLS archive
+into their new work directory using the host build's SHA-256 check. They
+extract that copy, and the host trial passes it to the release build as
+`-Dmbedtls-archive`. Previously the trials maintained a second digest and
+reopened the caller's archive after verification.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

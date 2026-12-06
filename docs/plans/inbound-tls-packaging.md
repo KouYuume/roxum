@@ -122,5 +122,4 @@ receives security and bug fixes through March 2029.
 
 Update the engine version and source digest together. Check upstream security
 advisories and licenses, then repeat size, linkage and handshake checks on
-all three targets. Update the [host source pin](../../tools/fetch-mbedtls.sh) and the standalone
-trial pin together.
+all three targets. The host build and standalone trials use the same [source pin](../../tools/fetch-mbedtls.sh).
