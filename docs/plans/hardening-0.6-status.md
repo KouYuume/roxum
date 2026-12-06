@@ -419,6 +419,14 @@ reports the shortfall immediately. A retry against the same remaining space
 could never consume another byte. The stderr fallback continues to escape
 long messages in chunks.
 
+### Debug response header limits
+
+HTTP/1 and HTTP/2 attach all captured debug entries when they fit the
+remaining field and byte budgets. When entries are omitted, the host makes
+room for the truncation header using the actual decimal count, including
+entries displaced by that header. Previously it reserved a field and 20
+digits even when all entries fit.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

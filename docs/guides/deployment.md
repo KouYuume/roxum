@@ -343,8 +343,9 @@ Start the executable with `--debug` during development:
 ./app --debug
 ```
 
-The values a handler passes to `dbg` are then attached to the response as `X-Roxum-Dbg` fields (percent-encoded; at
-most 16, and only as many as fit in the response head; `X-Roxum-Dbg-Truncated` counts the rest). A streaming response carries only the values from before
+The response includes up to 16 percent-encoded `X-Roxum-Dbg` fields in the order the handler called `dbg`.
+If entries must be omitted, `X-Roxum-Dbg-Truncated` gives their count. The host omits all debug fields if even
+that count cannot fit in the remaining response head. A streaming response carries only the values from before
 its head was sent. **Never use `--debug` in production**: it shows internal values to clients. roxum prints a warning
 at start when it is on. Unknown or repeated arguments make the executable exit with status 2.
 

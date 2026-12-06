@@ -189,8 +189,6 @@ pub const Room = struct {
 
 const dbg_field_name = "X-Roxum-Dbg";
 const truncated_field_name = "X-Roxum-Dbg-Truncated";
-/// `X-Roxum-Dbg-Truncated: <up to 20 digits>\r\n`
-const truncated_field_bytes = truncated_field_name.len + 2 + 20 + 2;
 
 /// The fields to add to the response head, then stops collecting. Empty
 /// outside debug mode or when the handler called no `dbg`. Entries that do
@@ -202,7 +200,6 @@ pub fn takeResponseHeaders(output: *[maximum_headers]http1.Header, room: Room) [
 
 /// Field overhead is 4 for HTTP/1 wire framing and 32 for HTTP/2 field accounting.
 pub fn takeResponseHeadersWithOverhead(output: *[maximum_headers]http1.Header, room: Room, overhead: usize) []const http1.Header {
-    const truncation_bytes = truncated_field_name.len + 20 + overhead;
     const current = state();
     const capture = &current.capture;
     defer capture.open = false;
@@ -212,21 +209,26 @@ pub fn takeResponseHeadersWithOverhead(output: *[maximum_headers]http1.Header, r
     for (0..capture.count) |index| {
         const value = capture.entries[index][0..capture.lengths[index]];
         const field_bytes = dbg_field_name.len + value.len + overhead;
-        // Leave room for the truncation field in case a later entry is cut.
-        if (count + 2 > room.fields or used + field_bytes + truncation_bytes > room.bytes) break;
+        if (count == room.fields or used + field_bytes > room.bytes) break;
         output[count] = .{ .name = dbg_field_name, .value = value };
         used += field_bytes;
         count += 1;
     }
-    const dropped = capture.dropped + (capture.count - count);
-    if (dropped > 0 and count < room.fields and used + truncation_bytes <= room.bytes) {
-        output[count] = .{
-            .name = truncated_field_name,
-            .value = std.fmt.bufPrint(&current.dropped_buffer, "{d}", .{dropped}) catch unreachable,
-        };
-        count += 1;
+    var dropped = capture.dropped + (capture.count - count);
+    if (dropped == 0) return output[0..count];
+
+    // Make room for the actual count, including entries displaced by the marker.
+    while (true) {
+        const value = std.fmt.bufPrint(&current.dropped_buffer, "{d}", .{dropped}) catch unreachable;
+        if (count < room.fields and used + truncated_field_name.len + value.len + overhead <= room.bytes) {
+            output[count] = .{ .name = truncated_field_name, .value = value };
+            return output[0 .. count + 1];
+        }
+        if (count == 0) return output[0..0];
+        count -= 1;
+        used -= dbg_field_name.len + output[count].value.len + overhead;
+        dropped += 1;
     }
-    return output[0..count];
 }
 
 /// Writes `message` as a field value: `%`, controls, and non-ASCII bytes
@@ -389,6 +391,7 @@ test "captured fields stop where the head runs out of room" {
 
     // Each entry is `X-Roxum-Dbg: "x"\r\n`, 18 bytes.
     const entry_bytes = dbg_field_name.len + 2 + 3 + 2;
+    const truncated_field_bytes = truncated_field_name.len + 1 + 4;
     const fits_two = 2 * entry_bytes + truncated_field_bytes;
     const Case = struct { bytes: usize, kept: usize };
     for ([_]Case{
@@ -409,9 +412,30 @@ test "captured fields stop where the head runs out of room" {
         endRequest();
     }
 
-    // No room even for the truncation field: nothing is attached.
+    // Both entries fit exactly without a marker.
     beginRequest("GET", "/", null, null);
-    recordDbg("\"x\"");
+    recordDbg("one");
+    recordDbg("two");
+    const exact = takeResponseHeaders(&headers, .{ .bytes = 2 * entry_bytes, .fields = 2 });
+    try std.testing.expectEqual(@as(usize, 2), exact.len);
+    try std.testing.expectEqualStrings("one", exact[0].value);
+    try std.testing.expectEqualStrings("two", exact[1].value);
+    endRequest();
+
+    // A two-digit count needs one more byte than the budget for two entries and "9".
+    for ([_]usize{ 11, 12, 13 }, [_][]const u8{ "9", "11", "12" }) |total, marker| {
+        beginRequest("GET", "/", null, null);
+        for (0..total) |_| recordDbg("abc");
+        const fields = takeResponseHeaders(&headers, .{ .bytes = fits_two, .fields = 128 });
+        try std.testing.expectEqual(@as(usize, if (total == 11) 3 else 2), fields.len);
+        try std.testing.expectEqualStrings(truncated_field_name, fields[fields.len - 1].name);
+        try std.testing.expectEqualStrings(marker, fields[fields.len - 1].value);
+        endRequest();
+    }
+
+    // Neither the entry nor the truncation field fits.
+    beginRequest("GET", "/", null, null);
+    recordDbg("longer than the marker");
     try std.testing.expectEqual(@as(usize, 0), takeResponseHeaders(&headers, .{ .bytes = truncated_field_bytes - 1, .fields = 128 }).len);
     endRequest();
 
@@ -429,13 +453,12 @@ test "HTTP/2 debug fields respect byte and field accounting boundaries" {
     const saved = enabled;
     defer enabled = saved;
     enabled = true;
-    const marker_bytes = truncated_field_name.len + 20 + 32;
+    const marker_bytes = truncated_field_name.len + 1 + 32;
     const one_entry = dbg_field_name.len + 3 + 32;
     const threshold = one_entry + marker_bytes;
     for ([_]usize{ threshold - 1, threshold, threshold + 1 }) |bytes| {
         beginRequest("GET", "/", null, null);
-        recordDbg("\"x\"");
-        recordDbg("\"x\"");
+        for (0..3) |_| recordDbg("\"x\"");
         const attached = takeResponseHeadersWithOverhead(&headers, .{ .bytes = bytes, .fields = 64 }, 32);
         try std.testing.expectEqual(@as(usize, if (bytes < threshold) 1 else 2), attached.len);
         var charged: usize = 0;
@@ -453,7 +476,7 @@ test "HTTP/2 debug fields respect byte and field accounting boundaries" {
     }
     for ([_]usize{ marker_bytes - 1, marker_bytes, marker_bytes + 1 }) |bytes| {
         beginRequest("GET", "/", null, null);
-        recordDbg("\"x\"");
+        recordDbg("longer than the marker");
         const attached = takeResponseHeadersWithOverhead(&headers, .{ .bytes = bytes, .fields = 64 }, 32);
         try std.testing.expectEqual(@as(usize, if (bytes < marker_bytes) 0 else 1), attached.len);
         endRequest();
