@@ -10,7 +10,7 @@ const escape_width: usize = 4;
 
 /// C0 controls other than tab, and DEL. Bytes from 0x80 pass through so
 /// UTF-8 text stays readable.
-pub fn needsEscape(byte: u8) bool {
+fn needsEscape(byte: u8) bool {
     return (byte < ' ' and byte != '\t') or byte == 0x7f;
 }
 
@@ -42,14 +42,9 @@ pub fn escapeInto(output: []u8, message: []const u8) Escaped {
 
 /// Writes `message` escaped through a fixed-size writer.
 pub fn writeEscaped(writer: *std.Io.Writer, message: []const u8) std.Io.Writer.Error!void {
-    var rest = message;
-    while (rest.len > 0) {
-        const output = writer.unusedCapacitySlice();
-        const escaped = escapeInto(output, rest);
-        if (escaped.read == 0) return error.WriteFailed;
-        writer.advance(escaped.written);
-        rest = rest[escaped.read..];
-    }
+    const escaped = escapeInto(writer.unusedCapacitySlice(), message);
+    writer.advance(escaped.written);
+    if (escaped.read < message.len) return error.WriteFailed;
 }
 
 /// Writes `message` escaped to stderr, one `buffer` at a time. For messages
@@ -103,4 +98,19 @@ test "the writer form fails when the escaped text does not fit" {
 
     var full = std.Io.Writer.fixed(buffer[0..7]);
     try std.testing.expectError(error.WriteFailed, writeEscaped(&full, "ab\ncd"));
+}
+
+test "a fixed writer retains only whole escapes at its capacity boundary" {
+    const message = "a\n";
+    var buffer: [6]u8 = undefined;
+    for ([_]usize{ 4, 5, 6 }) |capacity| {
+        var writer = std.Io.Writer.fixed(buffer[0..capacity]);
+        if (capacity < 5) {
+            try std.testing.expectError(error.WriteFailed, writeEscaped(&writer, message));
+            try std.testing.expectEqualStrings("a", writer.buffered());
+        } else {
+            try writeEscaped(&writer, message);
+            try std.testing.expectEqualStrings("a\\x0A", writer.buffered());
+        }
+    }
 }
