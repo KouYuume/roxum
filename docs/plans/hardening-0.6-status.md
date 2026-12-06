@@ -403,6 +403,14 @@ space, and removes the final resize that could fail and leak the buffer.
 The TCP integration test sends a prefix, the secret and a newline as three
 outputs and checks the bytes received by the peer.
 
+### File-backed secret loading
+
+The host reads directly into a bounded scratch buffer and wipes it on
+success, read failure, oversize input and table insertion failure. The
+table owns the stored copy. The 4096-byte limit applies after removing
+one line ending. Tests cover 4095, 4096 and 4097 payload bytes with no
+line ending, LF, CR and CRLF.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

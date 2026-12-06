@@ -9,9 +9,7 @@ const errno = @import("../net/errno.zig");
 
 pub const ReadError = error{ NotFound, PermissionDenied, TooLarge, Failed };
 
-/// The contents of the file at `path`, at most `maximum_bytes` long, in
-/// memory from `allocator`.
-pub fn readBounded(allocator: std.mem.Allocator, path: []const u8, maximum_bytes: u64) ReadError![]u8 {
+pub fn openReadOnly(path: []const u8) ReadError!std.c.fd_t {
     var path_buffer: [std.fs.max_path_bytes:0]u8 = undefined;
     if (path.len == 0 or path.len >= path_buffer.len or std.mem.indexOfScalar(u8, path, 0) != null) return error.Failed;
     @memcpy(path_buffer[0..path.len], path);
@@ -22,6 +20,21 @@ pub fn readBounded(allocator: std.mem.Allocator, path: []const u8, maximum_bytes
         std.c.E.ACCES, std.c.E.PERM => error.PermissionDenied,
         else => error.Failed,
     };
+    return descriptor;
+}
+
+pub fn readChunk(descriptor: std.c.fd_t, buffer: []u8) error{Failed}!usize {
+    while (true) {
+        const count = std.c.read(descriptor, buffer.ptr, buffer.len);
+        if (count >= 0) return @intCast(count);
+        if (errno.lastError() != std.c.E.INTR) return error.Failed;
+    }
+}
+
+/// The contents of the file at `path`, at most `maximum_bytes` long, in
+/// memory from `allocator`.
+fn readBounded(allocator: std.mem.Allocator, path: []const u8, maximum_bytes: u64) ReadError![]u8 {
+    const descriptor = try openReadOnly(path);
     defer _ = std.c.close(descriptor);
 
     const limit = std.math.cast(usize, maximum_bytes) orelse std.math.maxInt(usize);
@@ -33,14 +46,8 @@ pub fn readBounded(allocator: std.mem.Allocator, path: []const u8, maximum_bytes
         // One extra byte distinguishes an exact-size file from an oversized
         // one without reading a whole chunk beyond the caller's budget.
         const wanted = @min(chunk.len, remaining +| 1);
-        const count = std.c.read(descriptor, &chunk, wanted);
-        if (count < 0) {
-            if (errno.lastError() == std.c.E.INTR) continue;
-            // A directory opens but fails to read.
-            return error.Failed;
-        }
-        if (count == 0) break;
-        const read: usize = @intCast(count);
+        const read = try readChunk(descriptor, chunk[0..wanted]);
+        if (read == 0) break;
         if (read > remaining) return error.TooLarge;
         contents.appendSlice(allocator, chunk[0..read]) catch return error.Failed;
     }
