@@ -172,7 +172,7 @@ secret! = |model, _context| {
 	answer = Tcp.with!(
 		model.plain,
 		|connection| {
-			Tcp.write_derived!(connection, model.secret, [Concat(Bytes("SECRET ".to_utf8()), Concat(SecretValue, Bytes("\n".to_utf8())))], 1_000)?
+			Tcp.write_derived!(connection, model.secret, [Bytes("SECRET ".to_utf8()), SecretValue, Bytes("\n".to_utf8())], 1_000)?
 			bytes = Tcp.read!(connection, 1024, 1_000)?
 			Ok(Str.from_utf8(bytes) ?? "?")
 		},
