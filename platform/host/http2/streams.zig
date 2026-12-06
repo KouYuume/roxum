@@ -170,12 +170,16 @@ pub const Streams = struct {
 
     pub fn close(self: *Streams, id: engine.StreamId) void {
         const ticket = self.leases.find(id) orelse return;
+        self.closeEntry(ticket);
+    }
+
+    fn closeEntry(self: *Streams, ticket: Ticket) void {
         const entry_value = &self.entries[ticket.slot];
         self.clearExpiryResponse(ticket);
         if (entry_value.buffer) |*buffer| buffer.deinit();
         entry_value.buffer = null;
         entry_value.cancel_pending = false;
-        self.leases.close(id);
+        self.leases.close(ticket);
         if (self.leases.stream(ticket) == null) entry_value.* = .{};
     }
 
@@ -185,8 +189,7 @@ pub const Streams = struct {
         self.disconnected = true;
         for (&self.entries) |*entry_value| {
             const ticket = entry_value.ticket orelse continue;
-            const id = self.leases.stream(ticket) orelse continue;
-            self.close(id);
+            self.closeEntry(ticket);
         }
     }
 };
