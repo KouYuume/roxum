@@ -183,14 +183,17 @@ const Pool = struct {
         fiber_wait.wake(waiter.target, waiter.serial);
     }
 
-    fn removeWaiter(self: *Pool, target: *fiber.Fiber) void {
+    /// Returns whether the pool had selected this waiter for a released slot.
+    fn removeWaiter(self: *Pool, target: *fiber.Fiber) bool {
         for (self.waiters.items, 0..) |item, index| {
             if (item.target == target) {
                 _ = self.waiters.orderedRemove(index);
-                if (index < self.next_waiter) self.next_waiter -= 1;
-                return;
+                const selected = index < self.next_waiter;
+                if (selected) self.next_waiter -= 1;
+                return selected;
             }
         }
+        return false;
     }
 };
 
@@ -436,10 +439,9 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
             // `release` wakes it.
             _ = wait_hook(-1, 0, deadline.expires_at_nanoseconds);
             state_lock.lock();
-            pool.removeWaiter(self);
+            const selected = pool.removeWaiter(self);
             if (self.stop.load(std.builtin.AtomicOrder.acquire) != fiber.Stop.none) {
-                // A release may have woken this waiter just before cancellation.
-                pool.wakeOne();
+                if (selected) pool.wakeOne();
                 break :busy true;
             }
             break :busy false;
@@ -909,13 +911,22 @@ test "a stopped pool waiter leaves the queue before the acquire deadline" {
     const target = try fiber.Fiber.create();
     defer target.destroy();
     for ([_]fiber.Stop{ fiber.Stop.drained, fiber.Stop.client_gone }) |stop| {
-        target.prepare(Probe.run, null);
-        fiber.resumeFiber(target);
-        try std.testing.expectEqual(@as(usize, 1), pool.waiters.items.len);
-        fiber_wait.wakeStopped(target, target.wait_serial, stop);
-        fiber.resumeFiber(target);
-        try std.testing.expect(target.cancelled);
-        try std.testing.expectEqual(@as(usize, 0), pool.waiters.items.len);
+        for ([_]bool{ false, true }) |release_before_stop| {
+            target.prepare(Probe.run, null);
+            fiber.resumeFiber(target);
+            try std.testing.expectEqual(@as(usize, 1), pool.waiters.items.len);
+            var next: fiber.Fiber = undefined;
+            next.wait_serial = 1;
+            next.wait.expires_at_nanoseconds = 100;
+            try pool.waiters.append(std.heap.smp_allocator, .{ .target = &next, .serial = next.wait_serial });
+            if (release_before_stop) pool.wakeOne();
+            fiber_wait.wakeStopped(target, target.wait_serial, stop);
+            fiber.resumeFiber(target);
+            try std.testing.expect(target.cancelled);
+            try std.testing.expectEqual(@as(usize, 1), pool.waiters.items.len);
+            try std.testing.expectEqual(@as(u64, if (release_before_stop) 0 else 100), next.wait.expires_at_nanoseconds);
+            _ = pool.removeWaiter(&next);
+        }
     }
 }
 
@@ -1185,7 +1196,7 @@ test "removing before at or after the next waiter preserves wake order" {
             try pool.waiters.append(std.heap.smp_allocator, .{ .target = target, .serial = 1 });
         }
         pool.wakeOne();
-        pool.removeWaiter(&targets[removed]);
+        _ = pool.removeWaiter(&targets[removed]);
         for (&targets, 0..) |*target, index| {
             if (index == removed or index == 0) continue;
             try std.testing.expectEqual(@as(u64, 5), target.wait.expires_at_nanoseconds);
@@ -1193,7 +1204,7 @@ test "removing before at or after the next waiter preserves wake order" {
             try std.testing.expectEqual(@as(u64, 0), target.wait.expires_at_nanoseconds);
         }
         pool.wakeOne(); // All remaining entries are already woken.
-        for (&targets) |*target| pool.removeWaiter(target);
+        for (&targets) |*target| _ = pool.removeWaiter(target);
         try std.testing.expectEqual(@as(usize, 0), pool.waiters.items.len);
         targets[0].wait.expires_at_nanoseconds = 5;
         try pool.waiters.append(std.heap.smp_allocator, .{ .target = &targets[0], .serial = 1 });
