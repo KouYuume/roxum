@@ -187,13 +187,7 @@ pub fn evaluateForWrite(handle: u64, code: []const u8) ?[]u8 {
     var outputs: Outputs = .{};
     defer outputs.deinit();
     if (evaluate(&table, handle, code, &outputs, true) != Status.ok) return null;
-    var joined: std.ArrayList(u8) = .empty;
-    for (outputs.items.items) |value| joined.appendSlice(std.heap.smp_allocator, value) catch {
-        std.crypto.secureZero(u8, joined.items);
-        joined.deinit(std.heap.smp_allocator);
-        return null;
-    };
-    return joined.toOwnedSlice(std.heap.smp_allocator) catch null;
+    return std.mem.concat(std.heap.smp_allocator, u8, outputs.items.items) catch null;
 }
 
 const Value = struct {

@@ -395,6 +395,14 @@ table checks the ticket generation so a late close cannot affect a new
 stream using the same slot. Disconnect previously resolved each ticket to a
 stream ID and searched the lease table again during cleanup.
 
+### Secret-derived TCP writes
+
+The host joins expression outputs in one exact-size allocation. This avoids
+releasing an unzeroed intermediate buffer when a later output requires more
+space, and removes the final resize that could fail and leak the buffer.
+The TCP integration test sends a prefix, the secret and a newline as three
+outputs and checks the bytes received by the peer.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
