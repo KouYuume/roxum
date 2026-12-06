@@ -34,7 +34,8 @@ Secret :: U64.{
 	]
 
 	## Reads a secret from the file at `path`. One trailing newline is
-	## dropped, since `echo secret > file` adds one.
+	## dropped, since `echo secret > file` adds one. The 4096-byte limit
+	## applies after removing the line ending.
 	from_file! : Str => Try(Secret, [SecretNotFound, SecretPermissionDenied, SecretTooLarge, SecretReadFailed, SecretTableFull])
 	from_file! = |path|
 		match HostSecret.from_file!(path) {

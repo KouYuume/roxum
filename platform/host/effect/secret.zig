@@ -55,14 +55,19 @@ pub const Table = struct {
     lock: sync.Mutex = .{},
 
     pub fn fromFile(self: *Table, path: []const u8) LoadError!u64 {
-        const contents = file.readBounded(std.heap.smp_allocator, path, maximum_secret_bytes + 1) catch |err| return switch (err) {
-            error.NotFound => error.NotFound,
-            error.PermissionDenied => error.PermissionDenied,
-            error.TooLarge => error.TooLarge,
-            error.Failed => error.Failed,
-        };
-        defer release(contents);
-        var secret = contents;
+        const descriptor = try file.openReadOnly(path);
+        defer _ = std.c.close(descriptor);
+        // Allow a trailing CRLF and one byte to detect an oversized file.
+        var buffer: [maximum_secret_bytes + 3]u8 = undefined;
+        defer std.crypto.secureZero(u8, &buffer);
+        var length: usize = 0;
+        while (length < buffer.len) {
+            const count = try file.readChunk(descriptor, buffer[length..]);
+            if (count == 0) break;
+            length += count;
+        }
+        if (length == buffer.len) return error.TooLarge;
+        var secret = buffer[0..length];
         // `echo secret > file` adds one newline.
         if (std.mem.endsWith(u8, secret, "\n")) secret = secret[0 .. secret.len - 1];
         if (std.mem.endsWith(u8, secret, "\r")) secret = secret[0 .. secret.len - 1];
@@ -436,4 +441,28 @@ test "a file secret loses one trailing newline and an environment secret is read
     try std.testing.expectError(error.NotSet, secrets.fromEnv(""));
     const from_env = try secrets.fromEnv("PATH");
     try std.testing.expectEqualStrings(std.mem.span(std.c.getenv("PATH").?), secrets.get(from_env).?);
+}
+
+test "file secret size is measured after removing one line ending" {
+    var secrets = Table{};
+    defer secrets.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path: [std.fs.max_path_bytes]u8 = undefined;
+    for ([_][]const u8{ "", "\n", "\r", "\r\n" }) |ending| {
+        for (maximum_secret_bytes - 1..maximum_secret_bytes + 2) |length| {
+            var contents: [maximum_secret_bytes + 3]u8 = @splat('s');
+            @memcpy(contents[length..][0..ending.len], ending);
+            const size = length + ending.len;
+            try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "secret", .data = contents[0..size] });
+            const path_len = try tmp.dir.realPathFile(std.testing.io, "secret", &path);
+            const name = path[0..path_len];
+            if (length > maximum_secret_bytes) {
+                try std.testing.expectError(error.TooLarge, secrets.fromFile(name));
+            } else {
+                const handle = try secrets.fromFile(name);
+                try std.testing.expectEqualSlices(u8, contents[0..length], secrets.get(handle).?);
+            }
+        }
+    }
 }
