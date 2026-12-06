@@ -127,9 +127,8 @@ pub const Requests = struct {
         return true;
     }
 
-    pub fn close(self: *Requests, id: StreamId) void {
-        const ticket = self.find(id) orelse return;
-        const slot = &self.slots[ticket.slot];
+    pub fn close(self: *Requests, ticket: Ticket) void {
+        const slot = self.get(ticket) orelse return;
         slot.closed = true;
         if (slot.phase != Phase.running) slot.* = .{};
     }
@@ -151,7 +150,7 @@ test "closure pins running leases and invalidates queued work across reuse" {
     try std.testing.expect(!requests.ready(first, 99));
     try std.testing.expectEqual(@as(?u64, 42), requests.claim(first));
     try std.testing.expect(requests.claim(first) == null);
-    requests.close(@fromBackingInt(@intCast(1)));
+    requests.close(first);
     const second = try requests.open(@fromBackingInt(@intCast(3)));
     try std.testing.expect(first.slot != second.slot);
     try std.testing.expect(requests.finish(first));
@@ -195,8 +194,8 @@ test "execution may finish before protocol closure without permitting another cl
     try std.testing.expect(requests.finish(ticket));
     try std.testing.expect(requests.claim(ticket) == null);
     try std.testing.expect(requests.find(@fromBackingInt(@intCast(1))) != null);
-    requests.close(@fromBackingInt(@intCast(1)));
-    requests.close(@fromBackingInt(@intCast(1)));
+    requests.close(ticket);
+    requests.close(ticket);
     try std.testing.expect(requests.find(@fromBackingInt(@intCast(1))) == null);
     try std.testing.expect(!requests.finish(ticket));
 }
@@ -207,10 +206,11 @@ test "queued closure and disconnect reject old tickets after reuse" {
     try std.testing.expectEqualDeep(first, try requests.open(@fromBackingInt(@intCast(1))));
     try std.testing.expectEqual(first.sequence, requests.sequence);
     try std.testing.expect(requests.ready(first, 10));
-    requests.close(@fromBackingInt(@intCast(1)));
+    requests.close(first);
     try std.testing.expect(requests.claim(first) == null);
     const next = try requests.open(@fromBackingInt(@intCast(3)));
     try std.testing.expectEqual(first.slot, next.slot);
+    requests.close(first);
     try std.testing.expect(requests.ready(next, 20));
     try std.testing.expect(requests.claim(first) == null);
     try std.testing.expect(!requests.finish(first));
@@ -238,7 +238,7 @@ test "execution deadline counts metadata and queue time at the exact boundary" {
                 try std.testing.expect(!table.commitResponse(ticket));
                 try std.testing.expect(!table.limitExecution(ticket, 1000, 1000));
             }
-            table.close(@fromBackingInt(1));
+            table.close(ticket);
             if (running) try std.testing.expect(table.finish(ticket));
             const reused = try table.open(@fromBackingInt(3));
             try std.testing.expectEqual(ticket.slot, reused.slot);

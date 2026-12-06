@@ -386,6 +386,15 @@ passes the notification to the next waiter. Previously every cancellation
 woke the next waiter, even when all slots were still in use. The fiber test
 covers both selected and unselected waiters for client disconnect and worker drain.
 
+### HTTP/2 stream cleanup on disconnect
+
+The connection owner closes each occupied stream entry using its existing
+ticket. It releases the buffered input and deferred expiry response on close.
+A running execution retains its slot until it finishes cleanup. The lease
+table checks the ticket generation so a late close cannot affect a new
+stream using the same slot. Disconnect previously resolved each ticket to a
+stream ID and searched the lease table again during cleanup.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
