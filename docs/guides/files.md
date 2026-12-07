@@ -48,8 +48,8 @@ Either way:
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
 - The response has `ETag` and `Last-Modified`, and `If-None-Match` or `If-Modified-Since` that match get 304
-- A single byte range (`Range: bytes=...`) gets 206, and one past the end 416. Several ranges, or another unit, get
-  the whole file with 200
+- A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
+  A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200
 - The host reads the file in 64 KiB parts on threads of its own, so a slow disk does not hold other requests, and
   sends it with `Content-Length`. A file being sent counts as a stream in `Server.Limits.maximum_streams`
 
