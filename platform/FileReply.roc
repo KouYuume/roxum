@@ -170,14 +170,7 @@ FileReply := [].{
 	not_modified : { if_none_match : Try(Str, [Missing]), if_modified_since : Try(Str, [Missing]) }, Str, I64 -> Bool
 	not_modified = |conditions, tag, modified_seconds|
 		match conditions.if_none_match {
-			Ok(list) =>
-				List.any(
-					Str.split_on(list, ","),
-					|candidate| {
-						trimmed = Str.trim(candidate)
-						trimmed == "*" or weak(trimmed) == weak(tag)
-					},
-				)
+			Ok(list) => matches_etag(list, tag)
 			Err(Missing) =>
 				match conditions.if_modified_since {
 					Ok(date) =>
@@ -295,7 +288,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	headers = if List.is_empty(variants) { encoded } else { with_header(encoded, "vary", "accept-encoding") }
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
-		if_none_match: header_value(request, "if-none-match"),
+		if_none_match: if_none_match_value(request),
 		if_modified_since: header_value(request, "if-modified-since"),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
@@ -474,11 +467,51 @@ hex = |value| {
 	Str.from_utf8_lossy(List.prepend($text, List.get(digits, $rest) ?? '0'))
 }
 
-weak : Str -> Str
-weak = |tag| match strip_prefix(tag, "W/") {
-	Ok(rest) => rest
-	Err(_) => tag
+if_none_match_value : Http.Request -> Try(Str, [Missing])
+if_none_match_value = |request| {
+	fields = List.keep_if(request.headers, |h| Http.HeaderName.inner(h.name) == "if-none-match")
+	match fields {
+		[] => Err(Missing)
+		[one] => Ok(Str.from_utf8_lossy(one.value))
+		_ => Ok(Str.join_with(List.map(fields, |h| Str.from_utf8_lossy(h.value)), ","))
+	}
 }
+
+matches_etag : Str, Str -> Bool
+matches_etag = |value, tag| {
+	bytes = Str.to_utf8(value)
+	expected = Str.to_utf8(Str.drop_prefix(tag, "W/"))
+	var $pos = 0
+	var $matched = Bool.False
+	while $pos < List.len(bytes) {
+		match List.get(bytes, $pos) {
+			Ok(' ') | Ok('\t') | Ok(',') => { $pos = $pos + 1 }
+			Ok('*') => {
+				# A wildcard must be the entire field value, apart from optional whitespace.
+				return List.all(bytes.take_first($pos), etag_space) and List.all(bytes.drop_first($pos + 1), etag_space)
+			}
+			_ => {
+				if List.get(bytes, $pos) == Ok('W') and List.get(bytes, $pos + 1) == Ok('/') { $pos = $pos + 2 }
+				start = $pos
+				if List.get(bytes, $pos) != Ok('"') { return Bool.False }
+				$pos = $pos + 1
+				while List.get(bytes, $pos) != Ok('"') {
+					byte = List.get(bytes, $pos) ?? 0
+					if byte < 0x21 or byte == 0x7f { return Bool.False }
+					$pos = $pos + 1
+				}
+				$pos = $pos + 1
+				if bytes.sublist({ start, len: $pos - start }) == expected { $matched = Bool.True }
+				while etag_space(List.get(bytes, $pos) ?? 0) { $pos = $pos + 1 }
+				if $pos < List.len(bytes) and List.get(bytes, $pos) != Ok(',') { return Bool.False }
+			}
+		}
+	}
+	$matched
+}
+
+etag_space : U8 -> Bool
+etag_space = |byte| byte == ' ' or byte == '\t'
 
 strip_prefix : Str, Str -> Try(Str, [NoPrefix])
 strip_prefix = |text, prefix| if Str.starts_with(text, prefix) { Ok(Str.drop_prefix(text, prefix)) } else { Err(NoPrefix) }
@@ -553,6 +586,13 @@ expect {
 	FileReply.not_modified(conditions, "W/\"ff-10\"", 16)
 }
 expect FileReply.not_modified({ if_none_match: Ok("*"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"x,*,y\""), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"a\", *"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"a\", broken"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
+expect matches_etag(" , W/\"a,b\",\t", "\"a,b\"")
+expect matches_etag(" \t* ", "W/\"a\"")
+expect !matches_etag("\"a\"\"b\"", "W/\"a\"")
+expect !matches_etag("\"a", "W/\"a\"")
 # If-None-Match wins over If-Modified-Since.
 expect !FileReply.not_modified({ if_none_match: Ok("\"other\""), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 0)
 expect FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 784_111_777)
