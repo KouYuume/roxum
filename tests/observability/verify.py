@@ -249,6 +249,17 @@ def admin(port, method, path):
         connection.close()
 
 
+def check_admin_head(port, path, status, length):
+    # Read to EOF so a client library cannot hide an unexpected HEAD body.
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+        sock.sendall(f"HEAD {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+        with sock.makefile("rb") as wire:
+            check(f"HEAD {path} status", int(wire.readline().split()[1]), status)
+            headers = http.client.parse_headers(wire)
+            check(f"HEAD {path} length", headers.get("Content-Length"), str(length))
+            check(f"HEAD {path} body", wire.read(), b"")
+
+
 SAMPLE = re.compile(r'([a-z_]+)(?:\{(.*)\})? (\S+)')
 LABEL = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
 
@@ -287,7 +298,12 @@ def metrics(executable, directory):
     port = free_port()
     server = Server(executable, directory, "off", metrics_port=port, delay_port=delay.port)
     check("/live", admin(port, "GET", "/live"), (200, b"live\n"))
-    check("HEAD /live", admin(port, "HEAD", "/live"), (200, b""))
+    check_admin_head(port, "/live", 200, len(b"live\n"))
+    check_admin_head(port, "/ready", 200, len(b"ready\n"))
+    check_admin_head(port, "/nowhere", 404, len(b"not found\n"))
+    metrics_status, metrics_body = admin(port, "GET", "/metrics")
+    check("metrics representation", bool(metrics_body), True)
+    check_admin_head(port, "/metrics", metrics_status, len(metrics_body))
     check("/ready", admin(port, "GET", "/ready"), (200, b"ready\n"))
     check("POST /live", admin(port, "POST", "/live")[0], 405)
     check("unknown admin path", admin(port, "GET", "/nowhere")[0], 404)
