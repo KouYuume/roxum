@@ -169,15 +169,9 @@ pub fn resolve(name: []const u8, port: u16, deadline: tcp.Deadline) Error!Addres
 }
 
 fn awaitQueued(owner: *Queue, request: *Request, deadline: tcp.Deadline) Error!Addresses {
-    // awaitResult releases one reference; retain one through queue removal.
-    _ = request.references.fetchAdd(1, std.builtin.AtomicOrder.monotonic);
+    // Keep the caller's reference until queue removal has finished.
     defer request.release();
     defer owner.cancel(request);
-    return awaitResult(request, deadline);
-}
-
-fn awaitResult(request: *Request, deadline: tcp.Deadline) Error!Addresses {
-    defer request.release();
     tcp.waitReadable(request.pipe[0], deadline) catch return error.ResolveTimeout;
     if (!request.completed.load(std.builtin.AtomicOrder.acquire)) return error.ResolveFailed;
     if (request.failed or request.result.count == 0) return error.ResolveFailed;
@@ -242,11 +236,12 @@ test "bad names are refused before any lookup" {
 test "a timeout before or after publication keeps the notification pipe alive" {
     // The deadline can fall on either side of result publication, but before
     // notification. Exercise both orderings without depending on OS timing.
+    var pending = Queue{};
     for ([_]bool{ false, true }) |published| {
         const request = try Request.create(80);
         const ends = request.pipe;
         request.completed.store(published, std.builtin.AtomicOrder.release);
-        try std.testing.expectError(error.ResolveTimeout, awaitResult(request, try tcp.Deadline.afterMilliseconds(0)));
+        try std.testing.expectError(error.ResolveTimeout, awaitQueued(&pending, request, try tcp.Deadline.afterMilliseconds(0)));
         for (ends) |fd| {
             const flags = std.c.fcntl(fd, std.c.F.GETFD);
             try std.testing.expect(flags >= 0 and flags & std.posix.FD_CLOEXEC != 0);
@@ -259,12 +254,13 @@ test "a timeout before or after publication keeps the notification pipe alive" {
 }
 
 test "notification before the deadline keeps the result alive for its caller" {
+    var pending = Queue{};
     const request = try Request.create(80);
     const ends = request.pipe;
     try std.testing.expect(lookup("127.0.0.1", 80, true, &request.result));
     request.completed.store(true, std.builtin.AtomicOrder.release);
     request.notifyAndRelease();
-    const result = try awaitResult(request, try tcp.Deadline.afterMilliseconds(1000));
+    const result = try awaitQueued(&pending, request, try tcp.Deadline.afterMilliseconds(1000));
     try std.testing.expectEqual(@as(usize, 1), result.count);
     try std.testing.expectEqual(@as(c_ushort, std.c.AF.INET), result.items[0].sockaddr().family);
     try std.testing.expect(!tcp.setCloseOnExec(ends[0]));
