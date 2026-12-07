@@ -447,6 +447,14 @@ If close-on-exec setup or worker startup fails, returning the error releases
 both ends. The startup-timeout fixture checks descriptor availability before
 and after the failed run in the same supervisor process.
 
+### Worker drain pipe ownership
+
+If setup of the nonblocking wake pipe fails, the worker closes both ends
+before returning the error. The supervisor watcher owns its separate
+lifeline read descriptor and closes it on thread creation failure or when
+the watcher returns. The supervisor-loss test checks both descriptor
+closure and delivery of the drain request.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
