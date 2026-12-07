@@ -271,13 +271,13 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	}
 	tag = FileReply.etag(chosen, coding)
 	last_modified = FileReply.http_date(chosen.modified_seconds)
+	base_headers = if List.is_empty(variants) { response.headers } else { with_header(response.headers, "vary", "accept-encoding") }
 	validated =
-		with_content_type(response.headers, path)
+		with_content_type(base_headers, path)
 		|> with_header("etag", tag)
 		|> with_header("last-modified", last_modified)
 		|> with_header("accept-ranges", "bytes")
-	encoded = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
-	headers = if List.is_empty(variants) { encoded } else { with_header(encoded, "vary", "accept-encoding") }
+	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
 		if_none_match: if_none_match_value(request),
@@ -299,7 +299,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		Unsatisfiable => {
 			..response,
 			status: 416,
-			headers: with_header(response.headers, "content-range", "bytes */${chosen.size.to_str()}"),
+			headers: with_header(base_headers, "content-range", "bytes */${chosen.size.to_str()}"),
 			body: Http.ResponseBody.Empty,
 		}
 		Whole => {
