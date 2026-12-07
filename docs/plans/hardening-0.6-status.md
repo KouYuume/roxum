@@ -477,6 +477,14 @@ releases the queue's reference. If a worker already took the lookup,
 the worker holds that reference through notification. Timeout and
 completion tests exercise the same cleanup path as hostname resolution.
 
+### Listener handoff report size
+
+The supervisor requires one complete, fixed-size readiness report with
+the listener descriptor. It checks the payload truncation flag as well
+as the copied byte count, so an oversized datagram with a valid prefix
+is rejected. The socket-pair test covers reports one byte short, exactly
+the expected size, and one byte over.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

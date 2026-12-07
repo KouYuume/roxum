@@ -96,13 +96,17 @@ pub fn send(channel: c_int, listener: net.Listener, workers: u16, drain_timeout_
         .unix_path = listener.unix_path orelse std.mem.zeroes(net.OwnedUnixPath),
         .admin = EndpointReport.encode(admin),
     };
-    const iov = std.posix.iovec_const{ .base = std.mem.asBytes(&report).ptr, .len = @sizeOf(Report) };
+    try sendDescriptor(channel, listener.socket, std.mem.asBytes(&report));
+}
+
+fn sendDescriptor(channel: c_int, descriptor: c_int, payload: []const u8) !void {
+    const iov = std.posix.iovec_const{ .base = payload.ptr, .len = payload.len };
     var control = ControlBuffer{};
     const header = control.header();
     header.len = @intCast(control_length);
     header.level = std.c.SOL.SOCKET;
     header.type = std.c.SCM.RIGHTS;
-    control.descriptor().* = listener.socket;
+    control.descriptor().* = descriptor;
     const message = std.c.msghdr_const{
         .name = null,
         .namelen = 0,
@@ -114,7 +118,7 @@ pub fn send(channel: c_int, listener: net.Listener, workers: u16, drain_timeout_
     };
     while (true) {
         const sent = std.c.sendmsg(channel, &message, 0);
-        if (sent == @sizeOf(Report)) return;
+        if (sent == payload.len) return;
         if (sent == -1 and errno.lastError() == E.INTR) continue;
         return error.ReadinessFailed;
     }
@@ -147,13 +151,10 @@ pub fn receive(channel: c_int) !?Ready {
     // From here the kernel has installed a descriptor in this process, so
     // every rejection must close it.
     const descriptor = control.descriptor().*;
-    if (count != @sizeOf(Report) or (message.flags & std.c.MSG.CTRUNC) != 0 or report.is_unix > 1 or (report.is_unix == 0 and report.port == 0) or
-        report.workers == 0 or !net.setCloseOnExec(descriptor))
-    {
-        net.closeSocket(descriptor);
-        return error.ReadinessFailed;
-    }
     errdefer net.closeSocket(descriptor);
+    if (count != @sizeOf(Report) or (message.flags & (std.c.MSG.TRUNC | std.c.MSG.CTRUNC)) != 0) return error.ReadinessFailed;
+    if (report.is_unix > 1 or (report.is_unix == 0 and report.port == 0) or report.workers == 0) return error.ReadinessFailed;
+    if (!net.setCloseOnExec(descriptor)) return error.ReadinessFailed;
     if (report.is_unix == 1) _ = try net.UnixPath.init(report.unix_path.path.slice());
     return .{
         .listener = .{ .socket = descriptor, .port = report.port, .unix_path = if (report.is_unix == 1) report.unix_path else null },
@@ -208,4 +209,37 @@ test "a report of zero workers is refused" {
     defer net.closeSocket(listener.socket);
     try send(channels[1], listener, 0, 20_000, null);
     try std.testing.expectError(error.ReadinessFailed, receive(channels[0]));
+}
+
+test "listener handoff requires exactly one report of payload" {
+    var channels: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.DGRAM, 0, &channels));
+    defer net.closeSocket(channels[0]);
+    defer net.closeSocket(channels[1]);
+
+    var report = std.mem.zeroes(Report);
+    report.port = 9090;
+    report.workers = 1;
+    const size = @sizeOf(Report);
+    var payload: [size + 1]u8 = @splat(0);
+    @memcpy(payload[0..size], std.mem.asBytes(&report));
+    for ([_]usize{ size - 1, size, size + 1 }) |length| {
+        var pair: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
+        defer net.closeSocket(pair[1]);
+        {
+            defer net.closeSocket(pair[0]);
+            try sendDescriptor(channels[1], pair[0], payload[0..length]);
+        }
+        if (length == size) {
+            const ready = (try receive(channels[0])).?;
+            defer net.closeSocket(ready.listener.socket);
+            try std.testing.expectEqual(report.port, ready.listener.port);
+        } else {
+            try std.testing.expectError(error.ReadinessFailed, receive(channels[0]));
+        }
+        // EOF is observable only once the received copy is closed too.
+        var byte: [1]u8 = undefined;
+        try std.testing.expectEqual(@as(isize, 0), std.c.recv(pair[1], &byte, byte.len, std.c.MSG.DONTWAIT));
+    }
 }
