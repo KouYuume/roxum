@@ -97,7 +97,7 @@ pub fn serve(state: State) void {
 
 fn readRequest(client: *Client, state: State) void {
     const room = client.head[client.head_length..];
-    if (room.len == 0) return answer(client, "431 Request Header Fields Too Large", "", "");
+    if (room.len == 0) return answer(client, "431 Request Header Fields Too Large", "", "", false);
     const received = net.receiveAvailable(client.socket, room) catch return client.close();
     const count = received orelse return;
     if (count == 0) return client.close();
@@ -114,30 +114,30 @@ fn respond(client: *Client, head: []const u8, state: State) void {
     const target = parts.next() orelse "";
     const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
     const head_only = std.mem.eql(u8, method, "HEAD");
-    if (!head_only and !std.mem.eql(u8, method, "GET")) return answer(client, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "");
-    if (std.mem.eql(u8, path, "/live")) return answer(client, "200 OK", text_type, if (head_only) "" else "live\n");
+    if (!head_only and !std.mem.eql(u8, method, "GET")) return answer(client, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "", false);
+    if (std.mem.eql(u8, path, "/live")) return answer(client, "200 OK", text_type, "live\n", head_only);
     if (std.mem.eql(u8, path, "/ready")) {
-        if (state.ready) return answer(client, "200 OK", text_type, if (head_only) "" else "ready\n");
-        return answer(client, "503 Service Unavailable", text_type, if (head_only) "" else "not ready\n");
+        if (state.ready) return answer(client, "200 OK", text_type, "ready\n", head_only);
+        return answer(client, "503 Service Unavailable", text_type, "not ready\n", head_only);
     }
     if (std.mem.eql(u8, path, "/metrics")) {
         var body: std.Io.Writer.Allocating = .init(std.heap.smp_allocator);
         defer body.deinit();
-        metrics.render(&body.writer, state.workers) catch return answer(client, "500 Internal Server Error", "", "");
-        return answer(client, "200 OK", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", if (head_only) "" else body.written());
+        metrics.render(&body.writer, state.workers) catch return answer(client, "500 Internal Server Error", "", "", head_only);
+        return answer(client, "200 OK", "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n", body.written(), head_only);
     }
-    answer(client, "404 Not Found", text_type, if (head_only) "" else "not found\n");
+    answer(client, "404 Not Found", text_type, "not found\n", head_only);
 }
 
 const text_type = "Content-Type: text/plain; charset=utf-8\r\n";
 
 /// Builds the response and starts writing it. `fields` are whole header
 /// lines.
-fn answer(client: *Client, status: []const u8, fields: []const u8, body: []const u8) void {
+fn answer(client: *Client, status: []const u8, fields: []const u8, body: []const u8, head_only: bool) void {
     client.output = std.fmt.allocPrint(
         response_allocator,
         "HTTP/1.1 {s}\r\n{s}Content-Length: {d}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{s}",
-        .{ status, fields, body.len, body },
+        .{ status, fields, body.len, if (head_only) "" else body },
     ) catch return client.close();
     writeResponse(client);
 }
@@ -163,10 +163,11 @@ test "the admin port answers its paths and refuses other methods" {
     try testing.expectEqual(@as(c_int, 0), std.c.getsockname(listener.?, @ptrCast(&address), &length));
     const port = std.mem.bigToNative(u16, address.port);
 
-    const cases = [_]struct { request: []const u8, ready: bool, status: []const u8 }{
+    const cases = [_]struct { request: []const u8, ready: bool, status: []const u8, head_length: ?usize = null }{
         .{ .request = "GET /live HTTP/1.1\r\n\r\n", .ready = false, .status = "HTTP/1.1 200 OK" },
         .{ .request = "GET /ready HTTP/1.1\r\n\r\n", .ready = true, .status = "HTTP/1.1 200 OK" },
         .{ .request = "GET /ready HTTP/1.1\r\n\r\n", .ready = false, .status = "HTTP/1.1 503 Service Unavailable" },
+        .{ .request = "HEAD /ready HTTP/1.1\r\n\r\n", .ready = false, .status = "HTTP/1.1 503 Service Unavailable", .head_length = "not ready\n".len },
         .{ .request = "GET /metrics?x=1 HTTP/1.1\r\n\r\n", .ready = true, .status = "HTTP/1.1 200 OK" },
         .{ .request = "POST /live HTTP/1.1\r\n\r\n", .ready = true, .status = "HTTP/1.1 405 Method Not Allowed" },
         .{ .request = "GET /other HTTP/1.1\r\n\r\n", .ready = true, .status = "HTTP/1.1 404 Not Found" },
@@ -188,6 +189,13 @@ test "the admin port answers its paths and refuses other methods" {
             _ = std.c.nanosleep(&pause, null);
         }
         try testing.expect(std.mem.startsWith(u8, response[0..received], case.status));
+        if (case.head_length) |expected| {
+            var field: [40]u8 = undefined;
+            const length_field = try std.fmt.bufPrint(&field, "\r\nContent-Length: {d}\r\n", .{expected});
+            try testing.expect(std.mem.indexOf(u8, response[0..received], length_field) != null);
+            const end = std.mem.indexOf(u8, response[0..received], "\r\n\r\n") orelse return error.MissingHeaderTerminator;
+            try testing.expectEqual(end + 4, received);
+        }
     }
 }
 

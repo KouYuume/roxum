@@ -434,6 +434,12 @@ starting its application threads. Cleanup now also frees each pending
 response in the worker's address space. The supervisor uses the same client
 cleanup at shutdown and retains sole ownership of the Unix socket path.
 
+### Admin HEAD responses
+
+The supervisor computes Content-Length from the selected representation
+before suppressing the body for HEAD. Wire checks cover live, ready,
+draining, metrics and unknown paths.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

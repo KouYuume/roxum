@@ -125,6 +125,8 @@ The supervisor answers the admin port, not the workers, so it answers while ever
 | `/live` | `200` while the supervisor runs |
 | `/ready` | `200` while at least one worker is up and the server is not draining; `503` otherwise |
 
+A `HEAD` request returns the status and content length of the corresponding `GET` response with an empty body.
+
 `/live` and `/ready` do not check the app's own dependencies, such as its database; write a route for that. Because
 the supervisor answers `/live`, it stays `200` even when every worker is stuck in a long computation; watch
 `roxum_queued_requests` to catch that. In Kubernetes, point the liveness probe at `/live` and the readiness probe at
