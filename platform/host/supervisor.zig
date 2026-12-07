@@ -7,9 +7,6 @@ const metrics = @import("metrics.zig");
 const admin = @import("admin.zig");
 pub var inherited_listener: ?net.Listener = null;
 var readiness_channel: ?c_int = null;
-/// A pipe nothing is written to. The supervisor keeps the write end until it ends;
-/// a worker closes it and watches the read end (`drain_signal.watchSupervisor`).
-var lifeline: [2]c_int = .{ -1, -1 };
 
 const maximum_workers = @import("worker_count.zig").maximum;
 
@@ -77,7 +74,11 @@ const Slot = struct {
 /// that number holds until the server stops.
 pub fn run(worker_main: WorkerMain, options: Options) Error!noreturn {
     installSupervisorSignals();
-    if (std.c.pipe(&lifeline) != 0 or !net.setCloseOnExec(lifeline[0]) or !net.setCloseOnExec(lifeline[1])) return error.ReadinessChannelFailed;
+    // Workers watch the read end for EOF when the supervisor exits.
+    var lifeline: [2]c_int = undefined;
+    if (std.c.pipe(&lifeline) != 0) return error.ReadinessChannelFailed;
+    errdefer closePair(lifeline);
+    if (!net.setCloseOnExec(lifeline[0]) or !net.setCloseOnExec(lifeline[1])) return error.ReadinessChannelFailed;
     // Before any fork, so every worker shares it.
     metrics.createRegion();
     var process_id_storage = @as([maximum_workers]c_int, @splat(0));
@@ -131,7 +132,7 @@ pub fn run(worker_main: WorkerMain, options: Options) Error!noreturn {
                 }
             }
             if (pid.* == 0 and now >= slot.retry_at and (index == 0 or inherited_listener != null)) {
-                spawnWorker(worker_main, all_process_ids, slots_storage, index) catch |err| {
+                spawnWorker(worker_main, lifeline, all_process_ids, slots_storage, index) catch |err| {
                     if (!published) return err;
                     slot.retry_at = now + restartDelayMicroseconds(slot.failures) / 1000;
                     slot.failures +|= 1;
@@ -200,7 +201,7 @@ fn anyReady(slots: []const Slot) bool {
     return false;
 }
 
-fn spawnWorker(worker_main: WorkerMain, process_ids: []c_int, slots: []Slot, index: usize) Error!void {
+fn spawnWorker(worker_main: WorkerMain, lifeline: [2]c_int, process_ids: []c_int, slots: []Slot, index: usize) Error!void {
     var channels: [2]c_int = undefined;
     // AF_UNIX / SOCK_DGRAM: readiness and its descriptor are one atomic message.
     if (std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.DGRAM, 0, &channels) != 0) return error.ReadinessChannelFailed;

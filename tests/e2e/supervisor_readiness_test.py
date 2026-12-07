@@ -37,7 +37,7 @@ def main():
                         "-Mhost=platform/host/host.zig", "-femit-bin=" + binary], check=True)
         server = start(binary, ROXUM_TEST_STARTUP_STALL="1")
         try:
-            assert server.wait(timeout=3) != 0
+            assert server.wait(timeout=3) == 0, "expected readiness failure with both lifeline descriptors released"
             assert server.stdout.read() == b"", "port published before every worker was ready"
         finally:
             cleanup(server)
