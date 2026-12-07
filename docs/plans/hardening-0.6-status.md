@@ -485,6 +485,14 @@ as the copied byte count, so an oversized datagram with a valid prefix
 is rejected. The socket-pair test covers reports one byte short, exactly
 the expected size, and one byte over.
 
+### Static file range validation
+
+File responses validate the explicit end of a byte range before comparing
+its start with the file size. Positions accept decimal digits only, and
+endpoint ordering also covers values larger than U64. A nonnumeric or reversed end yields the whole
+representation even when the start reaches EOF. The file fixture checks the
+status, body and absence of Content-Range on both HTTP/1 and HTTP/2.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

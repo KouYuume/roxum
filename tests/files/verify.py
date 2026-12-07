@@ -148,6 +148,11 @@ def check_http_features(port, request=request):
         check(f"{prefix}: an open range", request(port, f"{prefix}/a.txt", {"Range": "bytes=3-"})[::2], (206, b"lo"))
         status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "bytes=9-"})
         check(f"{prefix}: an unsatisfiable range", (status, headers.get("content-range")), (416, "bytes */5"))
+        for invalid in ("bytes=5-x", "bytes=5-4", "bytes=0-+1", "bytes=5-0x10"):
+            status, headers, body = request(port, f"{prefix}/a.txt", {"Range": invalid})
+            check(f"{prefix}: ignore {invalid}", (status, headers.get("content-range"), body), (200, None, b"hello"))
+        status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "bytes=5-18446744073709551616"})
+        check(f"{prefix}: valid range beyond EOF", (status, headers.get("content-range")), (416, "bytes */5"))
         check(f"{prefix}: several ranges", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0,2-2"})[::2], (200, b"hello"))
         check(f"{prefix}: If-Range with the time", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": modified})[::2], (206, b"h"))
         check(f"{prefix}: If-Range with the weak ETag", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": tag})[::2], (200, b"hello"))

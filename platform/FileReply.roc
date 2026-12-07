@@ -193,49 +193,82 @@ FileReply := [].{
 	range : Str, U64 -> [Whole, Part({ start : U64, length : U64 }), Unsatisfiable]
 	range = |header, size| {
 		spec = match strip_prefix(Str.trim(header), "bytes=") {
-			Ok(rest) => Str.trim(rest)
+			Ok(rest) => rest
 			Err(_) => return Whole
-		}
-		if Str.contains(spec, ",") {
-			return Whole
 		}
 		match Str.split_on(spec, "-") {
 			["", suffix] =>
-				match U64.from_str(suffix) {
-					Ok(0) => Unsatisfiable
-					Ok(length) =>
-						if size == 0 {
+				match range_digits(suffix) {
+					Ok(digits) =>
+						if size == 0 or List.is_empty(digits) {
 							Unsatisfiable
 						} else {
+							length = range_value(digits)
 							taken = if length > size { size } else { length }
 							Part({ start: size - taken, length: taken })
 						}
 					Err(_) => Whole
 				}
-			[first, last] =>
-				match U64.from_str(first) {
-					Err(_) => Whole
-					Ok(start) =>
-						if start >= size {
-							Unsatisfiable
-						} else if last == "" {
-							Part({ start, length: size - start })
-						} else {
-							match U64.from_str(last) {
-								Ok(end) =>
-									if end < start {
-										Whole
-									} else {
-										stop = if end >= size { size - 1 } else { end }
-										Part({ start, length: stop - start + 1 })
-									}
-								Err(_) => Whole
-							}
-						}
+			[first, last] => {
+				start_digits = match range_digits(first) {
+					Ok(value) => value
+					Err(_) => return Whole
 				}
+				start = range_value(start_digits)
+				limit = if last == "" {
+					size
+				} else {
+					end_digits = match range_digits(last) {
+						Ok(value) => value
+						Err(_) => return Whole
+					}
+					if range_less(end_digits, start_digits) {
+						return Whole
+					}
+					end = range_value(end_digits)
+					if end >= size {
+						size
+					} else {
+						end + 1
+					}
+				}
+				if start >= size {
+					Unsatisfiable
+				} else {
+					Part({ start, length: limit - start })
+				}
+			}
 			_ => Whole
 		}
 	}
+}
+
+# Strip leading zeros so length and byte order give the numeric order at any precision.
+range_digits : Str -> Try(List(U8), [Invalid])
+range_digits = |text| {
+	bytes = Str.to_utf8(text)
+	if List.is_empty(bytes) or !List.all(bytes, |b| b >= '0' and b <= '9') { return Err(Invalid) }
+	first = List.find_first_index(bytes, |b| b != '0') ?? List.len(bytes)
+	Ok(List.drop_first(bytes, first))
+}
+
+range_less : List(U8), List(U8) -> Bool
+range_less = |a, b| {
+	if List.len(a) != List.len(b) { return List.len(a) < List.len(b) }
+	var $index = 0
+	for byte in a {
+		other = List.get(b, $index) ?? '0'
+		if byte != other { return byte < other }
+		$index = $index + 1
+	}
+	Bool.False
+}
+
+# File sizes fit in U64. Larger positions can be clamped after ordering the endpoints.
+range_value : List(U8) -> U64
+range_value = |digits| {
+	if List.is_empty(digits) { return 0 }
+	U64.from_str(Str.from_utf8_lossy(digits)) ?? 18_446_744_073_709_551_615
 }
 
 ## A file opened under the root, or the precompressed one the client takes:
@@ -494,6 +527,25 @@ expect FileReply.range("bytes=90-", 100) == Part({ start: 90, length: 10 })
 expect FileReply.range("bytes=-10", 100) == Part({ start: 90, length: 10 })
 expect FileReply.range("bytes=-500", 100) == Part({ start: 0, length: 100 })
 expect FileReply.range("bytes=50-500", 100) == Part({ start: 50, length: 50 })
+# Validate an explicit end even when the start is at or beyond EOF.
+expect FileReply.range("bytes=99-x", 100) == Whole
+expect FileReply.range("bytes=100-x", 100) == Whole
+expect FileReply.range("bytes=101-x", 100) == Whole
+expect FileReply.range("bytes=100-99", 100) == Whole
+expect FileReply.range("bytes=100-100", 100) == Unsatisfiable
+expect FileReply.range("bytes= 0-1", 5) == Whole
+expect FileReply.range("bytes=18446744073709551614-18446744073709551615", 18_446_744_073_709_551_615) == Part({ start: 18_446_744_073_709_551_614, length: 1 })
+expect FileReply.range("bytes=0-+1", 5) == Whole
+expect FileReply.range("bytes=5-0x10", 5) == Whole
+expect FileReply.range("bytes=1_0-", 5) == Whole
+expect FileReply.range("bytes=-+1", 5) == Whole
+expect FileReply.range("bytes=0002-0003", 5) == Part({ start: 2, length: 2 })
+expect FileReply.range("bytes=5-18446744073709551616", 5) == Unsatisfiable
+expect FileReply.range("bytes=1-18446744073709551616", 5) == Part({ start: 1, length: 4 })
+expect FileReply.range("bytes=-18446744073709551616", 5) == Part({ start: 0, length: 5 })
+expect FileReply.range("bytes=18446744073709551617-18446744073709551616", 5) == Whole
+expect FileReply.range("bytes=018446744073709551616-18446744073709551617", 5) == Unsatisfiable
+expect FileReply.range("bytes=0-0", 0) == Unsatisfiable
 expect FileReply.range("bytes=100-", 100) == Unsatisfiable
 expect FileReply.range("bytes=-0", 100) == Unsatisfiable
 expect FileReply.range("bytes=0-1,5-6", 100) == Whole
