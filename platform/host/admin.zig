@@ -6,7 +6,7 @@
 //! queued, reads what arrived, and writes what the socket takes. Every
 //! response closes its connection.
 const std = @import("std");
-const diagnostics = @import("diagnostics.zig");
+const response_allocator = if (@import("builtin").is_test) std.testing.allocator else std.heap.smp_allocator;
 const metrics = @import("metrics.zig");
 const net = @import("net.zig");
 
@@ -21,13 +21,13 @@ const Client = struct {
     socket: net.Socket = -1,
     head: [maximum_head_bytes]u8 = undefined,
     head_length: usize = 0,
-    /// The response, an `std.heap.smp_allocator` allocation, once built.
+    /// Owned until the response is sent or the connection closes.
     output: ?[]u8 = null,
     sent: usize = 0,
     deadline_milliseconds: u64 = 0,
 
     fn close(self: *Client) void {
-        if (self.output) |output| std.heap.smp_allocator.free(output);
+        if (self.output) |output| response_allocator.free(output);
         net.closeSocket(self.socket);
         self.* = .{};
     }
@@ -68,8 +68,7 @@ pub fn closeInWorker() void {
     listener = null;
     for (&clients) |*client| {
         if (client.socket == -1) continue;
-        net.closeSocket(client.socket);
-        client.* = .{};
+        client.close();
     }
 }
 
@@ -136,7 +135,7 @@ const text_type = "Content-Type: text/plain; charset=utf-8\r\n";
 /// lines.
 fn answer(client: *Client, status: []const u8, fields: []const u8, body: []const u8) void {
     client.output = std.fmt.allocPrint(
-        std.heap.smp_allocator,
+        response_allocator,
         "HTTP/1.1 {s}\r\n{s}Content-Length: {d}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{s}",
         .{ status, fields, body.len, body },
     ) catch return client.close();
@@ -190,4 +189,19 @@ test "the admin port answers its paths and refuses other methods" {
         }
         try testing.expect(std.mem.startsWith(u8, response[0..received], case.status));
     }
+}
+
+test "admin cleanup releases a partially sent response" {
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &sockets));
+    defer net.closeSocket(sockets[1]);
+    clients[0].socket = sockets[0];
+    defer shutdown();
+    clients[0].output = try response_allocator.dupe(u8, "pending");
+    clients[0].sent = 1;
+
+    closeInWorker();
+    try std.testing.expect(clients[0].output == null);
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(isize, 0), std.c.recv(sockets[1], &byte, byte.len, std.c.MSG.DONTWAIT));
 }

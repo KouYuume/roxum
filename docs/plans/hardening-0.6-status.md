@@ -427,6 +427,13 @@ room for the truncation header using the actual decimal count, including
 entries displaced by that header. Previously it reserved a field and 20
 digits even when all entries fit.
 
+### Pending admin responses during worker startup and shutdown
+
+A worker closes the admin connections inherited from the supervisor before
+starting its application threads. Cleanup now also frees each pending
+response in the worker's address space. The supervisor uses the same client
+cleanup at shutdown and retains sole ownership of the Unix socket path.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
