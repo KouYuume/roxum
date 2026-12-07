@@ -289,7 +289,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
 		if_none_match: if_none_match_value(request),
-		if_modified_since: header_value(request, "if-modified-since"),
+		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
 		return Answered({ ..response, status: 304, headers, body: Http.ResponseBody.Empty })
@@ -380,9 +380,18 @@ stream! = |request, response, start, length, gzip, route| {
 ## never matches it (RFC 9110 §13.1.5) and the file is sent whole.
 range_applies : Http.Request, Str -> Bool
 range_applies = |request, last_modified|
-	match header_value(request, "if-range") {
+	match single_header_value(request, "if-range") {
 		Ok(value) => Str.trim(value) == last_modified
+		Err(Repeated) => Bool.False
 		Err(Missing) => Bool.True
+	}
+
+single_header_value : Http.Request, Str -> Try(Str, [Missing, Repeated])
+single_header_value = |request, name|
+	match List.keep_if(request.headers, |header| Http.HeaderName.inner(header.name) == name) {
+		[] => Err(Missing)
+		[one] => Ok(Str.from_utf8_lossy(one.value))
+		_ => Err(Repeated)
 	}
 
 header_value : Http.Request, Str -> Try(Str, [Missing])
