@@ -56,8 +56,12 @@ FileReply := [].{
 	## The media type of a file, from its extension, for `content-type`.
 	content_type : Str -> Str
 	content_type = |path| {
-		extension = match List.last(Str.split_on(last_segment(path), ".")) {
-			Ok(last) => if last == last_segment(path) { "" } else { lower(last) }
+		filename = match Str.split_last(path, "/") {
+			Ok(split) => split.after
+			Err(NotFound) => path
+		}
+		extension = match Str.split_last(filename, ".") {
+			Ok(split) => lower(split.after)
 			Err(_) => ""
 		}
 		match extension {
@@ -548,13 +552,6 @@ relative = |path| {
 	$rest
 }
 
-last_segment : Str -> Str
-last_segment = |path|
-	match List.last(Str.split_on(path, "/")) {
-		Ok(segment) => segment
-		Err(_) => path
-	}
-
 lower : Str -> Str
 lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |byte| if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }))
 
@@ -569,6 +566,10 @@ with_content_type = |headers, path|
 
 expect FileReply.content_type("index.html") == "text/html; charset=utf-8"
 expect FileReply.content_type("app/main.JS") == "text/javascript; charset=utf-8"
+expect FileReply.content_type("archive.tar.GZ") == "application/gzip"
+expect FileReply.content_type(".html") == "text/html; charset=utf-8"
+expect FileReply.content_type("app.js.") == "application/octet-stream"
+expect FileReply.content_type("app.js/") == "application/octet-stream"
 expect FileReply.content_type("README") == "application/octet-stream"
 expect FileReply.content_type(".config/settings") == "application/octet-stream"
 expect FileReply.content_type("a.b/c") == "application/octet-stream"

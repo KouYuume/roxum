@@ -546,6 +546,12 @@ A 416 response reports the selected representation's size in Content-Range.
 Roots configured for precompressed files also send Vary: Accept-Encoding
 on this path. HTTP/1 and HTTP/2 tests check Brotli, gzip and an ordinary root.
 
+### Static file media types
+
+File responses look up the extension after the final dot in the filename.
+The lookup uses the last slash and dot directly, avoiding repeated path
+splits. Tests cover multiple suffixes, dotfiles and trailing delimiters.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
