@@ -23,7 +23,7 @@ FileReply := [].{
 		answer = match HostFiles.open!(FileRoot.handle(root), path) {
 			HostFiles.FileOpened.Opened(entry) =>
 				if !entry.directory {
-					file_answer!(request, response, root, path, entry, compression, route)
+					Answered(file_answer!(request, response, root, path, entry, compression, route))
 				} else if Str.ends_with(request.path, "/") {
 					index = if path == "" or Str.ends_with(path, "/") { "${path}index.html" } else { "${path}/index.html" }
 					match HostFiles.open!(FileRoot.handle(root), index) {
@@ -31,7 +31,7 @@ FileReply := [].{
 							if index_entry.directory {
 								Missing
 							} else {
-								file_answer!(request, response, root, index, index_entry, compression, route)
+								Answered(file_answer!(request, response, root, index, index_entry, compression, route))
 							}
 						HostFiles.FileOpened.NotFound => Missing
 						HostFiles.FileOpened.Failed => Broken
@@ -44,23 +44,12 @@ FileReply := [].{
 			HostFiles.FileOpened.NotFound => Missing
 			HostFiles.FileOpened.Failed => Broken
 		}
+		HostFiles.close!({})
 		match answer {
-			Missing => {
-				HostFiles.close!({})
-				{ ..response, status: 404, body: Http.ResponseBody.Empty }
-			}
-			Broken => {
-				HostFiles.close!({})
-				{ ..response, status: 500, body: Http.ResponseBody.Empty }
-			}
-			Redirect(location) => {
-				HostFiles.close!({})
-				{ ..response, status: 301, headers: with_header(response.headers, "location", location), body: Http.ResponseBody.Empty }
-			}
-			Answered(sent) => {
-				HostFiles.close!({})
-				sent
-			}
+			Missing => { ..response, status: 404, body: Http.ResponseBody.Empty }
+			Broken => { ..response, status: 500, body: Http.ResponseBody.Empty }
+			Redirect(location) => { ..response, status: 301, headers: with_header(response.headers, "location", location), body: Http.ResponseBody.Empty }
+			Answered(sent) => sent
 		}
 	}
 
@@ -269,7 +258,7 @@ range_value = |digits| {
 
 ## A file opened under the root, or the precompressed one the client takes:
 ## its response, sent or to send.
-file_answer! : Http.Request, Http.Response, FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, Try({ above_bytes : U64 }, [NotCompressible]), Str => [Answered(Http.Response), Missing, Broken, Redirect(Str)]
+file_answer! : Http.Request, Http.Response, FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
 file_answer! = |request, response, root, path, entry, compression, route| {
 	variants = FileRoot.precompressed(root)
 	accepted = match header_value(request, "accept-encoding") {
@@ -292,7 +281,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
-		return Answered({ ..response, status: 304, headers, body: Http.ResponseBody.Empty })
+		return { ..response, status: 304, headers, body: Http.ResponseBody.Empty }
 	}
 	range_field = single_header_value(request, "range")
 	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request, last_modified) {
@@ -304,15 +293,12 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		Whole
 	}
 	match wanted {
-		Unsatisfiable =>
-			Answered(
-				{
-					..response,
-					status: 416,
-					headers: with_header(response.headers, "content-range", "bytes */${chosen.size.to_str()}"),
-					body: Http.ResponseBody.Empty,
-				},
-			)
+		Unsatisfiable => {
+			..response,
+			status: 416,
+			headers: with_header(response.headers, "content-range", "bytes */${chosen.size.to_str()}"),
+			body: Http.ResponseBody.Empty,
+		}
 		Whole => {
 			# A range is of the file's own bytes, so a ranged request is not
 			# compressed; nor is a precompressed file again.
@@ -325,11 +311,11 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 					}
 				Err(NotCompressible) => { headers, gzip: Bool.False }
 			}
-			Answered(stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route))
+			stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)
 		}
 		Part({ start, length }) => {
 			partial = with_header(headers, "content-range", "bytes ${start.to_str()}-${(start + length - 1).to_str()}/${chosen.size.to_str()}")
-			Answered(stream!(request, { ..response, status: 206, headers: partial }, start, length, Bool.False, route))
+			stream!(request, { ..response, status: 206, headers: partial }, start, length, Bool.False, route)
 		}
 	}
 }
