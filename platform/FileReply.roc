@@ -112,20 +112,11 @@ FileReply := [].{
 		days = clamped // 86_400
 		of_day = clamped % 86_400
 		{ year, month, day } = civil_from_days(days)
-		weekday = match (days + 4) % 7 {
-			0 => "Sun"
-			1 => "Mon"
-			2 => "Tue"
-			3 => "Wed"
-			4 => "Thu"
-			5 => "Fri"
-			_ => "Sat"
-		}
 		month_name = match List.get(month_names, (month - 1).to_u64_wrap()) {
 			Ok(name) => name
 			Err(_) => "Jan"
 		}
-		"${weekday}, ${two(day)} ${month_name} ${year.to_str()} ${two(of_day // 3600)}:${two((of_day % 3600) // 60)}:${two(of_day % 60)} GMT"
+		"${weekday_name(days)}, ${two(day)} ${month_name} ${year.to_str()} ${two(of_day // 3600)}:${two((of_day % 3600) // 60)}:${two(of_day % 60)} GMT"
 	}
 
 	## Seconds since the Unix epoch of an HTTP date in IMF-fixdate, the form
@@ -133,24 +124,36 @@ FileReply := [].{
 	## then ignored.
 	parse_http_date : Str -> Try(I64, [Invalid])
 	parse_http_date = |text| {
-		bytes = Str.to_utf8(text)
-		if List.len(bytes) != 29 or List.sublist(bytes, { start: 25, len: 4 }) != " GMT".to_utf8() {
-			return Err(Invalid)
+		if List.len(Str.to_utf8(text)) != 29 { return Err(Invalid) }
+		(weekday, day_text, month_text, year_text, time) = match Str.split_on(text, " ") {
+			[w, d, m, y, t, "GMT"] => (w, d, m, y, t)
+			_ => return Err(Invalid)
 		}
-		day = number(bytes, 5, 2)?
-		month_text = Str.from_utf8_lossy(List.sublist(bytes, { start: 8, len: 3 }))
+		(hour_text, minute_text, second_text) = match Str.split_on(time, ":") {
+			[h, m, s] => (h, m, s)
+			_ => return Err(Invalid)
+		}
+		day = date_number(day_text, 2)?
 		month = match List.find_first_index(month_names, |name| name == month_text) {
 			Ok(index) => index.to_i64_wrap() + 1
 			Err(_) => return Err(Invalid)
 		}
-		year = number(bytes, 12, 4)?
-		hour = number(bytes, 17, 2)?
-		minute = number(bytes, 20, 2)?
-		second = number(bytes, 23, 2)?
-		if day < 1 or day > 31 or hour > 23 or minute > 59 or second > 60 {
+		year = date_number(year_text, 4)?
+		hour = date_number(hour_text, 2)?
+		minute = date_number(minute_text, 2)?
+		second = date_number(second_text, 2)?
+		if year < 1900 or day < 1 or day > 31 or hour > 23 or minute > 59 or second > 60 {
 			return Err(Invalid)
 		}
-		Ok(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
+		days = days_from_civil(year, month, day)
+		if civil_from_days(days).day != day or weekday != "${weekday_name(days)}," {
+			return Err(Invalid)
+		}
+		# A positive UTC leap second can occur only at the end of a month.
+		if second == 60 and (hour != 23 or minute != 59 or civil_from_days(days + 1).day != 1) {
+			return Err(Invalid)
+		}
+		Ok(days * 86_400 + hour * 3600 + minute * 60 + second)
 	}
 
 	## A weak validator from a file's size and time, and the content coding of
@@ -433,12 +436,28 @@ days_from_civil = |year, month, day| {
 	era * 146_097 + day_of_era - 719_468
 }
 
-number : List(U8), U64, U64 -> Try(I64, [Invalid])
-number = |bytes, start, length|
-	match I64.from_str(Str.from_utf8_lossy(List.sublist(bytes, { start, len: length }))) {
+# Epoch day zero is Thursday (index 4). Adding a full week keeps pre-epoch remainders positive.
+weekday_name : I64 -> Str
+weekday_name = |days|
+	match ((days % 7) + 11) % 7 {
+		0 => "Sun"
+		1 => "Mon"
+		2 => "Tue"
+		3 => "Wed"
+		4 => "Thu"
+		5 => "Fri"
+		_ => "Sat"
+	}
+
+date_number : Str, U64 -> Try(I64, [Invalid])
+date_number = |text, width| {
+	digits = Str.to_utf8(text)
+	if List.len(digits) != width or !List.all(digits, |digit| digit >= '0' and digit <= '9') { return Err(Invalid) }
+	match I64.from_str(text) {
 		Ok(value) => Ok(value)
 		Err(_) => Err(Invalid)
 	}
+}
 
 two : I64 -> Str
 two = |value| if value < 10 { "0${value.to_str()}" } else { value.to_str() }
@@ -506,6 +525,24 @@ expect FileReply.http_date(951_782_400) == "Tue, 29 Feb 2000 00:00:00 GMT"
 expect FileReply.parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT") == Ok(784_111_777)
 expect FileReply.parse_http_date("Tue, 29 Feb 2000 00:00:00 GMT") == Ok(951_782_400)
 expect FileReply.parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sun; 06 Nov 1994 08:49:37 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sun, 06 Nov 1994 08-49:37 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Mon, 06 Nov 1994 08:49:37 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sun, +6 Nov 1994 08:49:37 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Thu, 29 Feb 1900 00:00:00 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Mon, 31 Apr 2000 00:00:00 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Wed, 28 Feb 1900 00:00:00 GMT") == Ok(-2_203_977_600)
+expect FileReply.parse_http_date("Wed, 01 Mar 2000 00:00:00 GMT") == Ok(951_868_800)
+expect FileReply.parse_http_date("Sun, 31 Dec 1899 23:59:59 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Mon, 01 Jan 1900 00:00:00 GMT") == Ok(-2_208_988_800)
+expect FileReply.parse_http_date("Tue, 01 Jan 1901 00:00:00 GMT") == Ok(-2_177_452_800)
+expect FileReply.parse_http_date("Fri, 30 Dec 2016 23:59:60 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sat, 31 Dec 2016 22:59:60 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:58:60 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:59 GMT") == Ok(1_483_228_799)
+expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:60 GMT") == Ok(1_483_228_800)
+expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:61 GMT") == Err(Invalid)
+expect FileReply.parse_http_date("Wed, 31 Dec 1969 23:59:59 GMT") == Ok(-1)
 expect FileReply.parse_http_date(FileReply.http_date(1_798_765_432)) == Ok(1_798_765_432)
 
 expect FileReply.etag({ size: 255, modified_seconds: 16, directory: Bool.False }, "") == "W/\"ff-10\""

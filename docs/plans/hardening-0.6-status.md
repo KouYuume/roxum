@@ -493,6 +493,13 @@ endpoint ordering also covers values larger than U64. A nonnumeric or reversed e
 representation even when the start reaches EOF. The file fixture checks the
 status, body and absence of Content-Range on both HTTP/1 and HTTP/2.
 
+### Static file modification dates
+
+The file validator checks the separators, fixed-width decimal fields,
+calendar date and weekday of an IMF-fixdate before comparing timestamps.
+Years start at 1900. A seconds field of 60 requires the final minute of a UTC month.
+The HTTP/1 and HTTP/2 file fixtures check that malformed validators leave the file body in the response.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
