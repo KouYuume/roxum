@@ -17,6 +17,9 @@ var pipe_fds: [2]c_int = .{ -1, -1 };
 pub fn init() error{PipeFailed}!void {
     var fds: [2]c_int = undefined;
     if (std.c.pipe(&fds) != 0) return error.PipeFailed;
+    errdefer for (fds) |fd| {
+        _ = std.c.close(fd);
+    };
     for (fds) |fd| {
         const flags = std.c.fcntl(fd, std.c.F.GETFL);
         if (flags < 0 or std.c.fcntl(fd, std.c.F.SETFL, flags | @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true }))) < 0) return error.PipeFailed;
@@ -61,12 +64,13 @@ pub fn handleStop(_: std.posix.SIG) callconv(std.builtin.CallingConvention.c) vo
     notify(stop_bit);
 }
 
-/// Asks for a drain when the supervisor is gone, however it ended. A thread waits
+/// Takes ownership of the read end and asks for a drain when the supervisor is gone. A thread waits
 /// on a pipe whose write end only the supervisor holds, so the end of the
 /// supervisor, even by SIGKILL, ends the pipe. Without this a worker would go on
 /// serving with nothing to restart it, and it ignores SIGTERM.
 pub fn watchSupervisor(read_end: c_int) void {
     const thread = std.Thread.spawn(.{}, waitForSupervisorEnd, .{read_end}) catch {
+        _ = std.c.close(read_end);
         diagnostics.warning("a process could not watch its supervisor; it will outlive a supervisor that is killed");
         return;
     };
@@ -74,6 +78,7 @@ pub fn watchSupervisor(read_end: c_int) void {
 }
 
 fn waitForSupervisorEnd(read_end: c_int) void {
+    defer _ = std.c.close(read_end);
     var byte: [1]u8 = undefined;
     while (std.c.read(read_end, &byte, 1) != 0) {
         // The supervisor never writes. The drain and stop signals may land here.
@@ -146,12 +151,14 @@ test "the end of the supervisor's pipe asks for a drain" {
     }
     var supervisor: [2]c_int = undefined;
     try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(&supervisor));
-    defer _ = std.c.close(supervisor[0]);
     const watcher = std.Thread.spawn(.{}, waitForSupervisorEnd, .{supervisor[0]}) catch |err| {
+        _ = std.c.close(supervisor[0]);
         _ = std.c.close(supervisor[1]);
         return err;
     };
     _ = std.c.close(supervisor[1]);
     watcher.join();
+    try std.testing.expectEqual(@as(c_int, -1), std.c.fcntl(supervisor[0], std.c.F.GETFD));
+    try std.testing.expectEqual(std.c.E.BADF, errno.lastError());
     try std.testing.expectEqual(Requests{ .drain = true }, consume());
 }
