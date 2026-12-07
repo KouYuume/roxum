@@ -500,6 +500,14 @@ calendar date and weekday of an IMF-fixdate before comparing timestamps.
 Years start at 1900. A seconds field of 60 requires the final minute of a UTC month.
 The HTTP/1 and HTTP/2 file fixtures check that malformed validators leave the file body in the response.
 
+### Static file entity tags
+
+File responses compare the opaque quoted tags in If-None-Match across all
+field lines. A wildcard is valid only by itself. A malformed list or an
+unrelated quoted tag containing commas and an asterisk leaves the file body
+in the response. The HTTP/1 and HTTP/2 fixtures check these cases and a
+match in the second field line.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

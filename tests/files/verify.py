@@ -134,6 +134,12 @@ def check_http_features(port, request=request):
         check(f"{prefix}: accept-ranges", headers.get("accept-ranges"), "bytes")
         check(f"{prefix}: If-None-Match", request(port, f"{prefix}/a.txt", {"If-None-Match": tag})[::2], (304, b""))
         check(f"{prefix}: If-None-Match among others", request(port, f"{prefix}/a.txt", {"If-None-Match": f'"x", {tag}'})[0], 304)
+        for value in ('"x,*,y"', f'{tag}, *', f'{tag}, broken'):
+            check(f"{prefix}: ignore nonmatching or malformed ETag list {value}",
+                  request(port, f"{prefix}/a.txt", {"If-None-Match": value})[::2], (200, b"hello"))
+        # Distinct dictionary keys send two instances of the same HTTP field.
+        repeated = {"If-None-Match": '"other"', "if-none-match": tag}
+        check(f"{prefix}: match in second field", request(port, f"{prefix}/a.txt", repeated)[::2], (304, b""))
         check(f"{prefix}: If-None-Match *", request(port, f"{prefix}/a.txt", {"If-None-Match": "*"})[0], 304)
         check(f"{prefix}: another ETag", request(port, f"{prefix}/a.txt", {"If-None-Match": '"x"'})[::2], (200, b"hello"))
         check(f"{prefix}: If-Modified-Since", request(port, f"{prefix}/a.txt", {"If-Modified-Since": modified})[0], 304)
