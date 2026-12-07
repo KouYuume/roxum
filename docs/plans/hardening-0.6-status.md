@@ -521,6 +521,13 @@ Static file responses apply a byte range only when exactly one Range field
 is present. The HTTP/1 and HTTP/2 fixtures check that repeated fields yield
 the whole representation even when the first range starts at EOF.
 
+### Static file response cleanup
+
+When the file response handler regains control after opening or sending a
+file, it closes any remaining descriptor at a common point before returning
+the response. If cancellation stops the fiber before it reaches that point,
+the host closes any remaining descriptor during request teardown.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
