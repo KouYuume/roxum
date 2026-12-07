@@ -190,6 +190,10 @@ def check_http_features(port, request=request):
         check(f"precompressed for {accept!r}",
               (status, received, headers.get("content-encoding"), headers.get("content-type"), headers.get("vary")),
               (200, body, coding, "text/javascript; charset=utf-8", "accept-encoding"))
+    for first, second, coding, body in (("*", "br;q=0", "gzip", b"gzip-bytes"),
+                                        ("gzip", "br", "br", b"brotli-bytes")):
+        status, headers, received = request(port, "/pre/app.js", {"Accept-Encoding": first, "accept-encoding": second})
+        check("precompressed variant across field lines", (status, headers.get("content-encoding"), received), (200, coding, body))
     status, headers, received = request(port, "/pre/plain.css", {"Accept-Encoding": "br"})
     check("no precompressed file", (status, received, headers.get("content-encoding"), headers.get("vary")), (200, b"p{}", None, "accept-encoding"))
     status, headers, _ = request(port, "/pre/app.js", {"Accept-Encoding": "br"})

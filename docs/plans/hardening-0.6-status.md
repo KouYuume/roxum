@@ -528,6 +528,12 @@ file, it closes any remaining descriptor at a common point before returning
 the response. If cancellation stops the fiber before it reaches that point,
 the host closes any remaining descriptor during request teardown.
 
+### Content coding across field lines
+
+Dynamic gzip and precompressed files evaluate the complete Accept-Encoding
+list. An explicit refusal in a later field overrides a wildcard, and a
+supported coding can appear after the first field line.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

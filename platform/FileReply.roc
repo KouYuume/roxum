@@ -261,11 +261,11 @@ range_value = |digits| {
 file_answer! : Http.Request, Http.Response, FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
 file_answer! = |request, response, root, path, entry, compression, route| {
 	variants = FileRoot.precompressed(root)
-	accepted = match header_value(request, "accept-encoding") {
-		Ok(value) => value
-		Err(Missing) => ""
+	(chosen, coding) = if List.is_empty(variants) {
+		(entry, "")
+	} else {
+		choose_variant!(root, path, entry, variants, ContentCoding.field_value(request.headers))
 	}
-	(chosen, coding) = choose_variant!(root, path, entry, variants, accepted)
 	tag = FileReply.etag(chosen, coding)
 	last_modified = FileReply.http_date(chosen.modified_seconds)
 	validated =
@@ -379,13 +379,6 @@ single_header_value = |request, name|
 		[] => Err(Missing)
 		[one] => Ok(Str.from_utf8_lossy(one.value))
 		_ => Err(Repeated)
-	}
-
-header_value : Http.Request, Str -> Try(Str, [Missing])
-header_value = |request, name|
-	match List.find_first(request.headers, |header| Http.HeaderName.inner(header.name) == name) {
-		Ok(header) => Ok(Str.from_utf8_lossy(header.value))
-		Err(_) => Err(Missing)
 	}
 
 with_header : List(Http.ResponseHeader), Str, Str -> List(Http.ResponseHeader)

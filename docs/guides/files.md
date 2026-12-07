@@ -71,6 +71,9 @@ A client that accepts Brotli then gets `app.js.br` with `content-encoding: br`, 
 response from such a root has `vary: accept-encoding`. Brotli is only served this way: roxum does not compress with
 it at run time.
 
+Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
+For example, a request with two field values, `*` and `gzip;q=0`, excludes gzip.
+
 ## Compressing responses
 
 Add `Compression.layer` to the routes whose responses should be compressed:
