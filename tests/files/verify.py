@@ -138,6 +138,8 @@ def check_http_features(port, request=request):
         check(f"{prefix}: another ETag", request(port, f"{prefix}/a.txt", {"If-None-Match": '"x"'})[::2], (200, b"hello"))
         check(f"{prefix}: If-Modified-Since", request(port, f"{prefix}/a.txt", {"If-Modified-Since": modified})[0], 304)
         check(f"{prefix}: an older If-Modified-Since", request(port, f"{prefix}/a.txt", {"If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT"})[0], 200)
+        for malformed in (modified.replace(":", "-", 1), "Fri, 31 Dec 9999 12:34:60 GMT"):
+            check(f"{prefix}: ignore malformed date", request(port, f"{prefix}/a.txt", {"If-Modified-Since": malformed})[::2], (200, b"hello"))
         # If-None-Match decides when both are present.
         check(f"{prefix}: If-None-Match first", request(port, f"{prefix}/a.txt", {"If-None-Match": '"x"', "If-Modified-Since": modified})[0], 200)
         check(f"{prefix}: HEAD 304", request(port, f"{prefix}/a.txt", {"If-None-Match": tag}, "HEAD")[0], 304)
