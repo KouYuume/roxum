@@ -540,6 +540,12 @@ Probing precompressed variants closes the original descriptor. The fallback
 checks the reopened file before evaluating validators or starting a stream.
 A missing file or directory yields 404, and other open failures yield 500.
 
+### Unsatisfiable ranges on precompressed files
+
+A 416 response reports the selected representation's size in Content-Range.
+Roots configured for precompressed files also send Vary: Accept-Encoding
+on this path. HTTP/1 and HTTP/2 tests check Brotli, gzip and an ordinary root.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
