@@ -462,6 +462,13 @@ pipe descriptors have the close-on-exec flag. If either flag cannot be set
 or request allocation fails, setup closes both ends. Timeout tests inspect
 both flags while the resolver still owns the request.
 
+### Accepted socket flags
+
+HTTP and admin listeners only return accepted sockets with nonblocking I/O
+and close-on-exec enabled. Linux sets both flags in `accept4`. On macOS,
+failure to set either flag closes the new socket and leaves the listener
+available. A loopback connection test checks both flags on the accepted end.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
