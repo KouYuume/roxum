@@ -552,6 +552,12 @@ File responses look up the extension after the final dot in the filename.
 The lookup uses the last slash and dot directly, avoiding repeated path
 splits. Tests cover multiple suffixes, dotfiles and trailing delimiters.
 
+### Content coding selection
+
+The compression layer and static file handler check explicit codings and
+wildcards without building a second list of matching entries. Tests cover
+both orders of repeated explicit and wildcard entries with differing weights.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
