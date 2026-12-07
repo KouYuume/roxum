@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies the GitHub settings and the rulesets in .github/rulesets/ to the
 # repository (docs/contributing.md). The maintainer runs it after the first
-# push of main and develop, and again after changing a ruleset file. A ruleset
+# push of main and develop, and again after changing a ruleset or Actions policy. A ruleset
 # is matched by name: an existing one is replaced, a new one is created.
 #   tools/apply-repository-settings.sh <owner>/<repository>
 set -euo pipefail
@@ -44,3 +44,15 @@ for file in .github/rulesets/*.json; do
     fi
     echo "ruleset: $name"
 done
+
+# GitHub checks the event policy before evaluating the workflow's bot-only job.
+file=.github/actions-policies/dependabot-auto-merge.json
+name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$file")
+endpoint="repos/$repo/actions/policies"
+id=$(gh api --paginate "$endpoint" --jq ".policies[] | select(.source_type == \"Repository\" and .name == \"$name\") | .id")
+if [[ -n "$id" ]]; then
+    gh api -X PUT "$endpoint/$id" --input "$file" >/dev/null
+else
+    gh api -X POST "$endpoint" --input "$file" >/dev/null
+fi
+echo "Actions policy: $name"

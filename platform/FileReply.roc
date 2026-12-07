@@ -264,7 +264,10 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	(chosen, coding) = if List.is_empty(variants) {
 		(entry, "")
 	} else {
-		choose_variant!(root, path, entry, variants, ContentCoding.field_value(request.headers))
+		match choose_variant!(root, path, entry, variants, ContentCoding.field_value(request.headers)) {
+			Ok(selected) => selected
+			Err(status) => return variant_error_response(response, status)
+		}
 	}
 	tag = FileReply.etag(chosen, coding)
 	last_modified = FileReply.http_date(chosen.modified_seconds)
@@ -322,7 +325,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 
 ## Opens the first precompressed file beside `path` the client accepts; the
 ## original, opened again, when there is none.
-choose_variant! : FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, List({ suffix : Str, coding : Str }), Str => ({ size : U64, modified_seconds : I64, directory : Bool }, Str)
+choose_variant! : FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, List({ suffix : Str, coding : Str }), Str => Try(({ size : U64, modified_seconds : I64, directory : Bool }, Str), U16)
 choose_variant! = |root, path, entry, variants, accepted| {
 	var $tried = Bool.False
 	for variant in variants {
@@ -331,7 +334,7 @@ choose_variant! = |root, path, entry, variants, accepted| {
 			match HostFiles.open!(FileRoot.handle(root), "${path}${variant.suffix}") {
 				HostFiles.FileOpened.Opened(found) =>
 					if !found.directory {
-						return (found, variant.coding)
+						return Ok((found, variant.coding))
 					}
 				HostFiles.FileOpened.NotFound | HostFiles.FileOpened.Failed => {}
 			}
@@ -339,13 +342,43 @@ choose_variant! = |root, path, entry, variants, accepted| {
 	}
 	if $tried {
 		# Opening a variant closed the original.
-		match HostFiles.open!(FileRoot.handle(root), path) {
-			HostFiles.FileOpened.Opened(again) => (again, "")
-			HostFiles.FileOpened.NotFound | HostFiles.FileOpened.Failed => (entry, "")
-		}
+		reopened_original(HostFiles.open!(FileRoot.handle(root), path))
 	} else {
-		(entry, "")
+		Ok((entry, ""))
 	}
+}
+
+variant_error_response : Http.Response, U16 -> Http.Response
+variant_error_response = |response, status|
+	{ ..response, status, headers: with_header(response.headers, "vary", "accept-encoding"), body: Http.ResponseBody.Empty }
+
+expect {
+	base = Http.Response.{ status: 200, headers: with_header([], "vary", "origin"), body: Http.ResponseBody.Bytes([1]) }
+	List.all([404, 500], |status| {
+		failed = variant_error_response(base, status)
+		empty = match failed.body {
+			Http.ResponseBody.Empty => Bool.True
+			_ => Bool.False
+		}
+		failed.status == status and empty and
+			List.map(failed.headers, |h| (Http.HeaderName.inner(h.name), HeaderValue.inner(h.value))) == [("vary", "origin"), ("vary", "accept-encoding")]
+	})
+}
+
+reopened_original : HostFiles.FileOpened -> Try(({ size : U64, modified_seconds : I64, directory : Bool }, Str), U16)
+reopened_original = |opened|
+	match opened {
+		HostFiles.FileOpened.Opened(entry) => if entry.directory { Err(404) } else { Ok((entry, "")) }
+		HostFiles.FileOpened.NotFound => Err(404)
+		HostFiles.FileOpened.Failed => Err(500)
+	}
+
+expect reopened_original(HostFiles.FileOpened.NotFound) == Err(404)
+expect reopened_original(HostFiles.FileOpened.Failed) == Err(500)
+expect reopened_original(HostFiles.FileOpened.Opened({ size: 0, modified_seconds: 1, directory: Bool.True })) == Err(404)
+expect {
+	entry = { size: 0, modified_seconds: 1, directory: Bool.False }
+	reopened_original(HostFiles.FileOpened.Opened(entry)) == Ok((entry, ""))
 }
 
 ## Sends `length` bytes of the open file from `start` as the body of
