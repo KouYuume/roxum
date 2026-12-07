@@ -34,7 +34,25 @@ fn worker(_: ?u16) c_int {
 }
 
 pub fn main() !void {
+    if (std.c.getenv("ROXUM_TEST_STARTUP_STALL") != null) {
+        const before = try probePipeDescriptors();
+        host.supervisor.run(worker, .{ .readiness_timeout_milliseconds = 200 }) catch |err| {
+            if (err != error.ReadinessFailed) return err;
+            const after = try probePipeDescriptors();
+            try std.testing.expectEqual(before, after);
+            return;
+        };
+    }
     try host.supervisor.run(worker, .{
         .readiness_timeout_milliseconds = if (std.c.getenv("ROXUM_TEST_WAIT_FOR_SHUTDOWN") != null) std.math.maxInt(u64) else 200,
     });
+}
+
+// In the single-threaded parent, pipe takes the two lowest available descriptors.
+fn probePipeDescriptors() ![2]c_int {
+    var descriptors: [2]c_int = undefined;
+    if (std.c.pipe(&descriptors) != 0) return error.PipeFailed;
+    _ = std.c.close(descriptors[0]);
+    _ = std.c.close(descriptors[1]);
+    return descriptors;
 }

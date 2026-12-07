@@ -440,6 +440,13 @@ The supervisor computes Content-Length from the selected representation
 before suppressing the body for HEAD. Wire checks cover live, ready,
 draining, metrics and unknown paths.
 
+### Supervisor lifeline on startup failure
+
+The supervisor owns both lifeline pipe descriptors from creation until exit.
+If close-on-exec setup or worker startup fails, returning the error releases
+both ends. The startup-timeout fixture checks descriptor availability before
+and after the failed run in the same supervisor process.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
