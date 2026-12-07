@@ -1,5 +1,18 @@
+import Http
+
 ## Reading `Accept-Encoding`. Platform code only.
 ContentCoding := [].{
+
+	## Combine all Accept-Encoding field lines before evaluating wildcard and explicit codings.
+	field_value : List(Http.RequestHeader) -> Str
+	field_value = |headers| {
+		fields = List.keep_if(headers, |header| Http.HeaderName.inner(header.name) == "accept-encoding")
+		match fields {
+			[] => ""
+			[one] => Str.from_utf8_lossy(one.value)
+			_ => Str.join_with(List.map(fields, |header| Str.from_utf8_lossy(header.value)), ",")
+		}
+	}
 
 	## The content codings a client accepts, from `Accept-Encoding`: those
 	## listed without `q=0`.

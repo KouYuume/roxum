@@ -157,11 +157,7 @@ Compression := [].{
 }
 
 accepts_gzip : Http.Request -> Bool
-accepts_gzip = |request|
-	match List.find_first(request.headers, |header| Http.HeaderName.inner(header.name) == "accept-encoding") {
-		Ok(header) => ContentCoding.accepts(Str.from_utf8_lossy(header.value), "gzip")
-		Err(_) => Bool.False
-	}
+accepts_gzip = |request| ContentCoding.accepts(ContentCoding.field_value(request.headers), "gzip")
 
 has_header : List(Http.ResponseHeader), Str -> Bool
 has_header = |headers, name| List.any(headers, |header| lower(Http.HeaderName.inner(header.name)) == name)

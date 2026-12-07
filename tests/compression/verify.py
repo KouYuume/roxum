@@ -154,6 +154,11 @@ def main(executable):
             status, headers, body = request(port, "/json", {"Accept-Encoding": accept})
             check(f"Accept-Encoding: {accept}", (headers.get("content-encoding"), body), (None, plain))
 
+        for first, second, encoding in (("*", "gzip;q=0", None), ("br", "gzip", "gzip")):
+            status, headers, body = request(port, "/json", {"Accept-Encoding": first, "accept-encoding": second})
+            check("gzip across field lines", (status, headers.get("content-encoding")), (200, encoding))
+            check("negotiated response body", gzip.decompress(body) if encoding else body, plain)
+
         print("bodies in memory: PASS")
         check_streams(port)
         print("bodies written as they go: PASS")
