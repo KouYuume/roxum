@@ -146,6 +146,9 @@ def check_http_features(port, request=request):
         check(f"{prefix}: an older If-Modified-Since", request(port, f"{prefix}/a.txt", {"If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT"})[0], 200)
         for malformed in (modified.replace(":", "-", 1), "Fri, 31 Dec 9999 12:34:60 GMT"):
             check(f"{prefix}: ignore malformed date", request(port, f"{prefix}/a.txt", {"If-Modified-Since": malformed})[::2], (200, b"hello"))
+        repeated_dates = {"If-Modified-Since": modified, "if-modified-since": modified}
+        check(f"{prefix}: ignore repeated modification dates",
+              request(port, f"{prefix}/a.txt", repeated_dates)[::2], (200, b"hello"))
         # If-None-Match decides when both are present.
         check(f"{prefix}: If-None-Match first", request(port, f"{prefix}/a.txt", {"If-None-Match": '"x"', "If-Modified-Since": modified})[0], 200)
         check(f"{prefix}: HEAD 304", request(port, f"{prefix}/a.txt", {"If-None-Match": tag}, "HEAD")[0], 304)
@@ -163,6 +166,11 @@ def check_http_features(port, request=request):
         check(f"{prefix}: valid range beyond EOF", (status, headers.get("content-range")), (416, "bytes */5"))
         check(f"{prefix}: several ranges", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0,2-2"})[::2], (200, b"hello"))
         check(f"{prefix}: If-Range with the time", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": modified})[::2], (206, b"h"))
+        repeated_if_range = {"Range": "bytes=0-0", "If-Range": modified, "if-range": modified}
+        status, headers, body = request(port, f"{prefix}/a.txt", repeated_if_range)
+        check(f"{prefix}: repeated If-Range", (status, headers.get("content-range"), body), (200, None, b"hello"))
+        status, headers, body = request(port, f"{prefix}/a.txt", {**repeated_if_range, "If-None-Match": tag})
+        check(f"{prefix}: matching ETag precedes range processing", (status, headers.get("content-range"), body), (304, None, b""))
         check(f"{prefix}: If-Range with the weak ETag", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": tag})[::2], (200, b"hello"))
         check(f"{prefix}: a range of HEAD", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0"}, "HEAD")[0], 200)
 

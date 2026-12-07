@@ -508,6 +508,13 @@ unrelated quoted tag containing commas and an asterisk leaves the file body
 in the response. The HTTP/1 and HTTP/2 fixtures check these cases and a
 match in the second field line.
 
+### Repeated static file preconditions
+
+Static file responses ignore repeated If-Modified-Since fields when
+deciding whether to return 304. Repeated If-Range fields disable range
+processing. HTTP/1 and HTTP/2 tests cover duplicate dates and verify
+that a matching If-None-Match still produces a 304 response.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
