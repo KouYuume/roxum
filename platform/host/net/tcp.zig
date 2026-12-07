@@ -306,9 +306,11 @@ pub fn acceptPending(listener: Socket) PendingAccept {
         var address_length: SockLen = @sizeOf(@TypeOf(address));
         const client = acceptNonBlocking(listener, &address, &address_length);
         if (client != -1) {
-            // The connection is useless without non-blocking I/O, but the
-            // listener is fine; drop this one and keep accepting.
             if (!accept_sets_flags) {
+                if (!setCloseOnExec(client)) {
+                    closeSocket(client);
+                    continue;
+                }
                 setNonBlocking(client) catch {
                     closeSocket(client);
                     continue;
@@ -347,7 +349,7 @@ pub fn acceptPending(listener: Socket) PendingAccept {
 }
 
 /// Linux sets non-blocking and close-on-exec in the accept call itself;
-/// other systems need two `fcntl` calls after it.
+/// other systems set both flags after accepting the socket.
 const accept_sets_flags = builtin.os.tag == std.Target.Os.Tag.linux;
 
 fn acceptNonBlocking(listener: Socket, address: *std.c.sockaddr.storage, address_length: *SockLen) c_int {
@@ -778,6 +780,28 @@ test "accept errors are classified by what they say about the listener" {
     else
         AcceptDisposition.failed;
     try std.testing.expectEqual(network_down, classifyAccept(E.NETDOWN));
+}
+
+test "accepted sockets are nonblocking and close on exec" {
+    const loopback = [4]u8{ 127, 0, 0, 1 };
+    const listener = try listenIpv4(loopback, 0);
+    defer closeSocket(listener.socket);
+    try setListenerNonBlocking(listener.socket);
+
+    const address = SockAddrIn{ .port = hostToNetwork16(listener.port), .addr = @bitCast(loopback) };
+    const accept_deadline = try Deadline.afterMilliseconds(5000);
+    const peer = try connectUntil(@ptrCast(&address), @sizeOf(SockAddrIn), accept_deadline);
+    defer closeSocket(peer);
+    try waitReadable(listener.socket, accept_deadline);
+    const client = switch (acceptPending(listener.socket)) {
+        PendingAccept.accepted => |accepted| accepted.socket,
+        else => return error.ExpectedAcceptedSocket,
+    };
+    defer closeSocket(client);
+    const flags = fcntl(client, std.c.F.GETFL);
+    try std.testing.expect(flags >= 0 and flags & non_blocking_flag != 0);
+    const descriptor_flags = fcntl(client, std.c.F.GETFD);
+    try std.testing.expect(descriptor_flags >= 0 and descriptor_flags & std.posix.FD_CLOEXEC != 0);
 }
 
 test "shutting down the write side ends the peer's reads but keeps ours" {
