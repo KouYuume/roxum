@@ -50,6 +50,20 @@ const Request = struct {
     next: ?*Request = null,
     deadline: tcp.Deadline = .{ .expires_at_nanoseconds = std.math.maxInt(u64) },
 
+    fn create(port: u16) Error!*Request {
+        var ends: [2]c_int = undefined;
+        if (std.c.pipe(&ends) != 0) return error.ResolveFailed;
+        errdefer for (ends) |fd| {
+            _ = std.c.close(fd);
+        };
+        for (ends) |fd| {
+            if (!tcp.setCloseOnExec(fd)) return error.ResolveFailed;
+        }
+        const request = try std.heap.smp_allocator.create(Request);
+        request.* = .{ .port = port, .pipe = ends };
+        return request;
+    }
+
     fn destroy(self: *Request) void {
         _ = std.c.close(self.pipe[0]);
         _ = std.c.close(self.pipe[1]);
@@ -143,17 +157,10 @@ pub fn resolve(name: []const u8, port: u16, deadline: tcp.Deadline) Error!Addres
     var literal: Addresses = .{};
     if (lookup(name, port, true, &literal)) return literal;
 
-    const request = try std.heap.smp_allocator.create(Request);
-    var ends: [2]c_int = undefined;
-    if (std.c.pipe(&ends) != 0) {
-        std.heap.smp_allocator.destroy(request);
-        return error.ResolveFailed;
-    }
-    request.* = .{ .port = port, .pipe = ends, .deadline = deadline };
+    const request = try Request.create(port);
+    request.deadline = deadline;
     @memcpy(request.name[0..name.len], name);
     request.name[name.len] = 0;
-    _ = tcp.setCloseOnExec(ends[0]);
-    _ = tcp.setCloseOnExec(ends[1]);
     queue.push(request) catch |err| {
         request.destroy();
         return err;
@@ -236,14 +243,14 @@ test "a timeout before or after publication keeps the notification pipe alive" {
     // The deadline can fall on either side of result publication, but before
     // notification. Exercise both orderings without depending on OS timing.
     for ([_]bool{ false, true }) |published| {
-        var ends: [2]c_int = undefined;
-        try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(&ends));
-        const request = try std.heap.smp_allocator.create(Request);
-        request.* = .{ .port = 80, .pipe = ends };
+        const request = try Request.create(80);
+        const ends = request.pipe;
         request.completed.store(published, std.builtin.AtomicOrder.release);
         try std.testing.expectError(error.ResolveTimeout, awaitResult(request, try tcp.Deadline.afterMilliseconds(0)));
-        try std.testing.expect(tcp.setCloseOnExec(ends[0]));
-        try std.testing.expect(tcp.setCloseOnExec(ends[1]));
+        for (ends) |fd| {
+            const flags = std.c.fcntl(fd, std.c.F.GETFD);
+            try std.testing.expect(flags >= 0 and flags & std.posix.FD_CLOEXEC != 0);
+        }
         request.completed.store(true, std.builtin.AtomicOrder.release);
         request.notifyAndRelease();
         try std.testing.expect(!tcp.setCloseOnExec(ends[0]));
@@ -252,10 +259,8 @@ test "a timeout before or after publication keeps the notification pipe alive" {
 }
 
 test "notification before the deadline keeps the result alive for its caller" {
-    var ends: [2]c_int = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.pipe(&ends));
-    const request = try std.heap.smp_allocator.create(Request);
-    request.* = .{ .port = 80, .pipe = ends };
+    const request = try Request.create(80);
+    const ends = request.pipe;
     try std.testing.expect(lookup("127.0.0.1", 80, true, &request.result));
     request.completed.store(true, std.builtin.AtomicOrder.release);
     request.notifyAndRelease();
@@ -264,14 +269,6 @@ test "notification before the deadline keeps the result alive for its caller" {
     try std.testing.expectEqual(@as(c_ushort, std.c.AF.INET), result.items[0].sockaddr().family);
     try std.testing.expect(!tcp.setCloseOnExec(ends[0]));
     try std.testing.expect(!tcp.setCloseOnExec(ends[1]));
-}
-
-fn queuedTestRequest() !*Request {
-    var ends: [2]c_int = undefined;
-    if (std.c.pipe(&ends) != 0) return error.PipeFailed;
-    const request = try std.heap.smp_allocator.create(Request);
-    request.* = .{ .port = 80, .pipe = ends };
-    return request;
 }
 
 test "pending capacity accepts below and at the limit and rejects above" {
@@ -298,7 +295,7 @@ test "expired queued requests free descriptors without a worker" {
     var pending = Queue{ .threads_started = thread_count };
     // Repeated timeouts must not consume the bounded queue's capacity.
     for (0..maximum_pending + 1) |_| {
-        const request = try queuedTestRequest();
+        const request = try Request.create(80);
         const ends = request.pipe;
         try pending.push(request);
         try std.testing.expectError(error.ResolveTimeout, awaitQueued(&pending, request, .{ .expires_at_nanoseconds = 0 }));
@@ -314,7 +311,7 @@ test "cancellation unlinks the head middle and tail" {
         var pending = Queue{ .threads_started = thread_count };
         var requests: [3]*Request = undefined;
         for (&requests) |*item| {
-            item.* = try queuedTestRequest();
+            item.* = try Request.create(80);
             try pending.push(item.*);
         }
         pending.cancel(requests[removed]);
@@ -332,7 +329,7 @@ test "cancellation unlinks the head middle and tail" {
 
 test "timeout after worker dequeue retains the pipe until notification" {
     var pending = Queue{ .threads_started = thread_count };
-    const request = try queuedTestRequest();
+    const request = try Request.create(80);
     const ends = request.pipe;
     try pending.push(request);
     try std.testing.expectEqual(request, pending.pop());
