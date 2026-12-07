@@ -469,6 +469,14 @@ and close-on-exec enabled. Linux sets both flags in `accept4`. On macOS,
 failure to set either flag closes the new socket and leaves the listener
 available. A loopback connection test checks both flags on the accepted end.
 
+### Resolver request ownership
+
+The caller keeps its request reference while waiting for a result and
+removing a timed-out lookup from the queue. Removing a queued lookup
+releases the queue's reference. If a worker already took the lookup,
+the worker holds that reference through notification. Timeout and
+completion tests exercise the same cleanup path as hostname resolution.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
