@@ -515,6 +515,12 @@ deciding whether to return 304. Repeated If-Range fields disable range
 processing. HTTP/1 and HTTP/2 tests cover duplicate dates and verify
 that a matching If-None-Match still produces a 304 response.
 
+### Repeated static file ranges
+
+Static file responses apply a byte range only when exactly one Range field
+is present. The HTTP/1 and HTTP/2 fixtures check that repeated fields yield
+the whole representation even when the first range starts at EOF.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

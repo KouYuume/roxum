@@ -82,6 +82,9 @@ def check_files(port, public):
     check("file: HEAD", (status, headers.get("content-encoding"), body), (200, "gzip", b""))
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9"})
     check("file: a range is not compressed", (status, headers.get("content-encoding"), body), (206, None, page[:10]))
+    status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9", "range": "bytes=10-19"})
+    check("file: repeated ranges return the uncompressed file",
+          (status, headers.get("content-encoding"), headers.get("content-range"), body), (200, None, None, page))
     check("file: an image", request(port, "/file/photo.png", GZIP)[1].get("content-encoding"), None)
     check("file: 32 bytes or less", request(port, "/file/tiny.txt", GZIP)[1].get("content-encoding"), None)
 

@@ -165,6 +165,9 @@ def check_http_features(port, request=request):
         status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "bytes=5-18446744073709551616"})
         check(f"{prefix}: valid range beyond EOF", (status, headers.get("content-range")), (416, "bytes */5"))
         check(f"{prefix}: several ranges", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0,2-2"})[::2], (200, b"hello"))
+        for first in ("bytes=0-0", "bytes=5-"):
+            status, headers, body = request(port, f"{prefix}/a.txt", {"Range": first, "range": "bytes=2-2"})
+            check(f"{prefix}: repeated Range after {first}", (status, headers.get("content-range"), body), (200, None, b"hello"))
         check(f"{prefix}: If-Range with the time", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": modified})[::2], (206, b"h"))
         repeated_if_range = {"Range": "bytes=0-0", "If-Range": modified, "if-range": modified}
         status, headers, body = request(port, f"{prefix}/a.txt", repeated_if_range)
