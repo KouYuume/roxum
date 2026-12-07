@@ -294,10 +294,11 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
 		return Answered({ ..response, status: 304, headers, body: Http.ResponseBody.Empty })
 	}
+	range_field = single_header_value(request, "range")
 	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request, last_modified) {
-		match header_value(request, "range") {
+		match range_field {
 			Ok(value) => FileReply.range(value, chosen.size)
-			Err(Missing) => Whole
+			Err(_) => Whole
 		}
 	} else {
 		Whole
@@ -317,7 +318,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 			# compressed; nor is a precompressed file again.
 			planned = match compression {
 				Ok(options) =>
-					if coding == "" and header_value(request, "range") == Err(Missing) {
+					if coding == "" and range_field == Err(Missing) {
 						Compression.plan(request, options, { ..response, headers }, Ok(chosen.size))
 					} else {
 						{ headers, gzip: Bool.False }
