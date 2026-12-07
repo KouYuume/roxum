@@ -455,6 +455,13 @@ lifeline read descriptor and closes it on thread creation failure or when
 the watcher returns. The supervisor-loss test checks both descriptor
 closure and delivery of the drain request.
 
+### Resolver notification pipe setup
+
+A hostname lookup enters the resolver queue only after both notification
+pipe descriptors have the close-on-exec flag. If either flag cannot be set
+or request allocation fails, setup closes both ends. Timeout tests inspect
+both flags while the resolver still owns the request.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
