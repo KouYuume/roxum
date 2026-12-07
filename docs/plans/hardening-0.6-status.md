@@ -534,6 +534,12 @@ Dynamic gzip and precompressed files evaluate the complete Accept-Encoding
 list. An explicit refusal in a later field overrides a wildcard, and a
 supported coding can appear after the first field line.
 
+### Reopening the original static file
+
+Probing precompressed variants closes the original descriptor. The fallback
+checks the reopened file before evaluating validators or starting a stream.
+A missing file or directory yields 404, and other open failures yield 500.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

@@ -69,6 +69,14 @@ GitHub then merges it with a merge commit once `fast checks` and `dependency che
 
 When an update does not arrive, look at the update log in Insights → Dependency graph → Dependabot: the schedule, the cooldown, and the open pull request limit can hold it back, and a security update needs a fixed version. When the daily audit fails without a fixed version, decide how to handle the advisory; pull requests that change that Cargo project fail `dependency checks` until then.
 
+If the run reports `startup_failure` with a message about the default
+`pull_request_target` policy, the maintainer runs
+`tools/apply-repository-settings.sh OWNER/REPO` from the updated checkout.
+It applies the [event policy](../.github/actions-policies/dependabot-auto-merge.json)
+to this workflow path and configures the auto-merge setting and required
+checks above. GitHub evaluates the event policy before the job checks the
+pull request author.
+
 When the workflow fails or is cancelled, it takes back the reservation it made. To stop auto-merge, first disable auto-merge on the open Dependabot pull requests, then disable the Dependabot auto-merge workflow in the Actions tab, and check again that no reservation is left. Disabling the workflow alone keeps existing reservations. Update pull requests, alerts, and the audit go on.
 
 ### Action lockfile
