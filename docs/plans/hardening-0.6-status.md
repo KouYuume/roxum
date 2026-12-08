@@ -623,6 +623,11 @@ With no override it uses `roc` from `PATH`.
 The changelog check and release version check require `## Unreleased` as
 the first section, including when its entries have moved into a release.
 
+### Protobuf source archive
+
+The packager streams each source file into the tar archive and reads its
+size from the same open descriptor for the tar header.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
