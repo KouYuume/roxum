@@ -1,7 +1,6 @@
 """Build independently usable Protobuf artifacts; never publish them."""
 import argparse
 import gzip
-import hashlib
 import io
 import importlib.util
 import json
@@ -90,7 +89,7 @@ def build(output, release_url, root=ROOT):
         for kind, source in [('wire', assets / file), ('source', archive)]:
             shutil.copyfile(source, output / source.name)
             items[kind] = {'file': source.name, 'url': release_url.rstrip('/') + '/' + source.name,
-                           'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
+                           'sha256': release_helpers.sha256(source)}
         items['wire']['unpacked_bytes'] = size
     result = {**contract, **items}
     (output / 'protobuf.json').write_text(json.dumps(result, indent=2) + '\n')

@@ -44,7 +44,11 @@ def fail(message):
 
 
 def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(64 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def bundle(directory, output, roc, environment, extra_files=()):
