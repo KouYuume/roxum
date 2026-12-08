@@ -1,5 +1,6 @@
-"""Verify that slow tool preparation finishes before codec verification starts."""
+"""Exercise release check scheduling and failure reporting."""
 import contextlib
+import errno
 import importlib.util
 import io
 import pathlib
@@ -51,6 +52,37 @@ class Schedule(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             check.main()
         self.assertEqual(observed, [True] * 6, 'verification ran before the private Python/bindings were ready')
+
+    def test_failed_command_and_missing_executable_are_both_reported(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            root = pathlib.Path(directory)
+            commands = [
+                check.Command('first', [sys.executable, '-c', 'raise SystemExit(1)'], 'pool'),
+                check.Command('second', [str(root / 'missing-check-tool')], 'pool'),
+            ]
+            for name, value in [('OUT', root / 'out'), ('LOGS', root / 'logs'),
+                                ('TESTS', []), ('COMMANDS', commands), ('REPORT', check.Report()),
+                                ('roc_target', lambda: 'arm64musl')]:
+                stack.enter_context(patch.object(check, name, value))
+            stack.enter_context(patch.dict(check.os.environ, {'ROC_SRC': ''}))
+            stack.enter_context(patch.object(sys, 'argv', ['check.py', '--jobs', '1']))
+            run_job = check.run_job
+
+            def run_fixture(name, *args):
+                if name == 'test-e2e/readiness':
+                    return True
+                return run_job(name, *args)
+
+            stack.enter_context(patch.object(check, 'run_job', run_fixture))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            with self.assertRaises(SystemExit) as error:
+                check.main()
+            self.assertEqual(error.exception.code, 1)
+            for name in ('first', 'second'):
+                self.assertIn(f'===== FAIL {name} (', output.getvalue())
+            diagnostic = f'Could not run {commands[1].argv[0]}: [Errno {errno.ENOENT}]'
+            self.assertIn(diagnostic, (root / 'logs/second.log').read_text())
+            self.assertIn(diagnostic, output.getvalue())
 
 
 if __name__ == '__main__':

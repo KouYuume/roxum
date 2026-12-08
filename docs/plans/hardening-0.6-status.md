@@ -564,6 +564,13 @@ CI, full checks and release builds disable credential persistence for both
 the project and pinned Roc source checkouts. Release publication authenticates
 separately through the publishing step’s `GH_TOKEN`.
 
+### Release check failure reporting
+
+The local release runner logs subprocess launch errors for each job and
+includes them in the final failure summary. A failed host build stops the
+run early and points to the logs. The scheduler uses the recorded job
+outcomes to determine whether the checks passed.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
