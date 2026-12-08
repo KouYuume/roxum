@@ -1,7 +1,6 @@
 """Build independently usable Protobuf artifacts; never publish them."""
 import argparse
 import gzip
-import io
 import importlib.util
 import json
 import os
@@ -58,11 +57,11 @@ def source_archive(path, root=ROOT):
         with gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode='w', format=tarfile.USTAR_FORMAT) as archive:
                 for relative in source_files(root):
-                    data = (root / relative).read_bytes()
                     entry = tarfile.TarInfo(relative.as_posix())
-                    entry.size = len(data)
                     entry.mode = 0o755 if relative.name == 'protoc-gen-roc' else 0o644
-                    archive.addfile(entry, io.BytesIO(data))
+                    with (root / relative).open('rb') as source:
+                        entry.size = os.fstat(source.fileno()).st_size
+                        archive.addfile(entry, source)
 
 
 def build(output, release_url, root=ROOT, *, roc=None):
