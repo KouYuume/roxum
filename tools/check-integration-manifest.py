@@ -38,11 +38,14 @@ def fail(message):
 
 
 def files_for_globs(root, patterns):
+    if not patterns:
+        fail("platform source globs matched no files")
     files = set()
     for pattern in patterns:
-        files.update(path for path in root.glob(pattern) if path.is_file())
-    if not files:
-        fail("platform source globs matched no files")
+        matches = [path for path in root.glob(pattern) if path.is_file()]
+        if not matches:
+            fail(f"platform source glob matched no files: {pattern!r}")
+        files.update(matches)
     return sorted(files)
 
 
@@ -220,8 +223,7 @@ def main():
     except (KeyError, TypeError, ValueError, OSError) as error:
         print(f"integration manifest invalid: {error}", file=sys.stderr)
         raise SystemExit(1)
-    # Written only after the refreshed manifest validates, so a failed
-    # refresh leaves the file as it was.
+    # Validate the refreshed values before writing them to the manifest.
     if args.refresh:
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     for integration in manifest["integrations"]:
