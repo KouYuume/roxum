@@ -9,6 +9,12 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 : "${ROC_BIN:=roc}"
+if ! compiler=$(type -P -- "$ROC_BIN"); then
+    echo "Roc compiler not found: $ROC_BIN" >&2
+    exit 1
+fi
+if [[ "$compiler" != /* ]]; then compiler="$PWD/$compiler"; fi
+export ROC_BIN="$compiler"
 
 staging=zig-out/release/platform
 output_dir=zig-out/release

@@ -55,7 +55,21 @@ if [[ -z "$port" ]]; then
 fi
 echo "the bundle server started within $(( SECONDS - started )) s"
 
-zig build release -Drelease-url="http://127.0.0.1:$port"
+# Exercise packaging with a selected compiler that differs from roc on PATH.
+release_roc=$(command -v "$roc_bin")
+if [[ "$release_roc" != /* ]]; then release_roc="$PWD/$release_roc"; fi
+relative_tmp=$(python3 -c 'import os, sys; print(os.path.relpath(os.path.realpath(sys.argv[1])))' "$task_tmp")
+mkdir -p "$task_tmp/bin" "$task_tmp/selected/child"
+ln -s "$release_roc" "$task_tmp/selected/roc"
+ln -s ../selected/child "$task_tmp/bin/link"
+cat >"$task_tmp/bin/roc" <<'EOF'
+#!/bin/sh
+echo "release packaging invoked roc from PATH despite ROC_BIN" >&2
+exit 1
+EOF
+chmod +x "$task_tmp/bin/roc"
+# link/.. reaches selected/. Removing it lexically would invoke bin/roc.
+ROC_BIN="./$relative_tmp/bin/link/../roc" PATH="$task_tmp/bin:$PATH" zig build release -Drelease-url="http://127.0.0.1:$port"
 python3 tests/release/verify_metadata.py
 bundle=$(python3 -c 'import json; print(json.load(open("zig-out/release/release.json"))["platform"]["file"])')
 set_header_url=$(python3 -c 'import json; print(next(item["url"] for item in json.load(open("zig-out/release/release.json"))["integrations"] if item["name"] == "roxum-set-header"))')

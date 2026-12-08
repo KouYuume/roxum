@@ -65,9 +65,10 @@ def source_archive(path, root=ROOT):
                     archive.addfile(entry, io.BytesIO(data))
 
 
-def build(output, release_url, root=ROOT):
+def build(output, release_url, root=ROOT, *, roc=None):
     contract = compatibility(root)
-    roc = os.environ.get('ROC_BIN', 'roc')
+    if roc is None:
+        roc = release_helpers.roc_compiler()
     version = subprocess.check_output([roc, 'version'], text=True).strip()
     if version != f"Roc compiler version {contract['roc_release']}":
         raise ValueError('Roc compiler does not match Protobuf compatibility revision')

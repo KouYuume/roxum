@@ -51,6 +51,13 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def roc_compiler():
+    compiler = os.environ.get("ROC_BIN") or "roc"
+    executable = shutil.which(compiler) or fail(f"Roc compiler not found: {compiler}")
+    # Preserve symlink/.. components when changing the working directory.
+    return os.path.join(os.getcwd(), executable)
+
+
 def bundle(directory, output, roc, environment, extra_files=()):
     """Bundles the package in `directory`; returns the new file's name and
     its size uncompressed."""
@@ -108,7 +115,7 @@ def main():
     if len(sys.argv) != 2:
         fail("usage: tools/release-integrations.py <release URL>")
     release_url = sys.argv[1].rstrip("/")
-    roc = shutil.which("roc") or fail("roc is not on PATH")
+    roc = roc_compiler()
     manifest = json.loads((ROOT / "integrations/compatibility.json").read_text())
     platforms = sorted(OUTPUT.glob("*.tar.zst"))
     if len(platforms) != 1:
@@ -150,7 +157,7 @@ def main():
             })
 
     from protobuf_distribution import build as build_protobuf
-    protobuf = build_protobuf(OUTPUT, release_url)
+    protobuf = build_protobuf(OUTPUT, release_url, roc=roc)
 
     version = manifest["core"]["version"]
     release = {
