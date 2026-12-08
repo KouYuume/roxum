@@ -63,9 +63,9 @@ def sections(text):
             raise Invalid(f"`## {title}`: a section is `## {UNRELEASED}` or `## MAJOR.MINOR.PATCH`")
     if len(set(titles)) != len(titles):
         raise Invalid("a section appears twice")
-    if UNRELEASED in titles and titles[0] != UNRELEASED:
+    if not titles or titles[0] != UNRELEASED:
         raise Invalid(f"`## {UNRELEASED}` must be the first section")
-    versions = [tuple(int(part) for part in title.split(".")) for title in titles if title != UNRELEASED]
+    versions = [tuple(int(part) for part in title.split(".")) for title in titles[1:]]
     if versions != sorted(versions, reverse=True):
         raise Invalid("release sections must be newest first")
     return [(title, "\n".join(body).strip()) for title, body in found]
@@ -92,14 +92,12 @@ def release_version(manifest, text):
     if not RELEASE.match(version):
         raise Invalid(f"the core version {version} is not a release version (MAJOR.MINOR.PATCH)")
     found = sections(text)
-    released = [(title, body) for title, body in found if title != UNRELEASED]
-    if not released or released[0][0] != version:
+    if len(found) < 2 or found[1][0] != version:
         raise Invalid(f"the newest release section in CHANGELOG.md must be `## {version}`")
-    if not has_entries(released[0][1]):
+    if not has_entries(found[1][1]):
         raise Invalid(f"`## {version}` in CHANGELOG.md has no entries")
-    for title, body in found:
-        if title == UNRELEASED and has_entries(body):
-            raise Invalid(f"`## {UNRELEASED}` still has entries; move them into `## {version}`")
+    if has_entries(found[0][1]):
+        raise Invalid(f"`## {UNRELEASED}` still has entries; move them into `## {version}`")
     for integration in manifest["integrations"]:
         if not integration["package_root"].startswith("integrations/"):
             continue
