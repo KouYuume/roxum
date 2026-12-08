@@ -55,6 +55,15 @@ class Sections(unittest.TestCase):
         with self.assertRaises(Invalid):
             release_version.sections("# Changelog\n\n## 0.1.0\n\n## 0.2.0\n")
 
+    def test_entries_require_a_category_in_their_own_section(self):
+        for section in ("Unreleased", "0.2.0", "0.1.0"):
+            heading = f"## {section}\n"
+            text = RELEASED.replace(heading, heading + "\n- Missing category.\n")
+            with self.subTest(section=section):
+                with self.assertRaises(Invalid) as error:
+                    release_version.sections(text)
+                self.assertIn(f"entry in `## {section}`", str(error.exception))
+
     def test_compares_versions_as_numbers(self):
         titles = release_version.sections("# Changelog\n\n## 0.10.0\n\n## 0.9.0\n")
         self.assertEqual([title for title, _ in titles], ["0.10.0", "0.9.0"])
@@ -82,6 +91,11 @@ class Notes(unittest.TestCase):
 
 
 class ReleaseVersion(unittest.TestCase):
+    def test_rejects_an_indented_first_entry_without_a_category(self):
+        text = "# Changelog\n\n## Unreleased\n\n## 0.2.0\n\n  - Missing category.\n"
+        with self.assertRaisesRegex(Invalid, "must follow a change category heading"):
+            release_version.release_version(manifest(), text)
+
     def test_returns_the_core_version_when_everything_agrees(self):
         self.assertEqual(release_version.release_version(manifest(), RELEASED), "0.2.0")
 
