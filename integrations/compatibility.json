@@ -300,7 +300,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "3f82dd6dda0c1dc604da10bddc027d97375376058c32b27a8e6e4b032c1493b7",
+      "compatibility_sha256": "97988fe059829a4c9edf093e5aab17a1d68804e40b9153bb58dae959485e324b",
       "max_unpacked_bytes": 65536
     }
   ]
