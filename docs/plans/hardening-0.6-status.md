@@ -602,6 +602,11 @@ Each integration must list at least one E2E application before the checker
 can refresh its compatibility digest. The coverage check then verifies that
 the release test suite includes each listed application.
 
+### Release archive checksums
+
+Release packaging reads the platform, integration and Protobuf archives in
+64 KiB chunks when computing their SHA-256 checksums for the release manifests.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
