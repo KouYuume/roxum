@@ -596,6 +596,12 @@ The manifest checker enumerates each integration package once. It sums those
 files for the expanded size, then includes the application and verification
 inputs when computing the compatibility digest.
 
+### Integration E2E applications
+
+Each integration must list at least one E2E application before the checker
+can refresh its compatibility digest. The coverage check then verifies that
+the release test suite includes each listed application.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

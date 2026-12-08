@@ -101,7 +101,10 @@ def computed_values(root, manifest):
         package_root = root / integration["package_root"]
         inputs = package_files(package_root)
         unpacked_bytes = sum(path.stat().st_size for path in inputs)
-        inputs.extend(root / name for name in integration["applications"])
+        applications = integration["applications"]
+        if not isinstance(applications, list) or not applications:
+            fail(f"{integration['name']}: applications must be a nonempty list of E2E application paths")
+        inputs.extend(root / name for name in applications)
         inputs.extend(root / name for name in integration["compatibility_files"])
         integrations[integration["name"]] = {
             "compatibility_sha256": digest_files(
