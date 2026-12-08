@@ -99,8 +99,17 @@ def computed_values(root, manifest):
     platform_files = files_for_globs(root, core["source_globs"])
     source_sha256 = digest_files(root, platform_files)
     integrations = {}
+    package_owners = {}
     for integration in manifest["integrations"]:
+        name = integration["name"]
+        if name in integrations:
+            fail(f"duplicate integration name: {name}")
         package_root = root / integration["package_root"]
+        info = package_root.stat()
+        identity = (info.st_dev, info.st_ino)
+        if identity in package_owners:
+            fail(f"duplicate package root for {package_owners[identity]} and {name}: {integration['package_root']}")
+        package_owners[identity] = name
         inputs = package_files(package_root)
         unpacked_bytes = sum(path.stat().st_size for path in inputs)
         applications = integration["applications"]
@@ -108,7 +117,7 @@ def computed_values(root, manifest):
             fail(f"{integration['name']}: applications must be a nonempty list of E2E application paths")
         inputs.extend(root / name for name in applications)
         inputs.extend(root / name for name in integration["compatibility_files"])
-        integrations[integration["name"]] = {
+        integrations[name] = {
             "compatibility_sha256": digest_files(
                 root,
                 inputs,
@@ -161,12 +170,8 @@ def validate(root, manifest, computed):
     else:
         fail("artifact kind must be local or url")
 
-    names = set()
     for integration in manifest["integrations"]:
         name = integration["name"]
-        if name in names:
-            fail(f"duplicate integration name: {name}")
-        names.add(name)
         parse_version(integration["version"], name)
         lower, upper = caret_bounds(integration["platform_versions"], name)
         if not lower <= core_version < upper:

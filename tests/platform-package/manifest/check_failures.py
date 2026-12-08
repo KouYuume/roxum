@@ -42,6 +42,40 @@ def expect_failure(name, mutate, expected, *, refresh=False):
 
 
 def main():
+    official = next(entry for entry in BASE["integrations"] if entry["package_root"].startswith("integrations/"))
+    alias = official["name"] + "-alias"
+    package_root = Path(official["package_root"])
+    alternate_path = package_root.parent / ".." / package_root.parent.name / package_root.name
+    with tempfile.TemporaryDirectory() as directory:
+        link = Path(directory) / "alias.roc"
+        link.symlink_to(ROOT / package_root)
+        loop = Path(directory) / "loop"
+        loop.symlink_to(loop)
+        paths = [package_root, alternate_path, link]
+        case_alias = package_root.with_name(package_root.name.upper())
+        if (ROOT / case_alias).exists() and (ROOT / case_alias).samefile(ROOT / package_root):
+            paths.append(case_alias)
+        for refresh in (False, True):
+            for path in paths:
+                expect_failure(
+                    f"two names for the same package root via {path}",
+                    lambda data: data["integrations"].append({**official, "name": alias, "package_root": str(path)}),
+                    f"duplicate package root for {official['name']} and {alias}",
+                    refresh=refresh,
+                )
+            expect_failure(
+                "package root symlink loop",
+                lambda data: data["integrations"][0].update(package_root=str(loop)),
+                "integration manifest invalid:",
+                refresh=refresh,
+            )
+    for refresh in (False, True):
+        expect_failure(
+            "duplicate integration name",
+            lambda data: data["integrations"][1].update(name=data["integrations"][0]["name"]),
+            f"duplicate integration name: {BASE['integrations'][0]['name']}",
+            refresh=refresh,
+        )
     missing = "platform/*.missing-source"
     for refresh in (False, True):
         expect_failure(
