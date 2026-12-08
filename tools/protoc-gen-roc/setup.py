@@ -4,6 +4,7 @@ import io
 import pathlib
 import platform
 import subprocess
+import tempfile
 import urllib.request
 import venv
 import zipfile
@@ -37,8 +38,11 @@ def main():
         # Schema imports are supplied by the caller; well-known types are unsupported.
         binary = DEST / 'bin/protoc'
         binary.parent.mkdir(exist_ok=True)
-        binary.write_bytes(source.read('bin/protoc'))
-        binary.chmod(0o755)
+        with tempfile.TemporaryDirectory(dir=binary.parent) as staging:
+            candidate = pathlib.Path(staging) / 'protoc'
+            candidate.write_bytes(source.read('bin/protoc'))
+            candidate.chmod(0o755)
+            candidate.replace(binary)
     python = DEST / 'venv/bin/python'
     if not python.exists():
         venv.create(DEST / 'venv', with_pip=True)

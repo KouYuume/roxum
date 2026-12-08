@@ -571,6 +571,12 @@ includes them in the final failure summary. A failed host build stops the
 run early and points to the logs. The scheduler uses the recorded job
 outcomes to determine whether the checks passed.
 
+### Installing the Protobuf compiler
+
+The code generator installer writes and marks the verified compiler executable
+before replacing the installed path. Readers already using the previous binary
+keep that file, and an interrupted write leaves the installed binary intact.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
