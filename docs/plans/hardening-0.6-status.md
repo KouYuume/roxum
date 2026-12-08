@@ -628,6 +628,11 @@ the first section, including when its entries have moved into a release.
 The packager streams each source file into the tar archive and reads its
 size from the same open descriptor for the tar header.
 
+### Integration package size limits
+
+Manifest checks, digest refreshes and release packaging require each
+integration size limit to be a positive integer before comparing byte counts.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

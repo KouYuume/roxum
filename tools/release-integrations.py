@@ -32,6 +32,7 @@ import threading
 from pathlib import Path
 
 import release_version
+from integration_manifest import unpacked_size_limit
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "zig-out/release"
@@ -136,6 +137,10 @@ def main():
             if not package_root.is_relative_to(ROOT / "integrations"):
                 continue
             name = integration["name"]
+            try:
+                limit = unpacked_size_limit(integration)
+            except ValueError as error:
+                fail(str(error))
             directory = Path(staging) / name
             shutil.copytree(package_root.parent, directory, ignore=shutil.ignore_patterns("*.md"))
             main_file = directory / "main.roc"
@@ -144,8 +149,8 @@ def main():
                 fail(f"{name}: its package header does not name the platform as {LOCAL_PLATFORM}")
             main_file.write_text(text.replace(LOCAL_PLATFORM, f'pf: platform "{platform_url}"'))
             file_name, size = bundle(directory, OUTPUT, roc, environment)
-            if size > integration["max_unpacked_bytes"]:
-                fail(f"{name}: the bundle is {size} bytes uncompressed, over {integration['max_unpacked_bytes']}")
+            if size > limit:
+                fail(f"{name}: the bundle is {size} bytes uncompressed, over {limit}")
             integrations.append({
                 "name": name,
                 "version": integration["version"],

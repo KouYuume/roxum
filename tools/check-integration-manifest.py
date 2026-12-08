@@ -6,6 +6,8 @@ import re
 import sys
 from pathlib import Path
 
+from integration_manifest import unpacked_size_limit
+
 
 PLATFORM_DEPENDENCY = re.compile(r'\bpf\s*:\s*platform\s*"([^"]+)"')
 
@@ -197,10 +199,11 @@ def validate(root, manifest, computed):
         )
         if integration["compatibility_sha256"] != observed["compatibility_sha256"]:
             fail(f"integration compatibility lock is stale: {name}")
-        if observed["unpacked_bytes"] > integration["max_unpacked_bytes"]:
+        limit = unpacked_size_limit(integration)
+        if observed["unpacked_bytes"] > limit:
             fail(
                 f"integration package exceeds unpacked size limit: {name} "
-                f"({observed['unpacked_bytes']} > {integration['max_unpacked_bytes']})"
+                f"({observed['unpacked_bytes']} > {limit})"
             )
 
 
