@@ -16,6 +16,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
@@ -25,6 +27,7 @@ jobs:
       - name: Check out the pinned Roc source
         uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           repository: roc-lang/roc
           # Keep this ref in sync with .roc-revision; check-roc-toolchain.sh enforces it.
           ref: ee835686f9eae076bee7422c26e7cf8deb20aa0e
@@ -253,6 +256,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
@@ -262,6 +267,7 @@ jobs:
       - name: Check out the pinned Roc source
         uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           repository: roc-lang/roc
           # Keep this ref in sync with .roc-revision; check-roc-toolchain.sh enforces it.
           ref: ee835686f9eae076bee7422c26e7cf8deb20aa0e
