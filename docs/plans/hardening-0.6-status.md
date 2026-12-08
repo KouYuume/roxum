@@ -618,6 +618,11 @@ Release packaging resolves `ROC_BIN` before entering staging directories
 and uses that compiler for the platform, integration and Protobuf bundles.
 With no override it uses `roc` from `PATH`.
 
+### Unreleased changelog section
+
+The changelog check and release version check require `## Unreleased` as
+the first section, including when its entries have moved into a release.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

@@ -39,21 +39,21 @@ class Sections(unittest.TestCase):
         self.assertEqual(titles, ["Unreleased", "0.2.0", "0.1.0"])
 
     def test_rejects_a_file_without_the_title(self):
-        with self.assertRaises(Invalid):
-            release_version.sections("## 0.1.0\n")
+        with self.assertRaisesRegex(Invalid, "must start with `# Changelog`"):
+            release_version.sections("# Wrong title\n\n## Unreleased\n")
 
     def test_rejects_a_section_title_that_is_not_a_version(self):
         for title in ("v0.1.0", "0.1", "0.1.0-dev", "Next"):
             with self.subTest(title=title), self.assertRaises(Invalid):
-                release_version.sections(f"# Changelog\n\n## {title}\n")
+                release_version.sections(f"# Changelog\n\n## Unreleased\n\n## {title}\n")
 
     def test_rejects_an_entry_kind_outside_the_three(self):
         with self.assertRaises(Invalid):
-            release_version.sections("# Changelog\n\n## 0.1.0\n\n### Changed\n\n- x\n")
+            release_version.sections("# Changelog\n\n## Unreleased\n\n## 0.1.0\n\n### Changed\n\n- x\n")
 
     def test_rejects_releases_out_of_order(self):
         with self.assertRaises(Invalid):
-            release_version.sections("# Changelog\n\n## 0.1.0\n\n## 0.2.0\n")
+            release_version.sections("# Changelog\n\n## Unreleased\n\n## 0.1.0\n\n## 0.2.0\n")
 
     def test_entries_require_a_category_in_their_own_section(self):
         for section in ("Unreleased", "0.2.0", "0.1.0"):
@@ -65,16 +65,20 @@ class Sections(unittest.TestCase):
                 self.assertIn(f"entry in `## {section}`", str(error.exception))
 
     def test_compares_versions_as_numbers(self):
-        titles = release_version.sections("# Changelog\n\n## 0.10.0\n\n## 0.9.0\n")
-        self.assertEqual([title for title, _ in titles], ["0.10.0", "0.9.0"])
+        titles = release_version.sections("# Changelog\n\n## Unreleased\n\n## 0.10.0\n\n## 0.9.0\n")
+        self.assertEqual([title for title, _ in titles], ["Unreleased", "0.10.0", "0.9.0"])
 
     def test_rejects_unreleased_after_a_release(self):
         with self.assertRaises(Invalid):
             release_version.sections("# Changelog\n\n## 0.1.0\n\n## Unreleased\n")
 
+    def test_rejects_a_changelog_without_sections(self):
+        with self.assertRaisesRegex(Invalid, "Unreleased"):
+            release_version.sections("# Changelog\n")
+
     def test_rejects_a_repeated_section(self):
         with self.assertRaises(Invalid):
-            release_version.sections("# Changelog\n\n## 0.1.0\n\n## 0.1.0\n")
+            release_version.sections("# Changelog\n\n## Unreleased\n\n## 0.1.0\n\n## 0.1.0\n")
 
 
 class Notes(unittest.TestCase):
@@ -91,6 +95,13 @@ class Notes(unittest.TestCase):
 
 
 class ReleaseVersion(unittest.TestCase):
+    def test_rejects_a_changelog_without_unreleased(self):
+        text = RELEASED.replace("## Unreleased\n", "")
+        with self.assertRaisesRegex(Invalid, "Unreleased"):
+            release_version.release_version(manifest(), text)
+        with self.assertRaisesRegex(Invalid, "Unreleased"):
+            release_version.notes("0.2.0", text)
+
     def test_rejects_an_indented_first_entry_without_a_category(self):
         text = "# Changelog\n\n## Unreleased\n\n## 0.2.0\n\n  - Missing category.\n"
         with self.assertRaisesRegex(Invalid, "must follow a change category heading"):
@@ -107,8 +118,12 @@ class ReleaseVersion(unittest.TestCase):
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(core="0.1.0"), RELEASED)
 
+    def test_rejects_a_release_without_a_version_section(self):
+        with self.assertRaisesRegex(Invalid, "newest release section"):
+            release_version.release_version(manifest(), "# Changelog\n\n## Unreleased\n")
+
     def test_rejects_a_section_without_entries(self):
-        text = "# Changelog\n\n## 0.2.0\n\n### Added\n"
+        text = "# Changelog\n\n## Unreleased\n\n## 0.2.0\n\n### Added\n"
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(), text)
 
