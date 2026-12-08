@@ -612,6 +612,12 @@ Release packaging reads the platform, integration and Protobuf archives in
 The release checker requires each changelog entry in a version or Unreleased
 section to follow a change category heading within that section.
 
+### Roc compiler selection for release bundles
+
+Release packaging resolves `ROC_BIN` before entering staging directories
+and uses that compiler for the platform, integration and Protobuf bundles.
+With no override it uses `roc` from `PATH`.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
