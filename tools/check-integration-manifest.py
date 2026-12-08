@@ -100,6 +100,7 @@ def computed_values(root, manifest):
     for integration in manifest["integrations"]:
         package_root = root / integration["package_root"]
         inputs = package_files(package_root)
+        unpacked_bytes = sum(path.stat().st_size for path in inputs)
         inputs.extend(root / name for name in integration["applications"])
         inputs.extend(root / name for name in integration["compatibility_files"])
         integrations[integration["name"]] = {
@@ -108,7 +109,7 @@ def computed_values(root, manifest):
                 inputs,
                 prefix=source_sha256,
             ),
-            "unpacked_bytes": sum(path.stat().st_size for path in package_files(package_root)),
+            "unpacked_bytes": unpacked_bytes,
         }
     return {
         "source_sha256": source_sha256,

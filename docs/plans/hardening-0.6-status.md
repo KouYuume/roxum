@@ -590,6 +590,12 @@ test exercises the retry before generating code from a schema.
 Manifest validation and refresh report the first source glob that matches no
 files. If validation fails, refresh exits before writing the manifest.
 
+### Integration package size and compatibility inputs
+
+The manifest checker enumerates each integration package once. It sums those
+files for the expanded size, then includes the application and verification
+inputs when computing the compatibility digest.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
