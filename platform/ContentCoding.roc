@@ -18,19 +18,22 @@ ContentCoding := [].{
 	## listed without `q=0`.
 	accepts : Str, Str -> Bool
 	accepts = |header, coding| {
-		items = Str.split_on(header, ",").map(
-			|item| {
-				parts = Str.split_on(Str.trim(item), ";")
-				name = lower(Str.trim(List.first(parts) ?? ""))
-				{ name, accepted: !List.any(List.drop_first(parts, 1), is_zero_quality) }
-			},
-		)
-		explicit = List.keep_if(items, |item| item.name == coding)
-		if List.is_empty(explicit) {
-			List.any(items, |item| item.name == "*" and item.accepted)
-		} else {
-			List.any(explicit, |item| item.accepted)
+		var $explicit_refusal = Bool.False
+		var $wildcard_accepted = Bool.False
+		for item in Str.split_on(header, ",") {
+			parts = Str.split_on(Str.trim(item), ";")
+			name = lower(Str.trim(List.first(parts) ?? ""))
+			if name == coding or name == "*" {
+				accepted = !List.any(List.drop_first(parts, 1), is_zero_quality)
+				if name == coding {
+					if accepted { return Bool.True }
+					$explicit_refusal = Bool.True
+				} else if accepted {
+					$wildcard_accepted = Bool.True
+				}
+			}
 		}
+		!$explicit_refusal and $wildcard_accepted
 	}
 }
 
@@ -77,3 +80,9 @@ expect !ContentCoding.accepts("*;q=1, GZip;q=0.000", "gzip")
 expect ContentCoding.accepts("*;q=0, gzip;q=0.001", "gzip")
 expect !ContentCoding.accepts("*;q=0", "gzip")
 expect ContentCoding.accepts("br;q=0, *;q=1", "gzip")
+
+# Any accepted occurrence counts within the explicit or wildcard entries.
+expect ContentCoding.accepts("gzip;q=0, gzip", "gzip")
+expect ContentCoding.accepts("gzip, gzip;q=0", "gzip")
+expect ContentCoding.accepts("*, *;q=0", "br")
+expect ContentCoding.accepts("*;q=0, *", "br")
