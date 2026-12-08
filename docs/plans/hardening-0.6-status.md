@@ -558,6 +558,12 @@ The compression layer and static file handler check explicit codings and
 wildcards without building a second list of matching entries. Tests cover
 both orders of repeated explicit and wildcard entries with differing weights.
 
+### Workflow checkout credentials
+
+CI, full checks and release builds disable credential persistence for both
+the project and pinned Roc source checkouts. Release publication authenticates
+separately through the publishing step’s `GH_TOKEN`.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

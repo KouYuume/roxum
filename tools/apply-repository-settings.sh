@@ -3,12 +3,38 @@
 # repository (docs/contributing.md). The maintainer runs it after the first
 # push of main and develop, and again after changing a ruleset or Actions policy. A ruleset
 # is matched by name: an existing one is replaced, a new one is created.
-#   tools/apply-repository-settings.sh <owner>/<repository>
+#   tools/apply-repository-settings.sh <owner>/<repository> [--event-policy-only]
 set -euo pipefail
 
-repo=${1:?usage: tools/apply-repository-settings.sh <owner>/<repository>}
+if [[ ! ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+$ ||
+      ${1##*/} == . || ${1##*/} == .. || $# -gt 2 ||
+      ( $# -eq 2 && $2 != --event-policy-only ) ]]; then
+    echo "usage: $0 <owner>/<repository> [--event-policy-only]" >&2
+    exit 2
+fi
+repo=$1
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
+
+# GitHub checks the event policy before evaluating the workflow's bot-only job.
+apply_event_policy() {
+    local file name endpoint id
+    file=.github/actions-policies/dependabot-auto-merge.json
+    name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$file")
+    endpoint="repos/$repo/actions/policies"
+    id=$(gh api --paginate "$endpoint" --jq ".policies[] | select(.source_type == \"Repository\" and .name == \"$name\") | .id")
+    if [[ -n "$id" ]]; then
+        gh api -X PUT "$endpoint/$id" --input "$file" >/dev/null
+    else
+        gh api -X POST "$endpoint" --input "$file" >/dev/null
+    fi
+    echo "Actions policy: $name"
+}
+
+if [[ ${2:-} == --event-policy-only ]]; then
+    apply_event_policy
+    exit 0
+fi
 
 # Merge commits only: a release merges develop into main as it is. Auto-merge
 # lets dependabot-auto-merge.yml reserve a merge until the required checks pass.
@@ -45,14 +71,4 @@ for file in .github/rulesets/*.json; do
     echo "ruleset: $name"
 done
 
-# GitHub checks the event policy before evaluating the workflow's bot-only job.
-file=.github/actions-policies/dependabot-auto-merge.json
-name=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$file")
-endpoint="repos/$repo/actions/policies"
-id=$(gh api --paginate "$endpoint" --jq ".policies[] | select(.source_type == \"Repository\" and .name == \"$name\") | .id")
-if [[ -n "$id" ]]; then
-    gh api -X PUT "$endpoint/$id" --input "$file" >/dev/null
-else
-    gh api -X POST "$endpoint" --input "$file" >/dev/null
-fi
-echo "Actions policy: $name"
+apply_event_policy
