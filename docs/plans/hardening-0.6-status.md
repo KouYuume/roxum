@@ -632,6 +632,8 @@ size from the same open descriptor for the tar header.
 
 Manifest checks, digest refreshes and release packaging require each
 integration size limit to be a positive integer before comparing byte counts.
+The release packager removes a newly created integration bundle if it exceeds
+the limit. Release tests exercise both invalid limits and the exact byte boundary.
 
 ## Remaining coverage
 
