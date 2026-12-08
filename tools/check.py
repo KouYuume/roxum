@@ -270,9 +270,14 @@ def run_job(name, argv, env=None, built=None):
     with open(log, "w") as output:
         output.write(f"$ {' '.join(argv)}\n")
         output.flush()
-        result = subprocess.run(argv, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
-                                env={**os.environ, **(env or {})})
-    ok = result.returncode == 0 if built is None else built.exists()
+        try:
+            result = subprocess.run(argv, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
+                                    env={**os.environ, **(env or {})})
+        except OSError as error:
+            print(f"Could not run {argv[0]}: {error}", file=output)
+            ok = False
+        else:
+            ok = result.returncode == 0 if built is None else built.exists()
     REPORT.add(name, time.monotonic() - started, ok)
     return ok
 
@@ -308,23 +313,22 @@ def build_app(test, app, allocator, opt, target):
     path.parent.mkdir(parents=True, exist_ok=True)
     argv = [ROC, "build", "--no-cache", f"--opt={opt}", f"--target={target}", f"--output={path}", test.apps[app]]
     name = f"build/{test.name}/{app}-{allocator}-{opt}"
-    return run_job(name, argv, built=path if app in test.tolerate_build_status else None)
+    run_job(name, argv, built=path if app in test.tolerate_build_status else None)
 
 
 def build_all(tests, target, jobs):
     """Builds every app of `tests` against each host in turn."""
-    ok = True
     allocators = [allocator for allocator in BOTH if any(allocator in test.allocators for test in tests)]
     for allocator in allocators:
         install_host(allocator)
         builds = [(test, app, allocator, opt) for test in tests if allocator in test.allocators
                   for app in test.apps for opt in test.opts]
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            results = list(pool.map(lambda item: build_app(*item, target), builds))
-        ok = ok and all(results)
+            futures = [pool.submit(build_app, *item, target) for item in builds]
+            for future in futures:
+                future.result()
     if allocators and allocators[-1] != "arena":
         install_host("arena")
-    return ok
 
 
 def variants(test):
@@ -336,12 +340,13 @@ def verify(test, allocator, opt):
     out.mkdir(parents=True, exist_ok=True)
     argv = [substitute(part, test, allocator, opt) for part in test.verify]
     env = {key: substitute(value, test, allocator, opt) for key, value in test.env.items()}
-    return run_job(f"{test.name}/{allocator}-{opt}", argv, env)
+    run_job(f"{test.name}/{allocator}-{opt}", argv, env)
 
 
 def run_lane(jobs_list):
-    """Runs (name, argv, env) jobs one after another; True when all passed."""
-    return all([run_job(*job) for job in jobs_list])
+    """Run each job in order; run_job records each outcome."""
+    for job in jobs_list:
+        run_job(*job)
 
 
 def main():
@@ -376,10 +381,9 @@ def main():
     # Only a full run on a committed tree is recorded for the pre-push hook
     # (tools/verify_local_check.py).
     tree = committed_tree() if not arguments.only and os.environ.get("ROC_SRC") else None
-    ok = True
     if not arguments.only and os.environ.get("ROC_SRC"):
-        ok = run_lane([("toolchain", ["tools/check-roc-toolchain.sh"], None),
-                       ("glue", ["tools/regen-glue.sh", "--check"], None)]) and ok
+        run_lane([("toolchain", ["tools/check-roc-toolchain.sh"], None),
+                  ("glue", ["tools/regen-glue.sh", "--check"], None)])
 
     # Beside the builds and the parallel verifies: the shared-cache lane and
     # the Zig lane. Both end before the timing tests, which need a quiet
@@ -397,24 +401,27 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as lanes:
         cache_result = lanes.submit(run_lane, cache_lane)
         zig_result = lanes.submit(run_lane, zig_lane)
-        ok = build_all(tests, target, arguments.jobs) and ok
+        build_all(tests, target, arguments.jobs)
         quiet = [(test, allocator, opt) for test in tests if not test.timing for allocator, opt in variants(test)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.jobs) as pool:
-            command_results = [pool.submit(run_job, *job) for job in pool_commands]
-            results = list(pool.map(lambda item: verify(*item), quiet))
-            ok = all(results) and all(future.result() for future in command_results) and ok
-        ok = cache_result.result() and ok
-        ok = zig_result.result() and ok
+            futures = [pool.submit(run_job, *job) for job in pool_commands]
+            futures.extend(pool.submit(verify, *item) for item in quiet)
+            for future in futures:
+                future.result()
+        cache_result.result()
+        zig_result.result()
 
     timed = [(test, allocator, opt) for test in tests if test.timing and not test.alone for allocator, opt in variants(test)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.timing_jobs) as pool:
-        ok = all(list(pool.map(lambda item: verify(*item), timed))) and ok
+        futures = [pool.submit(verify, *item) for item in timed]
+        for future in futures:
+            future.result()
     for test in tests:
         if test.alone:
             for allocator, opt in variants(test):
-                ok = verify(test, allocator, opt) and ok
+                verify(test, allocator, opt)
     if not arguments.only or arguments.only == "test-e2e":
-        ok = run_job("test-e2e/readiness", ["python3", "tests/e2e/supervisor_readiness_test.py", shutil.which("zig") or "zig"]) and ok
+        run_job("test-e2e/readiness", ["python3", "tests/e2e/supervisor_readiness_test.py", shutil.which("zig") or "zig"])
 
     rows = sorted(REPORT.rows, key=lambda row: -row[1])
     print(f"\n{len(rows)} jobs in {time.monotonic() - started:.0f}s; the slowest:")
