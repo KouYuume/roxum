@@ -585,6 +585,11 @@ The installer ignores the caller’s Python module search path when checking
 for pip, bootstrapping it and installing the pinned dependency. The package
 test exercises the retry before generating code from a schema.
 
+### Platform source coverage in the compatibility manifest
+
+Manifest validation and refresh report the first source glob that matches no
+files. If validation fails, refresh exits before writing the manifest.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
