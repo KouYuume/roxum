@@ -607,6 +607,11 @@ the release test suite includes each listed application.
 Release packaging reads the platform, integration and Protobuf archives in
 64 KiB chunks when computing their SHA-256 checksums for the release manifests.
 
+### Changelog entry categories
+
+The release checker requires each changelog entry in a version or Unreleased
+section to follow a change category heading within that section.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

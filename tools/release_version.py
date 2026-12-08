@@ -39,18 +39,23 @@ def sections(text):
     if not lines or lines[0] != "# Changelog":
         raise Invalid("CHANGELOG.md must start with `# Changelog`")
     found = []
+    has_kind = False
     for line in lines[1:]:
         if line.startswith("## "):
             found.append((line[3:].strip(), []))
+            has_kind = False
         elif line.startswith("### "):
             if not found:
                 raise Invalid(f"`{line}` comes before any `## ` section")
             if line[4:].strip() not in KINDS:
                 raise Invalid(f"`{line}` in {found[-1][0]}: use one of " + ", ".join(f"`### {kind}`" for kind in KINDS))
+            has_kind = True
             found[-1][1].append(line)
         elif line.startswith("#"):
             raise Invalid(f"unexpected heading `{line}`")
         elif found:
+            if not has_kind and line.lstrip().startswith("- "):
+                raise Invalid(f"entry in `## {found[-1][0]}` must follow a change category heading")
             found[-1][1].append(line)
     titles = [title for title, _ in found]
     for title in titles:
