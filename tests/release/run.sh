@@ -71,6 +71,7 @@ chmod +x "$task_tmp/bin/roc"
 # link/.. reaches selected/. Removing it lexically would invoke bin/roc.
 ROC_BIN="./$relative_tmp/bin/link/../roc" PATH="$task_tmp/bin:$PATH" zig build release -Drelease-url="http://127.0.0.1:$port"
 python3 tests/release/verify_metadata.py
+python3 tests/release/test_integration_size_limits.py
 bundle=$(python3 -c 'import json; print(json.load(open("zig-out/release/release.json"))["platform"]["file"])')
 set_header_url=$(python3 -c 'import json; print(next(item["url"] for item in json.load(open("zig-out/release/release.json"))["integrations"] if item["name"] == "roxum-set-header"))')
 

@@ -112,6 +112,26 @@ def warm_cache(staging, platform, roc):
     return environment
 
 
+def build_integration_bundle(integration, package_root, staging, output, platform_url, roc, environment):
+    name = integration["name"]
+    try:
+        limit = unpacked_size_limit(integration)
+    except ValueError as error:
+        fail(str(error))
+    directory = staging / name
+    shutil.copytree(package_root.parent, directory, ignore=shutil.ignore_patterns("*.md"))
+    main_file = directory / "main.roc"
+    text = main_file.read_text()
+    if text.count(LOCAL_PLATFORM) != 1:
+        fail(f"{name}: its package header does not name the platform as {LOCAL_PLATFORM}")
+    main_file.write_text(text.replace(LOCAL_PLATFORM, f'pf: platform "{platform_url}"'))
+    file_name, size = bundle(directory, output, roc, environment)
+    if size > limit:
+        (output / file_name).unlink()
+        fail(f"{name}: the bundle is {size} bytes uncompressed, over {limit}")
+    return file_name, size
+
+
 def main():
     if len(sys.argv) != 2:
         fail("usage: tools/release-integrations.py <release URL>")
@@ -136,23 +156,10 @@ def main():
             # Only the official integrations under integrations/ are released.
             if not package_root.is_relative_to(ROOT / "integrations"):
                 continue
-            name = integration["name"]
-            try:
-                limit = unpacked_size_limit(integration)
-            except ValueError as error:
-                fail(str(error))
-            directory = Path(staging) / name
-            shutil.copytree(package_root.parent, directory, ignore=shutil.ignore_patterns("*.md"))
-            main_file = directory / "main.roc"
-            text = main_file.read_text()
-            if text.count(LOCAL_PLATFORM) != 1:
-                fail(f"{name}: its package header does not name the platform as {LOCAL_PLATFORM}")
-            main_file.write_text(text.replace(LOCAL_PLATFORM, f'pf: platform "{platform_url}"'))
-            file_name, size = bundle(directory, OUTPUT, roc, environment)
-            if size > limit:
-                fail(f"{name}: the bundle is {size} bytes uncompressed, over {limit}")
+            file_name, size = build_integration_bundle(integration, package_root, Path(staging), OUTPUT,
+                                                       platform_url, roc, environment)
             integrations.append({
-                "name": name,
+                "name": integration["name"],
                 "version": integration["version"],
                 "platform_versions": integration["platform_versions"],
                 "file": file_name,
