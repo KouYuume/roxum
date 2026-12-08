@@ -577,6 +577,14 @@ The code generator installer writes and marks the verified compiler executable
 before replacing the installed path. Readers already using the previous binary
 keep that file, and an interrupted write leaves the installed binary intact.
 
+### Retrying code generator setup
+
+If virtual environment creation leaves the interpreter in place without pip,
+rerunning the distributed installer bootstraps pip using that interpreter.
+The installer ignores the caller’s Python module search path when checking
+for pip, bootstrapping it and installing the pinned dependency. The package
+test exercises the retry before generating code from a schema.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |
