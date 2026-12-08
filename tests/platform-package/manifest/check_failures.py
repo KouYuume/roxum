@@ -55,6 +55,20 @@ def main():
         lambda data: data["core"].update(source_globs=[]),
         "platform source globs matched no files",
     )
+    integration = BASE["integrations"][0]
+    expected = f"{integration['name']}: applications must be a nonempty list"
+    for refresh in (False, True):
+        expect_failure(
+            "integration without an E2E application",
+            lambda data: data["integrations"][0].update(applications=[]),
+            expected,
+            refresh=refresh,
+        )
+    expect_failure(
+        "application paths supplied as object keys",
+        lambda data: data["integrations"][0].update(applications=dict.fromkeys(integration["applications"])),
+        expected,
+    )
     # Use the next caret boundary so a release bump cannot turn a negative
     # fixture into a compatible version (docs/design/versioning.md).
     major, minor = map(int, BASE["integrations"][0]["platform_versions"][1:].split("."))
