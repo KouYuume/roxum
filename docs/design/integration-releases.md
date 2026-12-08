@@ -6,6 +6,9 @@ During development, `artifact.kind` is `local`, `location` names the repository 
 
 Each integration entry records its version, package root, supported `platform_versions`, validated platform digest, one or more positive E2E applications, verification script, compatibility digest, and maximum expanded package size. The compatibility digest includes package and E2E inputs.
 
+Set `max_unpacked_bytes` to a positive integer. Both the manifest checker
+and release packager accept a package whose expanded size equals the limit.
+
 After changing relevant sources, run:
 
 ```sh

@@ -12,9 +12,7 @@ CHECKER = ROOT / "tools/check-integration-manifest.py"
 BASE = json.loads((ROOT / "integrations/compatibility.json").read_text())
 
 
-def expect_failure(name, mutate, expected, *, refresh=False):
-    manifest = copy.deepcopy(BASE)
-    mutate(manifest)
+def run_manifest(manifest, *, refresh=False):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as stream:
         json.dump(manifest, stream)
         stream.flush()
@@ -28,8 +26,15 @@ def expect_failure(name, mutate, expected, *, refresh=False):
             capture_output=True,
             text=True,
         )
-        if refresh and Path(stream.name).read_bytes() != original:
-            raise RuntimeError(f"{name}: failed refresh changed the manifest")
+        if refresh and result.returncode and Path(stream.name).read_bytes() != original:
+            raise RuntimeError("failed refresh changed the manifest")
+    return result
+
+
+def expect_failure(name, mutate, expected, *, refresh=False):
+    manifest = copy.deepcopy(BASE)
+    mutate(manifest)
+    result = run_manifest(manifest, refresh=refresh)
     if result.returncode == 0:
         raise RuntimeError(f"{name}: expected failure")
     if expected not in result.stderr:
@@ -117,11 +122,28 @@ def main():
         ),
         "application platform mismatch",
     )
+    for limit in (-1, 0, True, 65536.5, "65536", None):
+        expect_failure(
+            f"invalid expanded size limit {limit!r}",
+            lambda data: data["integrations"][0].update(max_unpacked_bytes=limit),
+            "max_unpacked_bytes must be a positive integer",
+            refresh=True,
+        )
+    fixture = "tests/platform-package/integration/main.roc"
+    package = (ROOT / fixture).parent
+    size = sum(path.stat().st_size for path in package.glob("*.roc"))
+    index = next(i for i, entry in enumerate(BASE["integrations"]) if entry["package_root"] == fixture)
     expect_failure(
-        "expanded size limit",
-        lambda data: data["integrations"][0].update(max_unpacked_bytes=1),
+        "expanded size one byte over the limit",
+        lambda data: data["integrations"][index].update(max_unpacked_bytes=size - 1),
         "exceeds unpacked size limit",
     )
+    for limit in (size, size + 1):
+        manifest = copy.deepcopy(BASE)
+        manifest["integrations"][index]["max_unpacked_bytes"] = limit
+        result = run_manifest(manifest)
+        if result.returncode:
+            raise RuntimeError(f"expanded size {size} with limit {limit}: {result.stderr}")
     print("M9P-3 manifest failure matrix: PASS")
 
 
