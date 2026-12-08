@@ -111,6 +111,16 @@ def verify():
                 # Real installation from only shipped files, with a fresh tool
                 # directory. The launcher must not reference the source checkout.
                 run([sys.executable, 'tools/protoc-gen-roc/setup.py'], extracted)
+                # An interrupted venv bootstrap may leave Python installed without pip.
+                private_env = extracted / 'zig-out/protobuf-codegen/venv'
+                previous_env = temporary / 'previous-venv'
+                private_env.rename(previous_env)
+                run([sys.executable, '-m', 'venv', '--without-pip', private_env], extracted)
+                # The caller can expose pip and protobuf from another environment.
+                previous_packages = next(previous_env.glob('lib/python*/site-packages'))
+                run([sys.executable, 'tools/protoc-gen-roc/setup.py'], extracted,
+                    env={**os.environ, 'PYTHONPATH': str(previous_packages)})
+                run([private_env / 'bin/python', '-I', '-c', 'import pip, google.protobuf'], extracted)
                 (extracted / 'sample.proto').write_text('''syntax = "proto3";
 message Sample {
   uint32 value = 1;

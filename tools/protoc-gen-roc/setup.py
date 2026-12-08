@@ -46,7 +46,9 @@ def main():
     python = DEST / 'venv/bin/python'
     if not python.exists():
         venv.create(DEST / 'venv', with_pip=True)
-    subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check',
+    elif subprocess.run([str(python), '-I', '-c', 'import pip'], stderr=subprocess.DEVNULL).returncode:
+        subprocess.run([str(python), '-I', '-m', 'ensurepip', '--default-pip'], check=True)
+    subprocess.run([str(python), '-I', '-m', 'pip', 'install', '--disable-pip-version-check',
                     '--require-hashes', '--only-binary=:all:', '-r',
                     str(ROOT / 'tools/protoc-gen-roc/requirements.txt')], check=True)
     subprocess.run([str(binary), '--version'], check=True)
