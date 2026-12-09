@@ -40,10 +40,12 @@ def fail(message):
 
 
 def files_for_globs(root, patterns):
-    if not patterns:
-        fail("platform source globs matched no files")
+    if not isinstance(patterns, list) or not patterns:
+        fail("core.source_globs must be a nonempty list of glob patterns")
     files = set()
     for pattern in patterns:
+        if not isinstance(pattern, str) or not pattern:
+            fail("each core.source_globs pattern must be a nonempty string")
         matches = [path for path in root.glob(pattern) if path.is_file()]
         if not matches:
             fail(f"platform source glob matched no files: {pattern!r}")
