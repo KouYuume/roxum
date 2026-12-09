@@ -664,6 +664,12 @@ before reading package paths or computing compatibility digests.
 The checker reads each input in 64 KiB chunks when computing platform
 and integration digests. Existing compatibility locks retain their values.
 
+### Test server readiness deadline
+
+The shared port reader applies one timeout to the full startup line, including
+a partial line from a stalled server. Later stdout lines remain available to
+the test. The layered application and CRUD checks use the same reader.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

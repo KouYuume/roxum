@@ -9,18 +9,27 @@ import sys
 import select
 import signal
 import subprocess
+import time
 
 PORT_TIMEOUT_SECONDS = 30
 STOP_TIMEOUT_SECONDS = 6
 
 
 def read_port(process, timeout=PORT_TIMEOUT_SECONDS):
-    """Returns the port the server printed, or raises when it prints nothing
-    within `timeout` seconds or exits first."""
-    ready, _, _ = select.select([process.stdout], [], [], timeout)
-    if not ready:
-        raise RuntimeError(f"server printed no port within {timeout} s")
-    line = process.stdout.readline().strip()
+    """Read the initial port line from the server's stdout pipe within one deadline."""
+    deadline = time.monotonic() + timeout
+    fd = process.stdout.fileno()
+    line = bytearray()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise RuntimeError(f"server printed no port within {timeout} s")
+        # Leave any output after the port line available to the caller.
+        byte = os.read(fd, 1)
+        if not byte or byte == b"\n":
+            break
+        line.extend(byte)
+    line = line.strip()
     if not line:
         raise RuntimeError(f"server exited before printing a port (status {process.poll()})")
     return int(line)
