@@ -352,6 +352,11 @@ artifact. A separate job downloads it from the same run and creates the
 release at the triggering commit. Only that job grants `contents: write`;
 it runs without a source checkout.
 
+### gRPC test proxy archive
+
+The nginx test proxy build extracts the same bytes it checked against the
+pinned SHA-256 digest on both cache hits and downloads.
+
 ### Protobuf compiler archive
 
 The Protobuf generator setup ships in the source distribution and is also
