@@ -15,21 +15,24 @@ PORT_TIMEOUT_SECONDS = 30
 STOP_TIMEOUT_SECONDS = 6
 
 
-def read_port(process, timeout=PORT_TIMEOUT_SECONDS):
-    """Read the initial port line from the server's stdout pipe within one deadline."""
+def read_stdout_line(process, timeout, description):
+    """Read one raw stdout line before its deadline, without buffering later output."""
     deadline = time.monotonic() + timeout
     fd = process.stdout.fileno()
     line = bytearray()
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise RuntimeError(f"server printed no port within {timeout} s")
-        # Leave any output after the port line available to the caller.
+            raise RuntimeError(f"server printed no {description} within {timeout} s")
         byte = os.read(fd, 1)
         if not byte or byte == b"\n":
-            break
+            return bytes(line)
         line.extend(byte)
-    line = line.strip()
+
+
+def read_port(process, timeout=PORT_TIMEOUT_SECONDS):
+    """Read the initial port line from the server's stdout pipe within one deadline."""
+    line = read_stdout_line(process, timeout, "port").strip()
     if not line:
         raise RuntimeError(f"server exited before printing a port (status {process.poll()})")
     return int(line)
