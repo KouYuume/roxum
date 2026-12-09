@@ -1,7 +1,6 @@
 """Independent gRPC client against fixed Roc message envelopes and trailers."""
 import json
 import pathlib
-import select
 import subprocess
 import sys
 import tempfile
@@ -9,7 +8,7 @@ import tempfile
 import grpc
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import stop
+from roxum_process import read_stdout_line, stop
 
 
 # Protobuf field 1, wire type 2, five UTF-8 bytes. gRPC supplies the envelope.
@@ -27,8 +26,7 @@ def verify(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
+                endpoint = read_stdout_line(process, 30, "endpoint").decode(process.stdout.encoding).strip()
                 if unix:
                     assert endpoint == 'unix:' + path, endpoint
                     target = endpoint

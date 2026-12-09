@@ -3,7 +3,6 @@ import base64
 import json
 import pathlib
 import random
-import select
 import socket
 import struct
 import subprocess
@@ -17,7 +16,7 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, TrailersReceived, StreamEnded, StreamReset, ConnectionTerminated
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import stop
+from roxum_process import read_stdout_line, stop
 
 
 def verify(executable, unix):
@@ -30,8 +29,7 @@ def verify(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
+                endpoint = read_stdout_line(process, 30, "endpoint").decode(process.stdout.encoding).strip()
                 target = endpoint if unix else f'127.0.0.1:{int(endpoint)}'
                 with grpc.insecure_channel(target, options=(('grpc.enable_retries', 0),)) as channel:
                     grpc.channel_ready_future(channel).result(timeout=10)
