@@ -640,6 +640,11 @@ the limit. Release tests exercise both invalid limits and the exact byte boundar
 Manifest validation and refresh reject two integration names that resolve to
 the same package root. The diagnostic identifies both entries.
 
+### Integration manifest schema
+
+Validation and refresh require a JSON object with integer schema version 2
+before reading package paths or computing compatibility digests.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

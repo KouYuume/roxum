@@ -34,6 +34,10 @@ def run_manifest(manifest, *, refresh=False):
 def expect_failure(name, mutate, expected, *, refresh=False):
     manifest = copy.deepcopy(BASE)
     mutate(manifest)
+    expect_invalid(name, manifest, expected, refresh=refresh)
+
+
+def expect_invalid(name, manifest, expected, *, refresh):
     result = run_manifest(manifest, refresh=refresh)
     if result.returncode == 0:
         raise RuntimeError(f"{name}: expected failure")
@@ -42,6 +46,15 @@ def expect_failure(name, mutate, expected, *, refresh=False):
 
 
 def main():
+    for refresh in (False, True):
+        for version in (1, 3, 2.0, "2"):
+            expect_invalid(
+                f"unsupported schema {version!r}", {"schema_version": version},
+                "unsupported integration manifest schema", refresh=refresh,
+            )
+        expect_invalid("missing schema", {}, "unsupported integration manifest schema", refresh=refresh)
+        expect_invalid("array manifest", [], "integration manifest must be an object", refresh=refresh)
+
     official = next(entry for entry in BASE["integrations"] if entry["package_root"].startswith("integrations/"))
     alias = official["name"] + "-alias"
     package_root = Path(official["package_root"])

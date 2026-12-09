@@ -144,8 +144,6 @@ def refresh(manifest, computed):
 
 
 def validate(root, manifest, computed):
-    if manifest.get("schema_version") != 2:
-        fail("unsupported integration manifest schema")
     core = manifest["core"]
     core_version = parse_version(core["version"], "core")
     platform_root = (root / core["platform_root"]).resolve()
@@ -226,6 +224,11 @@ def main():
     manifest_path = args.manifest if args.manifest.is_absolute() else root / args.manifest
     try:
         manifest = json.loads(manifest_path.read_text())
+        if not isinstance(manifest, dict):
+            fail("integration manifest must be an object")
+        version = manifest.get("schema_version")
+        if type(version) is not int or version != 2:
+            fail("unsupported integration manifest schema: expected integer 2")
         computed = computed_values(root, manifest)
         if args.refresh:
             refresh(manifest, computed)
