@@ -3,14 +3,13 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import select
 import socket
 import ssl
 import subprocess
 
 import grpc
 
-from roxum_process import read_port, stop
+from roxum_process import read_port, read_stdout_line, stop
 import proxy
 
 
@@ -65,8 +64,7 @@ def listener(executable, directory, errors, unix, mode, backend):
         stack.callback(process.stdout.close)
         stack.callback(stop, process)
         if unix:
-            assert select.select([process.stdout], [], [], 30)[0], 'startup timeout'
-            target = process.stdout.readline().strip()
+            target = read_stdout_line(process, 30, "endpoint").decode(process.stdout.encoding).strip()
             assert target == 'unix:' + path, target
             address = path
         else:

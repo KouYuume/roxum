@@ -8,7 +8,6 @@ from h2.connection import H2Connection
 from h2.events import StreamReset, StreamEnded, DataReceived, TrailersReceived, ResponseReceived
 import json
 import pathlib
-import select
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ import grpc
 import service_pb2_grpc
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import stop
+from roxum_process import read_stdout_line, stop
 import proxy
 
 
@@ -33,8 +32,7 @@ def verify(executable, unix, proxied=False):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
+                endpoint = read_stdout_line(process, 30, "endpoint").decode(process.stdout.encoding).strip()
                 target = endpoint if unix else f'127.0.0.1:{int(endpoint)}'
                 address = path if unix else ('127.0.0.1', int(endpoint))
                 tls_context = None
