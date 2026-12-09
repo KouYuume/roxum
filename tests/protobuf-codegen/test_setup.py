@@ -22,15 +22,40 @@ class ArchiveIntegrity(unittest.TestCase):
         self.dest = Path(directory.name)
         self.archive = self.dest / 'protoc-33.5-test.zip'
         self.binary = self.dest / 'bin/protoc'
+        dest_patch = patch.object(setup, 'DEST', self.dest)
+        dest_patch.start()
+        self.addCleanup(dest_patch.stop)
+        self.data = self.pinned_archive(b'test compiler')
+
+    def pinned_archive(self, compiler):
         buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, 'w') as source:
-            source.writestr('bin/protoc', b'test compiler')
-        self.data = buffer.getvalue()
-        pin = ('test', hashlib.sha256(self.data).hexdigest())
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as source:
+            source.writestr('bin/protoc', compiler)
+        data = buffer.getvalue()
+        pin = ('test', hashlib.sha256(data).hexdigest())
         target = (platform.system(), platform.machine())
-        for p in (patch.object(setup, 'DEST', self.dest), patch.dict(setup.ARCHIVES, {target: pin})):
-            p.start()
-            self.addCleanup(p.stop)
+        pin_patch = patch.dict(setup.ARCHIVES, {target: pin})
+        pin_patch.start()
+        self.addCleanup(pin_patch.stop)
+        return data
+
+    def test_extracts_compiler_with_bounded_reads(self):
+        limit = 64 * 1024
+        original_read = zipfile.ZipExtFile.read
+
+        def bounded_read(member, size=-1):
+            self.assertGreater(size, 0)
+            self.assertLessEqual(size, limit)
+            return original_read(member, size)
+
+        for size in (limit - 1, limit, limit + 1):
+            with self.subTest(size=size):
+                compiler = (bytes(range(256)) * (size // 256 + 1))[:size]
+                self.archive.write_bytes(self.pinned_archive(compiler))
+                with patch.object(zipfile.ZipExtFile, 'read', bounded_read), \
+                        patch.object(setup.venv, 'create'), patch.object(setup.subprocess, 'run'):
+                    setup.main()
+                self.assertEqual(self.binary.read_bytes(), compiler)
 
     def test_extracts_verified_bytes_after_cache_eviction(self):
         self.archive.write_bytes(self.data)
@@ -64,12 +89,11 @@ class ArchiveIntegrity(unittest.TestCase):
         self.binary.parent.mkdir()
         self.binary.write_bytes(b'previous compiler')
 
-        def partial_write(path, data):
-            with path.open('wb') as output:
-                output.write(data[:1])
+        def partial_write(source, output, length):
+            output.write(source.read(1))
             raise OSError('write interrupted')
 
-        with patch.object(Path, 'write_bytes', partial_write), self.assertRaisesRegex(OSError, 'write interrupted'):
+        with patch.object(setup.shutil, 'copyfileobj', partial_write), self.assertRaisesRegex(OSError, 'write interrupted'):
             setup.main()
         self.assertEqual(self.binary.read_bytes(), b'previous compiler')
         self.assertEqual(list(self.binary.parent.iterdir()), [self.binary])
