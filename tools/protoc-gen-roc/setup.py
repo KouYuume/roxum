@@ -3,6 +3,7 @@ import hashlib
 import io
 import pathlib
 import platform
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -40,7 +41,8 @@ def main():
         binary.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=binary.parent) as staging:
             candidate = pathlib.Path(staging) / 'protoc'
-            candidate.write_bytes(source.read('bin/protoc'))
+            with source.open('bin/protoc') as compiler, candidate.open('wb') as output:
+                shutil.copyfileobj(compiler, output, length=64 * 1024)
             candidate.chmod(0o755)
             candidate.replace(binary)
     python = DEST / 'venv/bin/python'

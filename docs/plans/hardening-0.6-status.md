@@ -576,6 +576,7 @@ outcomes to determine whether the checks passed.
 The code generator installer writes and marks the verified compiler executable
 before replacing the installed path. Readers already using the previous binary
 keep that file, and an interrupted write leaves the installed binary intact.
+The installer copies the executable from the verified ZIP in 64 KiB chunks.
 
 ### Retrying code generator setup
 
