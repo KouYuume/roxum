@@ -2,6 +2,7 @@
 """Build the isolated HTTP/2 spike with the repository's pinned Zig compiler."""
 import argparse
 import hashlib
+import io
 from pathlib import Path
 import re
 import subprocess
@@ -15,6 +16,36 @@ SHA256 = 'c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116'
 URL = f'https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz'
 
 
+def verified_archive(archive):
+    try:
+        data = archive.read_bytes()
+    except FileNotFoundError:
+        data = None
+    if data is not None and hashlib.sha256(data).hexdigest() == SHA256:
+        return data
+    with urllib.request.urlopen(URL, timeout=60) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != SHA256:
+        raise SystemExit('nghttp2 archive digest mismatch')
+    archive.write_bytes(data)
+    return data
+
+
+def prepare_source(out):
+    archive = out / f'nghttp2-{VERSION}.tar.xz'
+    data = verified_archive(archive)
+    source = out / f'nghttp2-{VERSION}'
+    if not source.exists():
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as tar:
+            for member in tar.getmembers():
+                if not (out / member.name).resolve().is_relative_to(out.resolve()):
+                    raise SystemExit('unexpected archive path')
+                if not (member.isfile() or member.isdir()):
+                    raise SystemExit('unexpected archive link')
+            tar.extractall(out)
+    return source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', help='Zig target triple; omit to execute natively')
@@ -23,20 +54,7 @@ def main():
         raise SystemExit('use pinned Zig 0.17.1')
     out = ROOT / 'zig-out/http2-spike'
     out.mkdir(parents=True, exist_ok=True)
-    archive = out / f'nghttp2-{VERSION}.tar.xz'
-    if not archive.exists():
-        archive.write_bytes(urllib.request.urlopen(URL, timeout=60).read())
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
-        raise SystemExit('nghttp2 archive digest mismatch')
-    source = out / f'nghttp2-{VERSION}'
-    if not source.exists():
-        with tarfile.open(archive) as tar:
-            for member in tar.getmembers():
-                if not (out / member.name).resolve().is_relative_to(out.resolve()):
-                    raise SystemExit('unexpected archive path')
-                if not (member.isfile() or member.isdir()):
-                    raise SystemExit('unexpected archive link')
-            tar.extractall(out)
+    source = prepare_source(out)
     lib = source / 'lib'
     include = lib / 'includes'
     template = (include / 'nghttp2/nghttp2ver.h.in').read_text()

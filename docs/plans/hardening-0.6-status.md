@@ -352,6 +352,11 @@ artifact. A separate job downloads it from the same run and creates the
 release at the triggering commit. Only that job grants `contents: write`;
 it runs without a source checkout.
 
+### HTTP/2 transport spike archive
+
+The spike build retries a stale nghttp2 archive, checks downloaded bytes
+before caching them, and uses the verified bytes for source extraction.
+
 ### gRPC test proxy archive
 
 The nginx test proxy build extracts the same bytes it checked against the

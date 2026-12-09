@@ -16,6 +16,8 @@ zig-out/http2-spike/venv/bin/python -m pip install --require-hashes --only-binar
 zig-out/http2-spike/venv/bin/python tools/http2-spike/verify.py zig-out/http2-spike/server-native
 ```
 
+Run `python3 tools/http2-spike/test_build.py` for the offline archive cache checks.
+
 The build verifies the nghttp2 1.71.0 release archive SHA-256, compiles only its
 26 library C sources, and generates C bindings with `zig translate-c`. It does
 not need CMake, a system nghttp2 installation, TLS libraries, or a Roc rebuild.
