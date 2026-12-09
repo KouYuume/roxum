@@ -3,7 +3,8 @@
 import argparse
 import os
 from collections import defaultdict
-import select
+from pathlib import Path
+import sys
 import socket
 import subprocess
 import struct
@@ -18,12 +19,15 @@ from h2.errors import ErrorCodes
 from hyperframe.frame import HeadersFrame
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from roxum_process import read_port, read_stdout_line  # noqa: E402
+
+
 def verify(executable):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     sock = None
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        port = int(process.stdout.readline())
+        port = read_port(process, timeout=5)
         sock = socket.create_connection(('127.0.0.1', port), timeout=5)
         conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
         conn.initiate_connection()
@@ -204,8 +208,7 @@ def verify_header_budget(executable):
                                stderr=subprocess.PIPE, text=True,
                                env=dict(os.environ, ROXUM_TEST_HTTP2_INPUT_BUDGET='0'))
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        with socket.create_connection(('127.0.0.1', int(process.stdout.readline())), timeout=5) as sock:
+        with socket.create_connection(('127.0.0.1', read_port(process, timeout=5)), timeout=5) as sock:
             conn = H2Connection(config=H2Configuration(client_side=True))
             conn.initiate_connection()
             # Sequential attempts also prove rejected lease slots are reusable.
@@ -247,8 +250,7 @@ def verify_input_budget(executable):
                                stderr=subprocess.PIPE, text=True, env=env)
     sock = None
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        sock = socket.create_connection(('127.0.0.1', int(process.stdout.readline())), timeout=5)
+        sock = socket.create_connection(('127.0.0.1', read_port(process, timeout=5)), timeout=5)
         conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
         conn.initiate_connection()
         bodies, ended, reset = defaultdict(bytes), set(), set()
@@ -320,8 +322,7 @@ def verify_admission(executable, count):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     sock = None
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        sock = socket.create_connection(('127.0.0.1', int(process.stdout.readline())), timeout=5)
+        sock = socket.create_connection(('127.0.0.1', read_port(process, timeout=5)), timeout=5)
         conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
         conn.initiate_connection()
         sock.sendall(conn.data_to_send())
@@ -414,8 +415,7 @@ def verify_connections(executable, disconnect=False):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     sockets = []
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        port = int(process.stdout.readline())
+        port = read_port(process, timeout=5)
         slow = socket.socket()
         sockets.append(slow)
         slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
@@ -433,8 +433,7 @@ def verify_connections(executable, disconnect=False):
             conn.send_headers(stream, headers)
             conn.send_data(stream, payload, end_stream=True)
         slow.sendall(conn.data_to_send())
-        assert select.select([process.stdout], [], [], 5)[0], 'server never blocked on socket output'
-        assert process.stdout.readline().strip() == 'blocked=1'
+        assert read_stdout_line(process, 5, "blocked marker").strip() == b"blocked=1"
 
         fast = socket.create_connection(('127.0.0.1', port), timeout=5)
         sockets.append(fast)
@@ -530,8 +529,7 @@ def verify_connections(executable, disconnect=False):
 def verify_trailers(executable):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        assert select.select([process.stdout], [], [], 5)[0]
-        port = int(process.stdout.readline())
+        port = read_port(process, timeout=5)
         with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
             conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
             conn.initiate_connection()
@@ -576,8 +574,7 @@ def verify_metadata_admission(executable):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, env=env)
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        port = int(process.stdout.readline())
+        port = read_port(process, timeout=5)
         with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
             conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
             conn.initiate_connection()
@@ -661,8 +658,7 @@ def verify_metadata_admission(executable):
 def verify_incremental(executable):
     process = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        assert select.select([process.stdout], [], [], 5)[0], 'startup timeout'
-        with socket.create_connection(('127.0.0.1', int(process.stdout.readline())), timeout=5) as sock:
+        with socket.create_connection(('127.0.0.1', read_port(process, timeout=5)), timeout=5) as sock:
             conn = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
             conn.initiate_connection()
             conn.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 16})

@@ -669,6 +669,8 @@ and integration digests. Existing compatibility locks retain their values.
 The shared port reader applies one timeout to the full startup line, including
 a partial line from a stalled server. Later stdout lines remain available to
 the test. The layered application and CRUD checks use the same reader.
+The HTTP/2 wire checks apply a five-second deadline to each port line
+and to the marker that confirms socket output is blocked.
 
 ## Remaining coverage
 
