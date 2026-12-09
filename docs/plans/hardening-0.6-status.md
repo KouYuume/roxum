@@ -622,6 +622,10 @@ With no override it uses `roc` from `PATH`.
 
 The changelog check and release version check require `## Unreleased` as
 the first section, including when its entries have moved into a release.
+The release check counts dash-prefixed entries with up to three leading
+spaces in both the Unreleased section and the newest release section.
+It preserves fenced code examples in release notes and ignores their
+contents when checking headings and entries.
 
 ### Protobuf source archive
 
