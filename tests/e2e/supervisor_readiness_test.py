@@ -9,6 +9,7 @@ import tempfile
 import time
 import sys
 import pathlib
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import children, read_port  # noqa: E402
@@ -27,7 +28,53 @@ def cleanup(server):
     server.wait(timeout=3)
 
 
+def check_port_line_timeout():
+    # Keep stdout open after publishing a partial line. The child's own timeout
+    # also bounds this regression test if read_port blocks until EOF.
+    script = "import select, sys; print('80', end='', flush=True); select.select([sys.stdin], [], [], 3)"
+    with subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+        try:
+            assert select.select([server.stdout], [], [], 3)[0], "fixture did not write the partial port"
+            try:
+                read_port(server, timeout=0.05)
+            except RuntimeError as error:
+                assert "within" in str(error), error
+            else:
+                raise AssertionError("partial port exceeded the deadline without an error")
+        finally:
+            server.stdin.close()
+
+    for text in (False, True):
+        with subprocess.Popen([sys.executable, "-c", "print('8080'); print('next')"],
+                              stdout=subprocess.PIPE, text=text) as server:
+            assert read_port(server) == 8080
+            assert server.stdout.readline() == ("next\n" if text else b"next\n")
+
+
+def check_port_deadline_during_progress():
+    # Each byte arrives within the timeout, but the line as a whole takes longer.
+    with subprocess.Popen([sys.executable, "-c", "print('8080')"], stdout=subprocess.PIPE) as server:
+        server.wait(timeout=3)
+        elapsed = 0.0
+        read = os.read
+
+        def read_after_delay(fd, size):
+            nonlocal elapsed
+            elapsed += 0.4
+            return read(fd, size)
+
+        with patch("roxum_process.os.read", read_after_delay), patch("roxum_process.time.monotonic", lambda: elapsed):
+            try:
+                read_port(server, timeout=1)
+            except RuntimeError as error:
+                assert "within" in str(error), error
+            else:
+                raise AssertionError("reading each byte restarted the port deadline")
+
+
 def main():
+    check_port_line_timeout()
+    check_port_deadline_during_progress()
     with tempfile.TemporaryDirectory(prefix="roxum-readiness-") as directory:
         binary = str(Path(directory) / "fixture")
         # The build passes its own Zig so the fixture matches the host build.

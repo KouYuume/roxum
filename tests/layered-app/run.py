@@ -2,7 +2,6 @@
 """Build and exercise the layered sample through real HTTP requests."""
 
 import os
-import select
 import signal
 import subprocess
 import sys
@@ -17,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests" / "support"))
 sys.path.insert(0, str(ROOT / "tests" / "layered-app" / "fixture"))
 import postgres_server  # noqa: E402
 from tax_service import TaxService  # noqa: E402
-from roxum_process import children  # noqa: E402
+from roxum_process import children, read_port as read_server_port  # noqa: E402
 
 # The quantity contract accepts 1..10: 0/1/2 and 9/10/11 cover both
 # boundaries and their nearest values; "nope" covers failed integer parsing.
@@ -72,10 +71,10 @@ def start(executable, directory, local_text):
 
 
 def read_port(server, opt):
-    ready, _, _ = select.select([server.stdout], [], [], 10)
-    if not ready:
-        raise AssertionError(f"{opt}: server did not report a port")
-    return int(server.stdout.readline().strip())
+    try:
+        return read_server_port(server, timeout=10)
+    except RuntimeError as error:
+        raise AssertionError(f"{opt}: server did not report a port") from error
 
 
 def request(port, path):
