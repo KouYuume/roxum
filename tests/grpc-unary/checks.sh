@@ -16,4 +16,5 @@ zig-out/protobuf-codegen/venv/bin/python tests/grpc-unary/test_generator.py
 
 # Generate the independent client's messages and service stub from the same schema.
 "$venv/bin/python" -m grpc_tools.protoc -I tests/grpc-unary --python_out=zig-out/protobuf-codegen --grpc_python_out=zig-out/protobuf-codegen tests/grpc-unary/service.proto
+python3 tests/grpc-unary/test_setup_proxy.py
 python3 tests/grpc-unary/setup_proxy.py

@@ -19,7 +19,11 @@ SHA256 = '3cf46f5ed7504d460125866b7bea99fb357f31d887e2e63b35503310e9b8b6c8'
 def main():
     DEST.mkdir(parents=True, exist_ok=True)
     archive = DEST / f'nginx-{VERSION}.tar.gz'
-    if not archive.exists() or hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+    try:
+        data = archive.read_bytes()
+    except FileNotFoundError:
+        data = None
+    if data is None or hashlib.sha256(data).hexdigest() != SHA256:
         with urllib.request.urlopen('https://nginx.org/download/' + archive.name, timeout=60) as response:
             data = response.read()
         if hashlib.sha256(data).hexdigest() != SHA256:
@@ -38,7 +42,7 @@ def main():
         source = DEST / f'nginx-{VERSION}'
         if source.exists():
             shutil.rmtree(source)
-        with tarfile.open(fileobj=io.BytesIO(archive.read_bytes()), mode='r:gz') as tar:
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
             # Reject links and paths outside the expected source root before extraction.
             for member in tar.getmembers():
                 path = pathlib.PurePosixPath(member.name)

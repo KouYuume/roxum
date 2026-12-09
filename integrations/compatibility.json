@@ -254,6 +254,7 @@
         "tests/grpc-unary/checks.sh",
         "tests/grpc-unary/requirements.txt",
         "tests/grpc-unary/setup_proxy.py",
+        "tests/grpc-unary/test_setup_proxy.py",
         "tests/grpc-unary/proxy.py",
         "tests/grpc-unary/verify.py",
         "tests/grpc-unary/regenerate.py",
@@ -300,7 +301,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "674ad2af2d80f705db90be44f86be4a9442ddd28aaa922db61624a78ab8a3b91",
+      "compatibility_sha256": "b3a082532de12e72cfb7685cab5f8489a4bcb93380cde656b50d7eae4b0174ff",
       "max_unpacked_bytes": 65536
     }
   ]
