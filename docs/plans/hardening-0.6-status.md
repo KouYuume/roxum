@@ -645,6 +645,9 @@ the same package root. The diagnostic identifies both entries.
 Validation and refresh require a JSON object with integer schema version 2
 before reading package paths or computing compatibility digests.
 
+The checker reads each input in 64 KiB chunks when computing platform
+and integration digests. Existing compatibility locks retain their values.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

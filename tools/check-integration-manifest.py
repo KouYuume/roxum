@@ -71,7 +71,9 @@ def digest_files(root, paths, prefix=None):
             fail(f"compatibility input is outside repository: {path}")
         digest.update(name.encode())
         digest.update(b"\0")
-        digest.update(path.read_bytes())
+        with path.open("rb") as stream:
+            while chunk := stream.read(64 * 1024):
+                digest.update(chunk)
         digest.update(b"\0")
     return digest.hexdigest()
 
