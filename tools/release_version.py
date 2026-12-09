@@ -27,10 +27,48 @@ UNRELEASED = "Unreleased"
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 PRERELEASE = re.compile(r"^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$")
 KINDS = ("Breaking changes", "Added", "Fixed")
+ENTRY = re.compile(r"^ {0,3}- ")
+LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
+THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 class Invalid(Exception):
     pass
+
+
+def changelog_lines(lines):
+    """Yield each line and whether it can contain a heading or change entry."""
+    fence = ""
+    item_indents = [0]
+    for line in lines:
+        content = line.expandtabs(4)
+        if content.strip():
+            leading = len(content) - len(content.lstrip(" "))
+            while leading < item_indents[-1]:
+                item_indents.pop()
+                fence = ""
+        content = content[item_indents[-1]:]
+        starts_item = False
+        if not fence:
+            while not THEMATIC_BREAK.fullmatch(content) and (item := LIST_MARKER.match(content)):
+                starts_item = True
+                # An empty marker has one implied space of list padding.
+                width = item.end()
+                if not content[item.end():].strip():
+                    width = len(item[0].rstrip(" ")) + 1
+                item_indents.append(item_indents[-1] + width)
+                content = content[item.end():]
+        marker = FENCE.match(content)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
+                fence = ""
+            yield line, False
+        elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            yield line, starts_item
+        else:
+            yield line, starts_item or not THEMATIC_BREAK.fullmatch(content)
 
 
 def sections(text):
@@ -40,8 +78,11 @@ def sections(text):
         raise Invalid("CHANGELOG.md must start with `# Changelog`")
     found = []
     has_kind = False
-    for line in lines[1:]:
-        if line.startswith("## "):
+    for line, structural in changelog_lines(lines[1:]):
+        if not structural:
+            if found:
+                found[-1][1].append(line)
+        elif line.startswith("## "):
             found.append((line[3:].strip(), []))
             has_kind = False
         elif line.startswith("### "):
@@ -54,7 +95,7 @@ def sections(text):
         elif line.startswith("#"):
             raise Invalid(f"unexpected heading `{line}`")
         elif found:
-            if not has_kind and line.lstrip().startswith("- "):
+            if not has_kind and ENTRY.match(line):
                 raise Invalid(f"entry in `## {found[-1][0]}` must follow a change category heading")
             found[-1][1].append(line)
     titles = [title for title, _ in found]
@@ -68,11 +109,24 @@ def sections(text):
     versions = [tuple(int(part) for part in title.split(".")) for title in titles[1:]]
     if versions != sorted(versions, reverse=True):
         raise Invalid("release sections must be newest first")
-    return [(title, "\n".join(body).strip()) for title, body in found]
+    return [(title, "\n".join(body).lstrip("\n").rstrip()) for title, body in found]
 
 
 def has_entries(body):
-    return any(line.startswith("- ") for line in body.splitlines())
+    continuation_indent = None
+    for line, structural in changelog_lines(body.splitlines()):
+        if not line.strip():
+            continue
+        if continuation_indent is not None:
+            if line.expandtabs(4).startswith(" " * continuation_indent):
+                return True
+            continuation_indent = None
+        marker = ENTRY.match(line) if structural else None
+        if marker:
+            if line[marker.end():].strip():
+                return True
+            continuation_indent = marker.end()
+    return False
 
 
 def notes(version, text=None):

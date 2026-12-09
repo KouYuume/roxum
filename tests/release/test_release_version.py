@@ -132,6 +132,105 @@ class ReleaseVersion(unittest.TestCase):
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(), text)
 
+    def test_counts_indented_list_entries_in_both_release_checks(self):
+        for spaces in range(4):
+            entry = " " * spaces + "- A change."
+            with self.subTest(spaces=spaces):
+                released = RELEASED.replace("- A change.", entry)
+                self.assertEqual(release_version.release_version(manifest(), released), "0.2.0")
+                pending = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n### Added\n\n{entry}\n")
+                with self.assertRaisesRegex(Invalid, "still has entries"):
+                    release_version.release_version(manifest(), pending)
+
+    def test_trailing_empty_list_marker_is_not_an_entry(self):
+        for marker in ("- ", "   - "):
+            with self.subTest(marker=marker):
+                released = RELEASED.replace("- A change.", marker)
+                with self.assertRaisesRegex(Invalid, "has no entries"):
+                    release_version.release_version(manifest(), released)
+                pending = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n### Added\n\n{marker}\n")
+                self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
+
+    def test_empty_marker_requires_an_indented_continuation(self):
+        for spaces in range(4):
+            marker = " " * spaces + "- "
+            for next_line, counts in (("### Fixed", False), (" " * (spaces + 1) + "Outside", False),
+                                      (" " * (spaces + 2) + "Actual change.", True)):
+                body = f"{marker}\n\n{next_line}"
+                with self.subTest(spaces=spaces, next_line=next_line):
+                    released = RELEASED.replace("- A change.", body)
+                    pending = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n### Added\n\n{body}\n")
+                    if counts:
+                        self.assertEqual(release_version.release_version(manifest(), released), "0.2.0")
+                        with self.assertRaisesRegex(Invalid, "still has entries"):
+                            release_version.release_version(manifest(), pending)
+                    else:
+                        with self.assertRaisesRegex(Invalid, "has no entries"):
+                            release_version.release_version(manifest(), released)
+                        self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
+
+    def test_indented_code_alone_is_not_a_release_entry(self):
+        text = RELEASED.replace("- A change.", "    - Example.")
+        with self.assertRaisesRegex(Invalid, "has no entries"):
+            release_version.release_version(manifest(), text)
+
+    def test_fenced_examples_do_not_count_as_entries_or_headings(self):
+        for marker in ("`", "~"):
+            example = "\n".join([
+                "  " + marker * 4 + "text",
+                marker * 3,
+                "## Example",
+                "  - Example.",
+                marker * 4 + " trailing text",
+                "### Example category",
+                marker * 5,
+            ])
+            with self.subTest(marker=marker):
+                released = RELEASED.replace("- A change.", example)
+                with self.assertRaisesRegex(Invalid, "has no entries"):
+                    release_version.release_version(manifest(), released)
+                pending = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n{example}\n")
+                self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
+                with_entry = released.replace(example, example + "\n\n   - Actual change.")
+                self.assertEqual(release_version.release_version(manifest(), with_entry), "0.2.0")
+                self.assertIn(example, release_version.notes("0.2.0", with_entry))
+
+    def test_list_item_fence_keeps_adjacent_releases_separate(self):
+        for indent in ("", "   "):
+            opening = indent + "- ```text"
+            content = indent + "  example"
+            for closing in ("", "\n" + indent + "  ```"):
+                entry = opening + "\n" + content + closing
+                text = RELEASED.replace("- A change.", entry)
+                with self.subTest(indent=indent, closing=closing):
+                    self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+                    self.assertEqual(release_version.notes("0.2.0", text), "### Breaking changes\n\n" + entry)
+                    self.assertEqual(release_version.notes("0.1.0", text), "### Added\n\n- The first release.")
+
+    def test_fence_in_parent_list_item_after_a_nested_item(self):
+        empty_items = ["- Parent\n-" + space for space in ("", " ", "  ", "   ", "    ", "     ", "\t")]
+        for items in ["- Parent\n  - Child", "- - Child", *empty_items]:
+            entry = items + "\n\n  ```text\n  Example.\n    ```"
+            text = RELEASED.replace("- A change.", entry)
+            with self.subTest(items=items):
+                self.assertEqual(release_version.notes("0.2.0", text), "### Breaking changes\n\n" + entry)
+                self.assertEqual(release_version.notes("0.1.0", text), "### Added\n\n- The first release.")
+
+    def test_thematic_break_does_not_start_a_list_around_a_fence(self):
+        for rule in ("* * *", "  - - -", "___"):
+            example = rule + "\n\n  ```text\n## Example\n  - Example.\n  ```"
+            text = RELEASED.replace("- A change.", example)
+            with self.subTest(rule=rule):
+                with self.assertRaisesRegex(Invalid, "has no entries"):
+                    release_version.release_version(manifest(), text)
+                self.assertEqual(release_version.notes("0.2.0", text), "### Breaking changes\n\n" + example)
+
+    def test_preserves_indented_code_before_a_category(self):
+        example = "    - Example."
+        text = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n{example}\n")
+        self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+        self.assertEqual(release_version.notes("0.3.0-dev", text), example)
+
     def test_rejects_a_prerelease_integration(self):
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(integration="0.1.0-dev"), RELEASED)
