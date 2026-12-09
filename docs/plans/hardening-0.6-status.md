@@ -587,8 +587,9 @@ test exercises the retry before generating code from a schema.
 
 ### Platform source coverage in the compatibility manifest
 
-Manifest validation and refresh report the first source glob that matches no
-files. If validation fails, refresh exits before writing the manifest.
+Manifest validation and refresh require a nonempty array of nonempty source
+glob strings and report the first glob that matches no files. If validation
+fails, refresh exits before writing the manifest.
 
 ### Integration package size and compatibility inputs
 

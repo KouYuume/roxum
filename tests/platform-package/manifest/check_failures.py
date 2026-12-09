@@ -91,6 +91,20 @@ def main():
         )
     missing = "platform/*.missing-source"
     for refresh in (False, True):
+        for patterns in ([], "*", dict.fromkeys(BASE["core"]["source_globs"])):
+            expect_failure(
+                "invalid source pattern list",
+                lambda data: data["core"].update(source_globs=patterns),
+                "core.source_globs must be a nonempty list",
+                refresh=refresh,
+            )
+        for pattern in ("", 1):
+            expect_failure(
+                f"invalid source pattern {pattern!r}",
+                lambda data: data["core"]["source_globs"].append(pattern),
+                "each core.source_globs pattern must be a nonempty string",
+                refresh=refresh,
+            )
         expect_failure(
             "one unmatched pattern alongside matching source patterns",
             lambda data: data["core"]["source_globs"].append(missing),
@@ -101,11 +115,6 @@ def main():
         "a source pattern matching only a directory",
         lambda data: data["core"]["source_globs"].append("platform/host"),
         "platform/host",
-    )
-    expect_failure(
-        "empty source pattern list",
-        lambda data: data["core"].update(source_globs=[]),
-        "platform source globs matched no files",
     )
     integration = BASE["integrations"][0]
     expected = f"{integration['name']}: applications must be a nonempty list"
