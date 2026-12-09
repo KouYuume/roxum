@@ -635,6 +635,11 @@ integration size limit to be a positive integer before comparing byte counts.
 The release packager removes a newly created integration bundle if it exceeds
 the limit. Release tests exercise both invalid limits and the exact byte boundary.
 
+### Integration package identity
+
+Manifest validation and refresh reject two integration names that resolve to
+the same package root. The diagnostic identifies both entries.
+
 ## Remaining coverage
 
 | Entry points | Contract and next evidence |

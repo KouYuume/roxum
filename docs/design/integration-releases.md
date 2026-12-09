@@ -8,6 +8,7 @@ Each integration entry records its version, package root, supported `platform_ve
 
 Set `max_unpacked_bytes` to a positive integer. Both the manifest checker
 and release packager accept a package whose expanded size equals the limit.
+Each integration name must be unique. Two entries cannot use the same package root file, even through different paths.
 
 After changing relevant sources, run:
 
