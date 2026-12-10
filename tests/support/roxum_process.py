@@ -15,19 +15,23 @@ PORT_TIMEOUT_SECONDS = 30
 STOP_TIMEOUT_SECONDS = 6
 
 
-def read_stdout_line(process, timeout, description):
-    """Read one raw stdout line before its deadline, without buffering later output."""
+def read_pipe_line(pipe, timeout, description):
+    """Read through the newline or EOF before one deadline, leaving later bytes in the pipe."""
     deadline = time.monotonic() + timeout
-    fd = process.stdout.fileno()
+    fd = pipe.fileno()
     line = bytearray()
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
             raise RuntimeError(f"server printed no {description} within {timeout} s")
         byte = os.read(fd, 1)
+        line.extend(byte)
         if not byte or byte == b"\n":
             return bytes(line)
-        line.extend(byte)
+
+
+def read_stdout_line(process, timeout, description):
+    return read_pipe_line(process.stdout, timeout, description).removesuffix(b"\n")
 
 
 def read_port(process, timeout=PORT_TIMEOUT_SECONDS):
