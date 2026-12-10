@@ -87,7 +87,18 @@ def main(executable, contract_alloc):
 
         # An empty override keeps the base.
         local.write_text("")
+        # Final release of a model containing nested strings and a list, without a request.
+        subprocess.run([executable, "--check-init"], cwd=directory, check=True, timeout=10)
         serve(executable, directory, contract_alloc, BASE)
+
+        # Roc hands the model to the host before the host validates this endpoint.
+        local.write_text('[listen]\npath = ""\n')
+        rejected = subprocess.run([executable, "--check-init"], cwd=directory,
+                                  capture_output=True, text=True, timeout=10)
+        check("post-transfer rejection status", rejected.returncode, 1)
+        check("post-transfer rejection stdout", rejected.stdout, "")
+        if "InvalidUnixPath" not in rejected.stderr:
+            raise RuntimeError(f"unexpected post-transfer rejection: {rejected.stderr!r}")
 
         # Tables merge key by key; an array replaces the base array.
         local.write_text(

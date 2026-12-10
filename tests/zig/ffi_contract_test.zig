@@ -74,16 +74,23 @@ const HandlerCapture = struct {
     }
 };
 
+threadlocal var model_test_host: ?*bridge.RocHost = null;
+
+// The stand-in app owns a Box(U64). Real application layouts run in test-config.
+export fn roc_release_model(model: ?*anyopaque) callconv(std.builtin.CallingConvention.c) void {
+    bridge.decrefBox(model, model_test_host.?);
+}
+
 test "ModelRoot retains the boxed model across request and final-release boundaries" {
     // No call, first call, and repeated call cover the lifetime boundaries.
     for ([_]usize{ 0, 1, 2 }) |requests| {
         var environment = ContractEnvironment.init(std.testing.allocator);
         defer environment.deinit();
         var roc_host = environment.rocHost();
-        // The host does not know the app's model type, so the box it owns has
-        // a payload without refcounted values here, as `decrefBox` assumes.
+        model_test_host = &roc_host;
+        defer model_test_host = null;
         const model = bridge.allocateBox(@sizeOf(u64), @alignOf(u64), false, &roc_host);
-        var root = bridge.ModelRoot.initOwned(model, &roc_host);
+        var root = bridge.ModelRoot.initOwned(model);
         try environment.capturePersistentBaseline();
         try std.testing.expectEqual(@as(usize, 1), environment.persistent.live_count);
 
