@@ -5,7 +5,6 @@ import http.client
 import json
 import os
 import pathlib
-import select
 import signal
 import socket
 import subprocess
@@ -14,7 +13,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import stop
+from roxum_process import children, read_stdout_line, stop
 
 
 class Client(http.client.HTTPConnection):
@@ -41,14 +40,8 @@ def launch(executable, directory, path, metrics):
 
 
 def ready(server, path):
-    assert select.select([server.stdout], [], [], 15)[0], 'startup timed out'
-    line = server.stdout.readline().strip()
+    line = read_stdout_line(server, 15, "endpoint").decode(server.stdout.encoding).strip()
     assert line == f'unix:{path}', (line, server.poll())
-
-
-def child_pids(parent):
-    rows = subprocess.check_output(['ps', '-axo', 'pid=,ppid='], text=True).splitlines()
-    return [row.split()[0] for row in rows if len(row.split()) == 2 and row.split()[1] == str(parent)]
 
 
 def main():
@@ -68,14 +61,14 @@ def main():
                     response = client.getresponse()
                     assert (response.status, response.read()) == (200, body)
             # Restart every worker so a surviving worker cannot mask a failed handoff.
-            children = child_pids(server.pid)
-            assert len(children) == 2, children
-            for child in children:
-                os.kill(int(child), signal.SIGKILL)
+            original_workers = children(server.pid)
+            assert len(original_workers) == 2, original_workers
+            for child in original_workers:
+                os.kill(child, signal.SIGKILL)
             deadline = time.monotonic() + 8
             while True:
-                children_after = child_pids(server.pid)
-                if len(children_after) == 2 and not set(children).intersection(children_after) and get(metrics, '/ready') == (200, b'ready\n'):
+                children_after = children(server.pid)
+                if len(children_after) == 2 and not set(original_workers).intersection(children_after) and get(metrics, '/ready') == (200, b'ready\n'):
                     break
                 assert time.monotonic() < deadline, 'worker did not restart'
                 time.sleep(0.05)

@@ -672,6 +672,8 @@ the test. The layered application and CRUD checks use the same reader.
 The HTTP/2 wire checks apply a five-second deadline to each port line
 and to the marker that confirms socket output is blocked. The gRPC probe,
 unary, wire and streaming checks allow 30 seconds for the full endpoint line.
+The Unix listener checks apply a 15-second deadline to the socket path line,
+including on restart and at the supported path length limit.
 
 ## Remaining coverage
 
