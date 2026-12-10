@@ -678,12 +678,111 @@ checks allow 15 seconds for the inherited Unix endpoint and five seconds
 for each worker result reported by the packaging trial. The isolated TLS
 probe checks allow five seconds per status line on stdout or stderr.
 
-## Remaining coverage
+## Closeout review
 
-| Entry points | Contract and next evidence |
+Codex reviewed the runtime and distribution delta from `v0.5.0` to
+`856ce209fd16e24b41f4d2ee24bb0b07de0c087b` on December 10, 2026.
+The four review rows below have dispositions. No new blocking defect or
+confirmed minor fix was identified in this pass. The final verification
+result is tracked separately below.
+
+### Request and connection lifetime
+
+| Changed effect under `platform/host/effect/` | Ownership and failure disposition |
 |---|---|
-| Event loop, scheduler, request bridge and streaming handles | Trace remaining effect-specific waits and per-connection shutdown beyond the HTTP/1 stream guard and HTTP/2 execution cancellation paths. |
-| HTTP/2 listener, compression, files, secrets, admin, logs and TLS | Trace admission, scope and resource return through handlers. Check configuration defaults and error responses against the guides. |
-| Roc platform modules, integrations, supporting libraries and examples | Review public routes, helper reachability, input and error contracts. Establish which examples, published packages and generated entry points rely on each cleanup candidate. |
-| Native dependencies, build tools and release workflows | Inventory the shipped versions, advisory applicability, archive verification and permissions in other workflows. The Python manifest review covers only the four changed manifests. |
-| Release candidate | Record remaining findings and exclusions. Run the full checks on the candidate tree and applicable Linux checks before sign-off under the [hardening plan](hardening-0.6.md). |
+| `file.zig`, `secret.zig` | Synchronous reads close their descriptors, bound the bytes read and release the path or scratch storage on return. There is no suspended callback for these reads. The evaluator rejects output marked as exposing the secret for a Roc result; a derived TCP write consumes that output in the host. See [secret loading](#file-backed-secret-loading) and the file/secret contract tests. |
+| `files.zig`, `compress.zig` | Blocking jobs finish borrowing inputs before the fiber processes its stop. File open transfers the descriptor into request-owned storage, which teardown can close. Chunk reads stop between writes. Compression releases both the Roc reference and owned output before abandoning the stack. See [file-open cancellation](#file-open-cancellation), [compression input ownership](#compression-input-ownership) and their persistent-input regression tests. |
+| `tcp.zig` | A cancelled waiter unlinks under the pool lock. A leased connection is returned by its owner or closed on failure or teardown. The inner derived-write function wipes and frees its buffer before its caller checks for cancellation. See [TCP lease handles](#tcp-lease-handle-limits) and [pool cancellation](#cancellation-during-tcp-pool-acquisition). |
+| `request_execution.zig` | The decode fallback is either released on setup failure or retained on the execution and cleared on disposal. Closed execution controls stop the current fiber. Running HTTP/2 executions keep their lease through cleanup. See [execution cancellation](#http2-request-execution-cancellation), [detached heaps](#detached-request-heaps) and the execution-control tests. |
+
+The [wait registry](#wait-registration-and-blocking-completion) and
+[drain tests](#worker-drain-completion) exercise the common wakeup and shutdown
+paths used by these effects. The allocator and scheduler results above include
+Linux coverage.
+
+### Listener and handler boundaries
+
+| Entry points | Contract and evidence |
+|---|---|
+| HTTP/1 and HTTP/2 admission | The HTTP/1 reader and recovery path enforce head, decoded body and drain bounds. HTTP/2 input accounts for headers, body and connection capacity. Reset and expiry release the input while running executions retain their cleanup slot. See [HTTP/1 recovery](#http1-unread-chunked-bodies), the accounting tests in `platform/host/http2/input.zig`, and the reset and allocation-failure tests in `streams.zig` and `engine.zig`. |
+| Files and compression | The file root controls path selection. Range errors, variant reopening, HEAD, and compression negotiation have wire checks in `tests/files` and `tests/compression`. The normal response and cancellation paths release the held file and compression storage. See [file cleanup](#static-file-response-cleanup) and [encoding selection](#content-coding-selection). |
+| Secrets, admin and diagnostics | The file secret limit is 4096 bytes after one line ending. The admin endpoint requires explicit configuration. The access log omits request bodies and headers and JSON-escapes its string fields. The diagnostic writer separately escapes control bytes in application text. Compare [observability](../guides/observability.md) with `tests/file-secret`, `tests/observability`, `tests/debug` and the [admin cleanup checks](#pending-admin-responses-during-worker-startup-and-shutdown). |
+| TLS | `Server.Tls` defaults to a 5000 ms handshake timeout and 64 pending handshakes per worker. The server passes those values to admission. `tests/inbound-tls/verify-host.py` exercises invalid settings, slot reuse, disconnect, deadline and shutdown against the [deployment contract](../guides/deployment.md#inbound-tls). |
+
+### Public Roc and package contracts
+
+- `Router`, `Pipeline`, `Reply`, `Respond` and `main` now carry the route
+  separately from the reply. The two removed Reply methods and the changed
+  `AfterHandler` route-label behavior are declared in the
+  [changelog](../../CHANGELOG.md#unreleased). No tracked Roc source calls
+  the removed methods. The plain-response path excludes writers, files and
+  compressed replies. Router, middleware, replies and observability tests
+  exercise dispatch, error responses and labels.
+- `Compression`, `ContentCoding` and `FileReply` share the field-selection
+  and file contracts recorded above. `Secret` and `Tcp` clarify the secret
+  length boundary and the existing `TcpBusy` error. Their effect signatures
+  are unchanged. See the file/secret, TCP and compression suites.
+- The integration source delta is confined to the compatibility manifest,
+  gRPC distribution guide and example requirements. Package identity,
+  manifest, release bundle and gRPC example checks cover those consumers.
+  Top-level examples and supporting libraries have no source changes in the
+  delta. Their exercised consumers are included in the release suite; a
+  fresh line-by-line review of unchanged example and library bodies is
+  excluded from this release-delta review.
+
+### Native dependencies and release permissions
+
+- `build.zig` and `tools/archive-host.sh` put nghttp2 protocol code and the
+  Mbed TLS, X.509 and TF-PSA-Crypto archives into the host. nghttp2 is
+  pinned to 1.71.0 by tag and Zig content hash. The five entries in the
+  [upstream advisory feed](https://github.com/nghttp2/nghttp2/security/advisories)
+  have upper affected bounds below that pin (the newest affects through
+  1.68.0). The host excludes the nghttp2 applications.
+- The pinned SHA-256 identifies Mbed TLS 4.1.2 with TF-PSA-Crypto 1.1.2.
+  The build disables the TLS client and certificate creation/writing, and
+  retains the server and certificate parser. The 22 CVEs in the
+  [4.1.2 security release](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2)
+  are addressed on this maintenance branch. For example, the
+  [TLS 1.3 resource-leak advisory](https://mbed-tls.readthedocs.io/en/latest/security-advisories/mbedtls-security-advisory-2026-11-tls13-transform-resource-leak/)
+  explicitly lists 4.1.2 as unaffected. Outbound TLS uses the pinned Zig
+  standard library. The OpenSSL probe and the nginx interoperability proxy
+  are test tools.
+- The Linux bundle includes Zig 0.17.1's musl startup object and libc.a
+  (source version header 1.2.5). No references to iconv, crypt or regcomp
+  were found in the roxum platform sources or the inspected arm64musl host
+  archive's undefined symbols. This excludes those paths for the stock
+  host; custom native code linked by an application needs its own review.
+  See the [regcomp advisory](https://www.openwall.com/lists/musl/2026/10/21/1)
+  and the [iconv advisory](https://www.cve.org/CVERecord?id=CVE-2026-6042).
+  The resolver does call getaddrinfo. Operators must use a kernel with the fix for the
+  [Linux resolver advisory](https://openwall.com/lists/musl/2026/12/06/7).
+  If a future advisory affects musl code linked into the host, the platform
+  maintainers must review the Zig toolchain pin and rebuild affected bundles.
+- The release build uses a read-only token. The publish job alone consumes
+  the build artifact with release write access. The separately scoped
+  Dependabot auto-merge job reads its policy from develop, checks the bot
+  author and disables checkout credential persistence. The workflow lock
+  records resolved action commits. The push
+  [dependency checks](https://github.com/KouYuume/roxum/actions/runs/48514488210)
+  passed for the candidate, including all three Cargo projects. The
+  repository reported zero open Dependabot alerts at review time.
+
+### Candidate verification
+
+The local arm64mac pass record for all 665 jobs matches the candidate's
+tree `683bed5919b31e01f6064432d93e6a5b9bd3d60e`.
+On the same commit, a clean source export in the local arm64 Linux
+container passed six `python3 tools/check.py --only` groups (74 jobs):
+`test-abi`, `test-admission`, `test-graceful-shutdown`, `test-inbound-tls`,
+`test-file-secret` and `test-compression`. These cover the native ABI, Linux
+event loop, worker teardown, TLS and the changed resource owners.
+The [full-check workflow](https://github.com/KouYuume/roxum/actions/runs/48517622559)
+passed on the candidate SHA. The macOS job passed its additional ownership,
+package, differential and fuzz checks. The x64musl job passed all 666
+release-check jobs. This completes the hardening gate for this revision.
+
+If a later candidate changes executable inputs, review its delta and run
+the applicable checks on that revision. Collect any confirmed minor fixes
+in one PR. A new reachable security violation, memory corruption or
+unbounded resource loss reopens the relevant row. The separate
+[performance gate](performance-0.6.md) remains pending for January 2027.
