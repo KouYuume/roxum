@@ -1,13 +1,16 @@
 """Run the isolated TLS server probe with the pinned Zig and a local OpenSSL."""
 import argparse
 import pathlib
-import select
 import shlex
 import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "support"))
+from roxum_process import read_pipe_line
 
 SOURCE = pathlib.Path(__file__).with_name("server.c").resolve()
 
@@ -59,9 +62,7 @@ def check(server, cert, key, offers, expected, mode=None):
         )
         try:
             peer.close()
-            if not select.select([process.stdout], [], [], 5)[0]:
-                raise TimeoutError("server startup timeout")
-            if process.stdout.readline().strip() != "waiting for ClientHello":
+            if read_pipe_line(process.stdout, 5, "read wait").strip() != b"waiting for ClientHello":
                 raise AssertionError("server did not signal a read wait")
             if expected is None:
                 expect_no_application_protocol(context, client)
@@ -110,7 +111,7 @@ def check_write_wait(server, cert, key, *, disconnect):
             except ssl.SSLWantReadError:
                 pass
             client.sendall(outgoing.read())
-            if not select.select([process.stderr], [], [], 5)[0] or process.stderr.readline() != b"waiting for writable socket\n":
+            if read_pipe_line(process.stderr, 5, "write wait") != b"waiting for writable socket\n":
                 raise AssertionError("server did not report write backpressure")
             if disconnect:
                 client.close()
@@ -157,7 +158,7 @@ def check_records(server, cert, key, version, mode):
         process = subprocess.Popen([server, str(peer.fileno()), cert, key, mode], pass_fds=(peer.fileno(),),
                                    stdout=subprocess.PIPE, bufsize=0)
         def expect_line(expected):
-            if not select.select([process.stdout], [], [], 5)[0] or process.stdout.readline().strip() != expected:
+            if read_pipe_line(process.stdout, 5, f"probe result {expected!r}").strip() != expected:
                 raise AssertionError(f"expected probe to report {expected!r}")
         try:
             peer.close()
