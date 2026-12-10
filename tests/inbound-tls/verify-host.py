@@ -20,7 +20,7 @@ from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, Stre
 from verify import ALPN_CASES, create_credentials, expect_no_application_protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
-from roxum_process import read_port, ready_workers, stop
+from roxum_process import read_port, read_stdout_line, ready_workers, stop
 
 
 def create_server_chain(directory, chain, key):
@@ -143,7 +143,7 @@ def strict_shutdown_context(cafile):
     return context
 
 
-def check_tls(port, cert, version, worker_output):
+def check_tls(port, cert, version, reporting_process):
     for offers, expected in ALPN_CASES:
         context = strict_shutdown_context(cert)
         context.minimum_version = context.maximum_version = version
@@ -152,7 +152,7 @@ def check_tls(port, cert, version, worker_output):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as peer:
             if expected is None:
                 expect_no_application_protocol(context, peer)
-                check_worker_result(worker_output, "failed")
+                check_worker_result(reporting_process, "failed")
                 continue
             with context.wrap_socket(peer, server_hostname="localhost") as tls:
                 if tls.selected_alpn_protocol() != (expected if offers else None):
@@ -161,15 +161,14 @@ def check_tls(port, cert, version, worker_output):
                     check_https(tls)
                 else:
                     check_http2(tls)
-                check_worker_result(worker_output, expected)
+                check_worker_result(reporting_process, expected)
 
 
-def check_worker_result(output, expected):
-    if output is None:
+def check_worker_result(reporting_process, expected):
+    if reporting_process is None:
         return
-    if not select.select([output], [], [], 5)[0]:
-        raise TimeoutError(f"worker did not report {expected!r}")
-    actual = output.readline().strip()
+    line = read_stdout_line(reporting_process, 5, f"worker result {expected!r}")
+    actual = line.decode(reporting_process.stdout.encoding).strip()
     if actual != expected:
         raise AssertionError(f"expected worker result {expected!r}, got {actual!r}")
 
@@ -190,7 +189,7 @@ def await_server_hello(peer):
         raise AssertionError("expected a server handshake record")
 
 
-def check_established_connections(port, trust, output):
+def check_established_connections(port, trust, reporting_process):
     # The worker admits two pending handshakes. Keep three negotiated sockets
     # open and use every one, so idle eviction cannot hide a retained slot.
     context = ssl.create_default_context(cafile=str(trust))
@@ -200,13 +199,13 @@ def check_established_connections(port, trust, output):
         for _ in range(3):
             peer = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
             channels.append(stack.enter_context(context.wrap_socket(peer, server_hostname="localhost")))
-            check_worker_result(output, "http/1.1")
+            check_worker_result(reporting_process, "http/1.1")
         for channel in channels:
             channel.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
             expect_response(channel, b"Hello, Roc!\n")
 
 
-def check_handshake_admission(port, trust, output):
+def check_handshake_admission(port, trust, reporting_process):
     address = ("127.0.0.1", port)
     context = ssl.create_default_context(cafile=str(trust))
     context.set_alpn_protocols(["h2"])
@@ -217,7 +216,7 @@ def check_handshake_admission(port, trust, output):
             with context.wrap_socket(healthy, server_hostname="localhost") as tls:
                 if tls.selected_alpn_protocol() != "h2":
                     raise AssertionError("healthy peer failed to negotiate alongside stalled peer")
-                check_worker_result(output, "h2")
+                check_worker_result(reporting_process, "h2")
         with socket.create_connection(address, timeout=5) as second:
             send_client_hello(second, context)
             await_server_hello(second)
@@ -226,10 +225,10 @@ def check_handshake_admission(port, trust, output):
                 if select.select([queued], [], [], 0.2)[0]:
                     raise AssertionError("third handshake progressed beyond the two-slot limit")
                 first.close()
-                check_worker_result(output, "failed")
+                check_worker_result(reporting_process, "failed")
                 await_server_hello(queued)
-            check_worker_result(output, "failed")
-        check_worker_result(output, "failed")
+            check_worker_result(reporting_process, "failed")
+        check_worker_result(reporting_process, "failed")
 
     # Keep delivering part of a TLS record. Read readiness must not renew the
     # three-second admission deadline. The freed slot can serve another peer.
@@ -304,9 +303,7 @@ def check_inherited_unix_listener(hello, root, cert, key):
     process = subprocess.Popen([hello], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                start_new_session=True)
     try:
-        if not select.select([process.stdout], [], [], 15)[0]:
-            raise TimeoutError("Unix listener did not start")
-        if process.stdout.readline().strip() != os.fsencode(f"unix:{root}/listener.sock"):
+        if read_stdout_line(process, 15, "Unix endpoint").strip() != os.fsencode(f"unix:{root}/listener.sock"):
             raise AssertionError("expected Unix listener readiness")
         worker, = ready_workers(process)
         configure(root, tls=True, chain=cert, key=key)
@@ -401,11 +398,11 @@ def main():
                     # Existing workers retain the validated pair until shutdown.
                     cert.unlink()
                     key.unlink()
-                    results = None if args.standard else process.stdout
-                    check_handshake_admission(port, trust, results)
-                    check_established_connections(port, trust, results)
+                    reporting_process = None if args.standard else process
+                    check_handshake_admission(port, trust, reporting_process)
+                    check_established_connections(port, trust, reporting_process)
                     for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
-                        check_tls(port, trust, version, results)
+                        check_tls(port, trust, version, reporting_process)
                     with socket.create_connection(("127.0.0.1", port), timeout=5) as stalled:
                         send_client_hello(stalled, ssl.create_default_context(cafile=str(trust)))
                         await_server_hello(stalled)
