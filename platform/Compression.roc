@@ -186,7 +186,7 @@ request_coding = |headers|
 	match List.keep_if(headers, |header| header.name == Http.HeaderName.("content-encoding")) {
 		[] => Ok(None)
 		[header] =>
-			match ascii_lower_str(Str.trim(Str.from_utf8_lossy(header.value))) {
+			match lower(Str.trim(Str.from_utf8_lossy(header.value))) {
 				"identity" => Ok(None)
 				"gzip" | "x-gzip" => Ok(Some(Compression.Coding.Gzip))
 				"zstd" => Ok(Some(Compression.Coding.Zstd))
@@ -194,8 +194,6 @@ request_coding = |headers|
 			}
 		_ => Err(Unsupported)
 	}
-
-ascii_lower_str = |text| Str.from_utf8_lossy(List.map(text.to_utf8(), |byte| if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }))
 
 expect Compression.eligible(200, [], 33, 32)
 expect !Compression.eligible(200, [], 32, 32)
