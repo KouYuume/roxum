@@ -154,6 +154,7 @@ pub fn onFiber() bool {
 /// fiber suspends for good, and the scheduler cleans up after it as after
 /// a crash, without a crash's log.
 pub fn cancelCurrent() noreturn {
+    @import("effect/response_writer.zig").releaseCancelledInput();
     @import("effect/request_execution.zig").discardDecodeFallback();
     const target = fiber.current() orelse unreachable;
     target.cancelled = true;

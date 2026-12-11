@@ -34,7 +34,39 @@ pub const Active = struct {
     sink: Sink,
     started: bool = false,
     finished: bool = false,
+    pending_input: ?*const Input = null,
 };
+
+// The sink borrows these values from the hosted call's frame, which remains
+// live across waits. Cancellation drops its ownership before abandoning the frame.
+const Input = union(enum) {
+    bytes: abi.RocListWith(u8, false),
+    trailers: abi.RocList(abi.HttpResponseHeader),
+
+    fn hold(self: *const Input) void {
+        if (slot().*) |*active| {
+            std.debug.assert(active.pending_input == null);
+            active.pending_input = self;
+        }
+    }
+
+    fn release(self: *const Input) void {
+        if (slot().*) |*active| {
+            std.debug.assert(active.pending_input == self);
+            active.pending_input = null;
+        }
+        var roc_host = rocHost();
+        switch (self.*) {
+            Input.bytes => |bytes| bytes.decref(&roc_host),
+            Input.trailers => |trailers| abi.decrefListOfHttpResponseHeader(trailers, &roc_host),
+        }
+    }
+};
+
+pub fn releaseCancelledInput() void {
+    const active = &(slot().* orelse return);
+    if (active.pending_input) |input| input.release();
+}
 
 /// The active sink of code off a fiber, as in tests.
 threadlocal var thread_active: ?Active = null;
@@ -81,8 +113,9 @@ pub fn hostedStreamStart(response: abi.HttpResponse, keep_alive_milliseconds: u6
 }
 
 pub fn hostedStreamWrite(token: u64, bytes: abi.RocListWith(u8, false)) callconv(std.builtin.CallingConvention.c) bool {
-    var roc_host = rocHost();
-    defer bytes.decref(&roc_host);
+    const input = Input{ .bytes = bytes };
+    input.hold();
+    defer input.release();
     return write(token, bytes.items());
 }
 
@@ -98,8 +131,9 @@ pub fn write(token: u64, bytes: []const u8) bool {
 /// 0 accepted, 1 unavailable, 2 pending, 3 closed, 4 invalid, 5 too large.
 /// A pending operation retains no bytes.
 pub fn hostedStreamTryWrite(token: u64, bytes: abi.RocListWith(u8, false)) callconv(std.builtin.CallingConvention.c) u8 {
-    var roc_host = rocHost();
-    defer bytes.decref(&roc_host);
+    const input = Input{ .bytes = bytes };
+    input.hold();
+    defer input.release();
     return tryWrite(token, bytes.items());
 }
 
@@ -120,8 +154,9 @@ pub fn hostedStreamWait(token: u64, body_token: u64, interest: u8) callconv(std.
 }
 
 pub fn hostedStreamFinish(token: u64, trailers: abi.RocList(abi.HttpResponseHeader)) callconv(std.builtin.CallingConvention.c) u8 {
-    var roc_host = rocHost();
-    defer abi.decrefListOfHttpResponseHeader(trailers, &roc_host);
+    const input = Input{ .trailers = trailers };
+    input.hold();
+    defer input.release();
     const current = &(slot().* orelse return 1);
     if (token == 0 or current.token != token or !current.started or current.finished) return 4;
     const finish = current.sink.finish orelse return 1;
@@ -255,4 +290,115 @@ test "duplex effects validate both capabilities and interests before calling tra
     try std.testing.expectEqual(@as(u8, 4), tryWrite(17, "after finish"));
     try std.testing.expectEqual(@as(u8, 4), hostedStreamWait(17, body_token, 3));
     try std.testing.expectEqual(@as(usize, 8), mock.calls);
+}
+
+test "writer inputs release persistent ownership on return or cancellation" {
+    const allocator = @import("../allocator/host_allocator.zig");
+    const Operation = enum { write, try_write, finish };
+    const Probe = struct {
+        memory: allocator.HostAllocator,
+        operation: Operation,
+        cancel: bool,
+        returned: bool = false,
+        model_bytes: ?abi.RocListWith(u8, false) = null,
+
+        const payload = "a heap-backed persistent application value";
+
+        fn complete(context: *anyopaque, bytes: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (self.operation != Operation.try_write) fiber.suspendCurrent();
+            std.debug.assert(std.mem.eql(u8, bytes, payload));
+            if (self.cancel) {
+                const wait = @import("../fiber_wait.zig");
+                if (self.operation == Operation.try_write) wait.cancelCurrent();
+                fiber.current().?.stop.store(fiber.Stop.client_gone, std.builtin.AtomicOrder.release);
+                wait.stopIfStreamEnds();
+            }
+        }
+
+        fn writeBytes(context: *anyopaque, bytes: []const u8) bool {
+            complete(context, bytes);
+            return true;
+        }
+
+        fn tryBytes(context: *anyopaque, bytes: []const u8) u8 {
+            complete(context, bytes);
+            return 2;
+        }
+
+        fn finish(context: *anyopaque, trailers: []const abi.HttpResponseHeader) u8 {
+            complete(context, trailers[0].value.asSlice());
+            return 0;
+        }
+
+        fn start(target: *fiber.Fiber) void {
+            const self: *@This() = @ptrCast(@alignCast(target.userdata.?));
+            activate(.{ .context = self, .start = unusedStart, .abort = unusedAbort, .write = writeBytes, .try_write = tryBytes, .finish = finish });
+            const active = &slot().*.?;
+            active.started = true;
+            active.token = 1;
+            allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.persistent, .generation = 0 });
+            var host = rocHost();
+            switch (self.operation) {
+                Operation.write, Operation.try_write => {
+                    const bytes = abi.RocListWith(u8, false).fromSlice(payload, &host);
+                    // A model can keep its own reference while a handler writes the bytes.
+                    if (self.operation == Operation.write) {
+                        bytes.incref(1);
+                        self.model_bytes = bytes;
+                    }
+                    self.enterRequest();
+                    if (self.operation == Operation.write) {
+                        std.debug.assert(hostedStreamWrite(1, bytes));
+                    } else {
+                        std.debug.assert(hostedStreamTryWrite(1, bytes) == 2);
+                    }
+                },
+                Operation.finish => {
+                    const header = abi.HttpResponseHeader{ .name = abi.RocStr.fromSlice("example", &host), .value = abi.RocStr.fromSlice(payload, &host) };
+                    self.enterRequest();
+                    const trailers = abi.RocList(abi.HttpResponseHeader).fromSlice(&.{header}, &host);
+                    std.debug.assert(hostedStreamFinish(1, trailers) == 0);
+                },
+            }
+            self.returned = true;
+        }
+
+        fn enterRequest(self: *@This()) void {
+            allocator_context.clearCurrent();
+            allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.request, .generation = 1 });
+        }
+        fn unusedStart(_: *anyopaque, _: *const abi.HttpResponse, _: u64, _: []const u8, _: bool, _: ?u64, _: bool) bool {
+            unreachable;
+        }
+        fn unusedAbort(_: *anyopaque) void {
+            unreachable;
+        }
+    };
+
+    for ([_]Operation{ Operation.write, Operation.try_write, Operation.finish }) |operation| {
+        for ([_]bool{ false, true }) |cancel| {
+            var probe = Probe{ .memory = .{ .persistent_allocator = std.testing.allocator, .request_allocator = std.testing.allocator }, .operation = operation, .cancel = cancel };
+            const target = try fiber.Fiber.create();
+            defer target.destroy();
+            target.prepare(Probe.start, &probe);
+            fiber.resumeFiber(target);
+            if (operation != Operation.try_write) {
+                try std.testing.expect(!target.finished);
+                fiber.resumeFiber(target);
+            }
+            try std.testing.expect(target.finished);
+            try std.testing.expectEqual(cancel, target.cancelled);
+            try std.testing.expectEqual(!cancel, probe.returned);
+            try std.testing.expect(target.locals.response.?.pending_input == null);
+            if (probe.model_bytes) |bytes| {
+                allocator_context.setCurrent(.{ .host_allocator = &probe.memory, .domain = allocator.Domain.persistent, .generation = 0 });
+                defer allocator_context.clearCurrent();
+                var host = rocHost();
+                defer bytes.decref(&host);
+                try std.testing.expect(bytes.isUnique());
+                try std.testing.expectEqualStrings(Probe.payload, bytes.items());
+            }
+        }
+    }
 }
