@@ -198,6 +198,9 @@ def check_http_features(port, request=request):
     check("no precompressed file", (status, received, headers.get("content-encoding"), headers.get("vary")), (200, b"p{}", None, "accept-encoding"))
     status, headers, _ = request(port, "/pre/app.js", {"Accept-Encoding": "br"})
     check("the precompressed file's own ETag", headers["etag"].endswith('-br"'), True)
+    status, cached, body = request(port, "/pre/app.js", {"Accept-Encoding": "br", "If-None-Match": headers["etag"]})
+    check("revalidate the precompressed representation",
+          (status, cached.get("vary"), cached.get("etag"), body), (304, "accept-encoding", headers["etag"], b""))
     for path, coding, size, vary in (("/pre/app.js", "br", len(b"brotli-bytes"), "accept-encoding"),
                                      ("/pre/app.js", "gzip", len(b"gzip-bytes"), "accept-encoding"),
                                      ("/pre/app.js", "identity", len(b"console.log(1)"), "accept-encoding"),

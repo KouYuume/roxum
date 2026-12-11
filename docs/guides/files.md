@@ -97,7 +97,8 @@ body at or under `above_bytes` is sent as it is, without `vary`. The host compre
 - A body written as it goes (`Reply.stream`) is compressed part by part: each write reaches the client at once. The
   keep-alive bytes are compressed with it, and a body that ends on a drain still ends its gzip stream
 - A file is compressed whole, sent chunked as its length is not known then. A request for a range is not
-  compressed, and neither is a precompressed file again
+  compressed, and neither is a precompressed file again. A conditional GET or HEAD that returns 304 carries the
+  same `Vary: Accept-Encoding` as the corresponding 200 response when the file is eligible for gzip
 - Do not compress responses that hold a secret and text from the request in one body on TLS: their compressed length
   can tell the secret (BREACH)
 

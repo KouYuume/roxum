@@ -78,6 +78,21 @@ def check_files(port, public):
     if len(body) * 4 > len(page):
         raise RuntimeError(f"file: {len(body)} compressed bytes of {len(page)}")
     check("file: as it is without gzip", request(port, "/file/page.html")[::2], (200, page))
+    for name, method, request_headers, validator, vary in (
+        ("page.html", "GET", GZIP, "If-None-Match", "accept-encoding"),
+        ("page.html", "HEAD", {}, "If-Modified-Since", "accept-encoding"),
+        ("page.html", "GET", {**GZIP, "Range": "bytes=invalid"}, "If-None-Match", None),
+        ("tiny.txt", "GET", GZIP, "If-None-Match", None),
+        ("photo.png", "GET", GZIP, "If-None-Match", None),
+    ):
+        path = f"/file/{name}"
+        status, original, _ = request(port, path, request_headers, method)
+        check(f"{method} {name} {request_headers} before revalidation", (status, original.get("vary")), (200, vary))
+        value = original["etag" if validator == "If-None-Match" else "last-modified"]
+        status, cached, body = request(port, path, {**request_headers, validator: value}, method)
+        check(f"{method} {name} {request_headers} revalidated with {validator}",
+              (status, cached.get("vary"), cached.get("etag"), cached.get("content-encoding"), body),
+              (304, vary, original["etag"], None, b""))
     status, headers, body = request(port, "/file/page.html", GZIP, "HEAD")
     check("file: HEAD", (status, headers.get("content-encoding"), body), (200, "gzip", b""))
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9"})
