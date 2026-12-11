@@ -1,10 +1,8 @@
 //! Files under roots the app opens at startup. A root is a directory
 //! held open; a file is opened beneath it, and neither a path nor a
-//! symbolic link leads out of it: Linux resolves the path with `openat2`'s
-//! `RESOLVE_BENEATH`, and macOS checks where the opened file really is
-//! (`F_GETPATH`). Both leave links within the root working, as Go's
-//! `os.Root` does. Opening and reading block the thread, so on a request
-//! fiber they run on a blocking-work thread.
+//! symbolic link leads out of it. Linux uses `openat2`; macOS opens a
+//! link-free relative path from the root descriptor. On a request
+//! fiber, opens and reads run on a blocking-work thread.
 const std = @import("std");
 const builtin = @import("builtin");
 const errno = @import("net/errno.zig");
@@ -18,13 +16,6 @@ const maximum_roots = 64;
 
 const Root = struct {
     descriptor: c_int,
-    /// Where the root really is, for macOS to check opened files against.
-    real_path: [std.fs.max_path_bytes]u8 = undefined,
-    real_length: usize = 0,
-
-    fn realPath(self: *const Root) []const u8 {
-        return self.real_path[0..self.real_length];
-    }
 };
 
 var roots_lock: sync.Mutex = .{};
@@ -45,15 +36,11 @@ pub fn openRoot(path: []const u8) RootError!u64 {
         else => error.Failed,
     };
     errdefer _ = std.c.close(descriptor);
-    var root = Root{ .descriptor = descriptor };
-    if (builtin.os.tag == std.Target.Os.Tag.macos) {
-        root.real_length = try realPathOf(descriptor, &root.real_path);
-    }
     roots_lock.lock();
     defer roots_lock.unlock();
     const count = root_count.load(std.builtin.AtomicOrder.monotonic);
     if (count == maximum_roots) return error.Failed;
-    roots[count] = root;
+    roots[count] = .{ .descriptor = descriptor };
     root_count.store(count + 1, std.builtin.AtomicOrder.release);
     return count + 1;
 }
@@ -156,34 +143,71 @@ fn openBeneathLinux(root: c_int, path: [*:0]const u8) OpenError!c_int {
 }
 
 fn openBeneathMac(root: *const Root, path: [*:0]const u8) OpenError!c_int {
-    const descriptor = while (true) {
-        const opened = std.c.openat(root.descriptor, path, open_flags);
-        if (opened >= 0) break opened;
-        switch (errno.lastError()) {
-            std.c.E.INTR => continue,
-            std.c.E.NOENT, std.c.E.NOTDIR, std.c.E.LOOP, std.c.E.ACCES, std.c.E.PERM, std.c.E.NAMETOOLONG => return error.NotFound,
-            else => return error.Failed,
-        }
-    };
-    errdefer _ = std.c.close(descriptor);
-    var real: [std.fs.max_path_bytes]u8 = undefined;
-    const length = realPathOf(descriptor, &real) catch return error.Failed;
-    if (!isWithin(root.realPath(), real[0..length])) return error.NotFound;
+    // Darwin's O_NOFOLLOW_ANY applies to every component. The pinned Zig
+    // binding names this bit ALERT.
+    const nofollow_any: u32 = 0x20000000;
+    const confined_flags: std.c.O = @bitCast(@as(u32, @bitCast(open_flags)) | nofollow_any);
+    if (!hasParentComponent(std.mem.span(path))) {
+        if (try macOpenAt(root.descriptor, path, confined_flags)) |descriptor| return descriptor;
+    }
+
+    // Resolve links to a candidate name. Root and file names can change
+    // between F_GETPATH calls, so only the descriptor-relative reopen can
+    // authorize serving it.
+    var lookup_flags = open_flags;
+    lookup_flags.EVTONLY = true;
+    const candidate = try macOpenAt(root.descriptor, path, lookup_flags) orelse return error.NotFound;
+    defer close(candidate);
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    var file_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root_path = try realPathOf(root.descriptor, &root_buffer);
+    const file_path = try realPathOf(candidate, &file_buffer);
+    const relative = relativeToRoot(root_path, file_path) orelse return error.NotFound;
+    const descriptor = try macOpenAt(root.descriptor, relative.ptr, confined_flags) orelse return error.NotFound;
+    errdefer close(descriptor);
+    var expected: std.c.Stat = undefined;
+    var actual: std.c.Stat = undefined;
+    if (std.c.fstat(candidate, &expected) != 0 or std.c.fstat(descriptor, &actual) != 0) return error.Failed;
+    if (actual.dev != expected.dev or actual.ino != expected.ino) return error.NotFound;
     return descriptor;
 }
 
-/// Where the open file `descriptor` really is, links resolved (macOS).
-fn realPathOf(descriptor: c_int, buffer: *[std.fs.max_path_bytes]u8) error{Failed}!usize {
-    if (std.c.fcntl(descriptor, std.c.F.GETPATH, buffer) != 0) return error.Failed;
-    return std.mem.indexOfScalar(u8, buffer, 0) orelse error.Failed;
+/// A symlink refused by the flags or a link loop returns null.
+fn macOpenAt(root: c_int, path: [*:0]const u8, flags: std.c.O) OpenError!?c_int {
+    while (true) {
+        const descriptor = std.c.openat(root, path, flags);
+        if (descriptor >= 0) return descriptor;
+        switch (errno.lastError()) {
+            std.c.E.INTR => continue,
+            std.c.E.LOOP => return null,
+            std.c.E.NOENT, std.c.E.NOTDIR, std.c.E.ACCES, std.c.E.PERM, std.c.E.NAMETOOLONG => return error.NotFound,
+            else => return error.Failed,
+        }
+    }
 }
 
-fn isWithin(root: []const u8, path: []const u8) bool {
-    if (!std.mem.startsWith(u8, path, root)) return false;
-    if (path.len == root.len) return true;
-    // The root itself may be `/`.
-    if (root.len > 0 and root[root.len - 1] == '/') return true;
-    return path[root.len] == '/';
+fn realPathOf(descriptor: c_int, buffer: *[std.fs.max_path_bytes]u8) error{Failed}![:0]const u8 {
+    if (std.c.fcntl(descriptor, std.c.F.GETPATH, buffer) != 0) return error.Failed;
+    const end = std.mem.indexOfScalar(u8, buffer, 0) orelse return error.Failed;
+    return buffer[0..end :0];
+}
+
+fn hasParentComponent(path: []const u8) bool {
+    var components = std.mem.splitScalar(u8, path, '/');
+    while (components.next()) |component| {
+        if (std.mem.eql(u8, component, "..")) return true;
+    }
+    return false;
+}
+
+fn relativeToRoot(root: []const u8, path: [:0]const u8) ?[:0]const u8 {
+    if (root.len == 0 or !std.mem.startsWith(u8, path, root)) return null;
+    if (path.len == root.len) return ".";
+    const boundary = if (std.mem.eql(u8, root, "/")) 0 else root.len;
+    if (path[boundary] != '/') return null;
+    const suffix = path[boundary + 1 ..];
+    if (suffix.len == 0 or suffix[0] == '/' or hasParentComponent(suffix)) return null;
+    return suffix;
 }
 
 /// Reads up to `buffer.len` bytes at `offset`; 0 at the end. Blocks the
@@ -201,10 +225,11 @@ pub fn close(descriptor: c_int) void {
     _ = std.c.close(descriptor);
 }
 
-test "a path is within a root only below it" {
-    try std.testing.expect(isWithin("/srv/public", "/srv/public"));
-    try std.testing.expect(isWithin("/srv/public", "/srv/public/a.txt"));
-    try std.testing.expect(!isWithin("/srv/public", "/srv/publicity/a.txt"));
-    try std.testing.expect(!isWithin("/srv/public", "/srv/private/a.txt"));
-    try std.testing.expect(isWithin("/", "/etc/passwd"));
+test "a canonical file name yields a confined relative path" {
+    try std.testing.expectEqualStrings(".", relativeToRoot("/srv/public", "/srv/public").?);
+    try std.testing.expectEqualStrings("a.txt", relativeToRoot("/srv/public", "/srv/public/a.txt").?);
+    try std.testing.expectEqualStrings("srv/public", relativeToRoot("/", "/srv/public").?);
+    try std.testing.expect(relativeToRoot("/srv/public", "/srv/publicity/a.txt") == null);
+    try std.testing.expect(relativeToRoot("/srv/public", "/srv/public//a.txt") == null);
+    try std.testing.expect(relativeToRoot("/srv/public", "/srv/public/sub/../a.txt") == null);
 }
