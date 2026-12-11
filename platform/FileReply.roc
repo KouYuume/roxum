@@ -181,9 +181,9 @@ FileReply := [].{
 	## whole), `Part` for the bytes to send, `Unsatisfiable` for 416.
 	range : Str, U64 -> [Whole, Part({ start : U64, length : U64 }), Unsatisfiable]
 	range = |header, size| {
-		spec = match strip_prefix(Str.trim(header), "bytes=") {
-			Ok(rest) => rest
-			Err(_) => return Whole
+		spec = match Str.split_first(Str.trim(header), "=") {
+			Ok(parts) if lower(parts.before) == "bytes" => parts.after
+			_ => return Whole
 		}
 		match Str.split_on(spec, "-") {
 			["", suffix] =>
@@ -543,9 +543,6 @@ matches_etag = |value, tag| {
 etag_space : U8 -> Bool
 etag_space = |byte| byte == ' ' or byte == '\t'
 
-strip_prefix : Str, Str -> Try(Str, [NoPrefix])
-strip_prefix = |text, prefix| if Str.starts_with(text, prefix) { Ok(Str.drop_prefix(text, prefix)) } else { Err(NoPrefix) }
-
 ## A path under the root: leading slashes, as in a URL path, are dropped.
 relative : Str -> Str
 relative = |path| {
@@ -627,6 +624,10 @@ expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since:
 expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("yesterday") }, "W/\"a\"", 0)
 
 expect FileReply.range("bytes=0-9", 100) == Part({ start: 0, length: 10 })
+expect FileReply.range("ByTeS=0-9", 100) == Part({ start: 0, length: 10 })
+expect FileReply.range("BYTES=100-", 100) == Unsatisfiable
+expect FileReply.range("Bytes =0-9", 100) == Whole
+expect FileReply.range("Bytes==0-9", 100) == Whole
 expect FileReply.range("bytes=90-", 100) == Part({ start: 90, length: 10 })
 expect FileReply.range("bytes=-10", 100) == Part({ start: 90, length: 10 })
 expect FileReply.range("bytes=-500", 100) == Part({ start: 0, length: 100 })

@@ -51,7 +51,7 @@ Either way:
 - The response has `ETag` and `Last-Modified`, and `If-None-Match` or `If-Modified-Since` that match get 304. A malformed
   or repeated `If-Modified-Since` is ignored. `If-None-Match` accepts a standalone `*` or a list of quoted entity tags
   across one or more field lines. A comma inside a quoted tag is part of the tag
-- A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
+- The `bytes` range unit is case-insensitive. A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
   When either `Range` or `If-Range` is repeated, the server ignores `Range`.
   A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200
 - The host reads the file in 64 KiB parts on threads of its own, so a slow disk does not hold other requests, and

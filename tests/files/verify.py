@@ -153,11 +153,13 @@ def check_http_features(port, request=request):
         check(f"{prefix}: If-None-Match first", request(port, f"{prefix}/a.txt", {"If-None-Match": '"x"', "If-Modified-Since": modified})[0], 200)
         check(f"{prefix}: HEAD 304", request(port, f"{prefix}/a.txt", {"If-None-Match": tag}, "HEAD")[0], 304)
 
-        status, headers, body = request(port, f"{prefix}/a.txt", {"Range": "bytes=1-3"})
-        check(f"{prefix}: a range", (status, body, headers.get("content-range"), headers.get("content-length")), (206, b"ell", "bytes 1-3/5", "3"))
+        for unit in ("bytes", "ByTeS"):
+            status, headers, body = request(port, f"{prefix}/a.txt", {"Range": f"{unit}=1-3"})
+            check(f"{prefix}: range unit {unit}", (status, body, headers.get("content-range"), headers.get("content-length")),
+                  (206, b"ell", "bytes 1-3/5", "3"))
         check(f"{prefix}: a suffix range", request(port, f"{prefix}/a.txt", {"Range": "bytes=-2"})[::2], (206, b"lo"))
         check(f"{prefix}: an open range", request(port, f"{prefix}/a.txt", {"Range": "bytes=3-"})[::2], (206, b"lo"))
-        status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "bytes=9-"})
+        status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "BYTES=9-"})
         check(f"{prefix}: an unsatisfiable range", (status, headers.get("content-range")), (416, "bytes */5"))
         for invalid in ("bytes=5-x", "bytes=5-4", "bytes=0-+1", "bytes=5-0x10"):
             status, headers, body = request(port, f"{prefix}/a.txt", {"Range": invalid})
