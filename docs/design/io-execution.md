@@ -6,7 +6,7 @@ The application can write sequential effectful code without blocking its Roc thr
 
 Request-local state lives in `fiber.Locals`, including allocation context, body-reader and response-writer capabilities, and debug/log labels. A resumed request must never inherit another request's allocator or handles.
 
-Each suspended request retains its stack and live allocations. Completion, cancellation, and disconnect release those resources exactly once. External resources such as TCP connections and database transactions must be cleaned up when the request ends. Transaction boundaries must not be moved merely to make an API appear pure.
+Each suspended request retains its stack and live allocations. Completion, cancellation, and disconnect release those resources exactly once. While a response writer borrows a Roc byte list or trailers, its active capability records the owned input. A normal return releases it after the borrow ends. Cancellation releases it on the fiber before the stack is abandoned, including references to persistent values inside trailers. External resources such as TCP connections and database transactions must be cleaned up when the request ends. Transaction boundaries must not be moved merely to make an API appear pure.
 
 The supervisor and worker topology, thread configuration, and graceful shutdown behavior are described in [deployment](../guides/deployment.md). Memory ownership is specified in [execution and ownership](execution-model.md).
 
