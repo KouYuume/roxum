@@ -281,6 +281,17 @@ def run_checks(server, port, public):
     print("a 32 MiB file: PASS")
     check_slow_reader(port)
     print("clients that do not read: PASS")
+    moved = public.rename(public.with_name("renamed"))
+    public.mkdir()
+    (public / "a.txt").write_text("replacement")
+    for prefix in ("/serve", "/files"):
+        for filename in ("a.txt", "link_in.txt"):
+            check(f"{prefix}: opened root after rename, {filename}",
+                  fetch(port, f"{prefix}/{filename}")[::3], (200, b"hello"))
+    (public / "a.txt").unlink()
+    public.rmdir()
+    moved.rename(public)
+    print("opened root after rename: PASS")
     check_no_open_files(port, workers[0])
     print("clients that go half way: PASS")
     if stop(server) != 0:

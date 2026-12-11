@@ -8,7 +8,8 @@ A reverse proxy can do either in front of roxum (nginx's `location` with `root`,
 
 ## Serving a directory
 
-Open the directory as a root in `init!` and keep it in the model. A root that cannot be opened stops startup.
+Open the directory as a root in `init!` and keep it in the model. The handle continues to serve the same directory if it is renamed.
+A root that cannot be opened stops startup.
 
 ```roc
 Model := { public : FileRoot }
