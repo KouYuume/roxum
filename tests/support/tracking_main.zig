@@ -214,6 +214,10 @@ fn runWorker(port_override: ?u16, check_init: bool) c_int {
     defer environment.deinit();
 
     const result = if (check_init) host.server.checkInit(&environment) else host.server.run(&environment, .{}, port_override);
+    if (check_init and environment.persistent.invalid_frees != 0) {
+        host.diagnostics.hostFailed(error.InvalidFree);
+        return 2;
+    }
     if (check_init and environment.persistent.liveCount() != 0) {
         host.diagnostics.hostFailed(error.PersistentAllocationLeak);
         return 2;
