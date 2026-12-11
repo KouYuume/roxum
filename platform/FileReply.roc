@@ -282,15 +282,26 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		|> with_header("last-modified", last_modified)
 		|> with_header("accept-ranges", "bytes")
 	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
+	range_field = single_header_value(request, "range")
+	# Ranges use the file's own bytes, and precompressed files already have a coding.
+	dynamic = if coding == "" and range_field == Err(Missing) {
+		compression
+	} else {
+		Err(NotCompressible)
+	}
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
 		if_none_match: if_none_match_value(request),
 		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
-		return { ..response, status: 304, headers, body: Http.ResponseBody.Empty }
+		varied = match dynamic {
+			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
+				with_header(headers, "vary", "accept-encoding")
+			_ => headers
+		}
+		return { ..response, status: 304, headers: varied, body: Http.ResponseBody.Empty }
 	}
-	range_field = single_header_value(request, "range")
 	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request, last_modified) {
 		match range_field {
 			Ok(value) => FileReply.range(value, chosen.size)
@@ -307,15 +318,8 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 			body: Http.ResponseBody.Empty,
 		}
 		Whole => {
-			# A range is of the file's own bytes, so a ranged request is not
-			# compressed; nor is a precompressed file again.
-			planned = match compression {
-				Ok(options) =>
-					if coding == "" and range_field == Err(Missing) {
-						Compression.plan(request, options, { ..response, headers }, Ok(chosen.size))
-					} else {
-						{ headers, gzip: Bool.False }
-					}
+			planned = match dynamic {
+				Ok(options) => Compression.plan(request, options, { ..response, headers }, Ok(chosen.size))
 				Err(NotCompressible) => { headers, gzip: Bool.False }
 			}
 			stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)

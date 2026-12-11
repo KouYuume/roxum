@@ -119,11 +119,11 @@ Compression := [].{
 	## only.
 	plan : Http.Request, { above_bytes : U64 }, Http.Response, Try(U64, [Unknown]) -> { headers : List(Http.ResponseHeader), gzip : Bool }
 	plan = |request, options, response, length| {
-		large = match length {
-			Ok(known) => known > options.above_bytes
-			Err(Unknown) => Bool.True
+		can_compress = match length {
+			Ok(known) => Compression.eligible(response.status, response.headers, known, options.above_bytes)
+			Err(Unknown) => Compression.eligible_type(response.status, response.headers)
 		}
-		if !large or !Compression.eligible_type(response.status, response.headers) {
+		if !can_compress {
 			{ headers: response.headers, gzip: Bool.False }
 		} else {
 			varied = with_header(response.headers, "vary", "accept-encoding")
