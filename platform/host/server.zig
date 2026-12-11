@@ -223,10 +223,7 @@ fn runRocThread(comptime Environment: type) fn (
             startup: *Startup,
         ) void {
             stack_overflow.installThread() catch diagnostics.fatal("failed to give the Roc thread a signal stack");
-            serveDispatched(environment, limits, handoff, startup) catch |err| {
-                diagnostics.hostFailed(err);
-                std.process.exit(1);
-            };
+            serveDispatched(environment, limits, handoff, startup) catch |err| exitFailedWorker(err);
         }
     }.run;
 }
@@ -237,15 +234,11 @@ fn serveDispatched(
     handoff: *event_loop.Handoff,
     startup: *Startup,
 ) !void {
+    // Once failure is published, the waiting thread may destroy the allocator.
+    errdefer startup.finish(Startup.Result.failed);
     var host_allocator = environment.hostAllocator();
     var roc_host = runtime.makeRocHost(@ptrCast(&host_allocator));
-    var application = initializeApplication(
-        &host_allocator,
-        &roc_host,
-    ) catch |err| {
-        startup.finish(Startup.Result.failed);
-        return err;
-    };
+    var application = try initializeApplication(&host_allocator, &roc_host);
     defer if (application.listen_options.tls) |options| options.deinit();
     defer deinitializeModel(
         &application.model_root,
@@ -253,51 +246,60 @@ fn serveDispatched(
         environment.generation,
     );
     try environment.capturePersistentBaseline();
-    const settings = applyListenOptions(limits, application.listen_options) catch |err| {
-        startup.finish(Startup.Result.failed);
-        return err;
-    };
-    const application_limits = settings.limits;
+    const settings = try applyListenOptions(limits, application.listen_options);
     startup.finish(.{ .ready = .{ .options = application.listen_options, .settings = settings } });
     const waits = startup.waitHandoff();
 
+    serveWorkerThreads(environment, settings, handoff, waits, &application.model_root);
+}
+
+fn exitFailedWorker(err: anyerror) noreturn {
+    diagnostics.hostFailed(err);
+    std.process.exit(1);
+}
+
+// Detached threads borrow the model and Shared. Keep their owning frames live until process exit.
+fn serveWorkerThreads(
+    environment: anytype,
+    settings: Settings,
+    handoff: *event_loop.Handoff,
+    waits: *scheduler_module.Waits,
+    model_root: *bridge.ModelRoot,
+) noreturn {
     // Sockets a request waits on suspend its fiber instead of the thread.
     tcp.fiber_wait = fiber_wait.waitSocketHook;
 
     const Request = RequestFiber(@TypeOf(environment.*));
     var shared = Request.Shared{
-        .limits = application_limits,
+        .limits = settings.limits,
         .handoff = handoff,
-        .model_root = &application.model_root,
+        .model_root = model_root,
     };
     // `init!` has run, on this thread alone: the other Roc threads start
     // only now. The interpreter makes its process-wide RocOps on the
     // first call without a lock.
     roc_initialized.store(true, std.builtin.AtomicOrder.release);
     for (1..settings.threads) |index| {
-        const own = try std.heap.page_allocator.create(@TypeOf(environment.*));
+        const own = std.heap.page_allocator.create(@TypeOf(environment.*)) catch |err| exitFailedWorker(err);
         own.* = environment.workerClone();
-        const other = try std.heap.page_allocator.create(Request.Thread);
+        const other = std.heap.page_allocator.create(Request.Thread) catch |err| exitFailedWorker(err);
         other.* = .{ .index = index, .environment = own, .io = event_loop.Loop.initRoc(handoff, index), .waits = waits };
-        try spawnRocThread(Request, other, &shared);
+        spawnRocThread(Request, other, &shared);
     }
     var thread = Request.Thread{ .index = 0, .environment = environment, .io = event_loop.Loop.initRoc(handoff, 0), .waits = waits };
-    try serveJobs(Request, &thread, &shared);
+    serveJobs(Request, &thread, &shared) catch |err| exitFailedWorker(err);
 }
 
 /// Set once `init!` has run. A Roc thread other than the first starts only
 /// after it.
 var roc_initialized = std.atomic.Value(bool).init(false);
 
-fn spawnRocThread(comptime Request: type, thread: *Request.Thread, shared: *Request.Shared) !void {
+fn spawnRocThread(comptime Request: type, thread: *Request.Thread, shared: *Request.Shared) void {
     std.debug.assert(roc_initialized.load(std.builtin.AtomicOrder.acquire));
     const Run = struct {
         fn run(own: *Request.Thread, process: *Request.Shared) void {
             stack_overflow.installThread() catch diagnostics.fatal("failed to give a Roc thread a signal stack");
-            serveJobs(Request, own, process) catch |err| {
-                diagnostics.hostFailed(err);
-                std.process.exit(1);
-            };
+            serveJobs(Request, own, process) catch |err| exitFailedWorker(err);
         }
     };
     const spawned = std.Thread.spawn(.{}, Run.run, .{ thread, shared }) catch diagnostics.fatal("failed to spawn a Roc thread");
@@ -306,7 +308,7 @@ fn spawnRocThread(comptime Request: type, thread: *Request.Thread, shared: *Requ
 
 /// A Roc thread's work: the process poller's events (connections to read
 /// and write, waiting fibers whose wait ended), then its jobs.
-fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.Shared) !void {
+fn serveJobs(comptime Request: type, thread: *Request.Thread, shared: *Request.Shared) !noreturn {
     const work = &shared.handoff.work;
     while (true) {
         // What the poller reports goes before new work: a head read now

@@ -5784,3 +5784,6 @@ pub extern fn roc_handle(arg0: RocBox, arg1: HttpRequest) callconv(.c) HostRespo
 /// Entrypoint: init_for_host!
 pub extern fn roc_init() callconv(.c) Init_for_hostResult;
 
+/// Entrypoint: release_model
+pub extern fn roc_release_model(arg0: RocBox) callconv(.c) void;
+

@@ -13,7 +13,7 @@ import pf.Server
 ## the working directory.
 Settings : {
 	name : Str,
-	listen : { port : U16 },
+	listen : { port : U16, path : Try(Str, [Missing]) },
 	database : { host : Str, port : U16, replicas : List(Str) },
 	log : { level : [Info, Debug], json : Bool },
 	timeout_seconds : Try(U32, [Missing]),
@@ -34,7 +34,10 @@ init! = |{}| {
 	Ok({
 		model: { settings },
 		listen: {
-			endpoint: Server.Endpoint.Tcp({ address: IpAddr.V4((127, 0, 0, 1)), port: settings.listen.port }),
+			endpoint: match settings.listen.path {
+				Ok(path) => Server.Endpoint.Unix({ path: path })
+				Err(Missing) => Server.Endpoint.Tcp({ address: IpAddr.V4((127, 0, 0, 1)), port: settings.listen.port })
+			},
 			timeouts: Server.Timeouts.defaults,
 			limits: Server.Limits.defaults,
 		},

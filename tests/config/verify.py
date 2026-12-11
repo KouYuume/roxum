@@ -62,7 +62,7 @@ def refuse(executable, directory, label, expected_message):
         raise RuntimeError(f"{label}: a value appeared in the startup error")
 
 
-def main(executable, contract_alloc):
+def main(executable, aligned_model, contract_alloc):
     with tempfile.TemporaryDirectory() as directory:
         config = pathlib.Path(directory) / "config"
         local = config / "local.toml"
@@ -87,7 +87,20 @@ def main(executable, contract_alloc):
 
         # An empty override keeps the base.
         local.write_text("")
+        # Cover nested references and a scalar with stricter alignment than a pointer.
+        for app in (executable, aligned_model):
+            subprocess.run([app, "--check-init"], cwd=directory, check=True, timeout=10)
         serve(executable, directory, contract_alloc, BASE)
+
+        # Roc hands the model to the host before the host validates this endpoint.
+        local.write_text('[listen]\npath = ""\n')
+        for app in (executable, aligned_model):
+            rejected = subprocess.run([app, "--check-init"], cwd=directory,
+                                      capture_output=True, text=True, timeout=10)
+            check("post-transfer rejection status", rejected.returncode, 1)
+            check("post-transfer rejection stdout", rejected.stdout, "")
+            if "InvalidUnixPath" not in rejected.stderr:
+                raise RuntimeError(f"unexpected post-transfer rejection: {rejected.stderr!r}")
 
         # Tables merge key by key; an array replaces the base array.
         local.write_text(
@@ -129,4 +142,4 @@ def main(executable, contract_alloc):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], os.environ.get("ROXUM_CONTRACT_ALLOC") == "1")
+    main(sys.argv[1], sys.argv[2], os.environ.get("ROXUM_CONTRACT_ALLOC") == "1")

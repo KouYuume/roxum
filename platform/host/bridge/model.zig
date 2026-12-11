@@ -139,7 +139,7 @@ pub const Application = struct {
         roc_host: *abi.RocHost,
     ) (error{ OutOfMemory, StartupFailed } || net.Error)!Application {
         defer abi.decrefListOfStr(value.routes, roc_host);
-        errdefer abi.decrefBox(value.model, roc_host);
+        errdefer abi.roc_release_model(value.model);
         defer value.listen.protocol.decref(roc_host);
         defer value.listen.endpoint.decref(roc_host);
         defer value.listen.metrics.decref(roc_host);
@@ -155,10 +155,7 @@ pub const Application = struct {
         errdefer if (tls) |options| options.deinit();
         const routes = try copyRoutes(value.routes);
         return .{
-            .model_root = ModelRoot.initOwned(
-                value.model,
-                roc_host,
-            ),
+            .model_root = ModelRoot.initOwned(value.model),
             .listen_options = .{
                 .endpoint = endpoint,
                 .http2 = value.listen.protocol.tag == abi.ServerProtocolTag.Http2,
@@ -223,19 +220,14 @@ fn copyRoutes(routes: abi.RocList(abi.RocStr)) error{OutOfMemory}![]const []cons
 
 pub const ModelRoot = struct {
     model: abi.RocBox,
-    roc_host: *abi.RocHost,
     released: bool = false,
 
     /// Owns the boxed model returned by `roc_init`. It is data, not a
     /// function: `roc_handle` calls the top-level router with it, so no
     /// call goes through Roc's erased-callable runtime.
-    pub fn initOwned(
-        model: abi.RocBox,
-        roc_host: *abi.RocHost,
-    ) ModelRoot {
+    pub fn initOwned(model: abi.RocBox) ModelRoot {
         return .{
             .model = model,
-            .roc_host = roc_host,
         };
     }
 
@@ -246,12 +238,10 @@ pub const ModelRoot = struct {
         return self.model;
     }
 
-    /// Releases the host's reference when the worker ends. The box's
-    /// payload type is the app's, which the host does not know, so values
-    /// inside it are not released: the process is about to exit.
+    /// Roc releases the box and its contents using the application's model type.
     pub fn deinit(self: *ModelRoot) void {
         std.debug.assert(!self.released);
-        abi.decrefBox(self.model, self.roc_host);
+        abi.roc_release_model(self.model);
         self.released = true;
     }
 };

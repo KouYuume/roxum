@@ -66,6 +66,7 @@ platform "roxum"
 	provides {
 		"roc_handle": handle_for_host!,
 		"roc_init": init_for_host!,
+		"roc_release_model": release_model,
 	}
 	hosted {
 		"roxum_body_limit_streamed": HostBody.limit_streamed!,
@@ -217,6 +218,10 @@ init_for_host! = |{}|
 		})
 		Err(error) => Err(error)
 	}
+
+## Consumes the host reference using the concrete application model layout.
+release_model : Box(Model) -> {}
+release_model = |_model| {}
 
 ## Routes one request. The host gets the response and the route pattern that
 ## answered it, empty when none did, for its access log.

@@ -1,10 +1,12 @@
 # Execution and ownership
 
-## Root handler
+## Application model
 
-`roc_init()` returns an erased callable capturing the model and router. The host retains one root ownership for the worker lifetime. Before each request it retains the callable through generated glue; `roc_handle` consumes that invocation ownership. The returned response belongs to the host until encoding, sending, and generated-glue cleanup finish. Dropping the root must also drop its captures.
+`roc_init` transfers an owned `Box(Model)` to the host. Before each request the host retains the box through generated glue. `roc_handle` consumes that reference and dispatches the request in Roc. The host owns the returned response through encoding, sending and cleanup.
 
-Never implement Roc reference counts by hand. Contract tests check zero, one, and repeated calls, missing retains, final capture cleanup, zero live request allocations, and return to the persistent allocation baseline.
+When the host explicitly drops the root, it transfers its reference to `roc_release_model`. This happens when `--check-init` succeeds, when the host rejects the options returned by `roc_init`, and when the owning Roc thread unwinds before sharing the model. Roc uses the concrete model layout to release the box and its fields. Once the worker enters its serving loop, detached threads can borrow the root. A fatal serving error or the end of a drain terminates the worker with the owning frames still live. The OS reclaims its memory.
+
+Use generated glue for retains and typed Roc code for model release. Never implement Roc reference counts by hand.
 
 ## Allocation domains
 
