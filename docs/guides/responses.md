@@ -53,7 +53,8 @@ encode it with `Json.to_str_try` and decide what a failure answers.
 ## Bytes
 
 `Reply.bytes` takes the media type, so a browser never has to guess one from the content. A string literal is checked at
-compile time; a value computed at run time goes through `MediaType.from_str`.
+compile time; a value computed at run time goes through `MediaType.from_str`. Both forms reject carriage returns and
+line feeds anywhere in the media type.
 
 ```roc
 Reply.bytes(pdf, "application/pdf")

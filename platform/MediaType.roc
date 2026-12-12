@@ -1,3 +1,5 @@
+import HeaderValue
+
 ## A media type for a `Content-Type` field, such as `application/pdf`.
 ##
 ## A string literal whose expected type is `MediaType` is checked at compile time,
@@ -17,6 +19,7 @@ MediaType :: Str.{
 	## Converts a string computed at run time, such as a type stored with an upload.
 	from_str : Str -> Try(MediaType, [InvalidMediaType])
 	from_str = |raw| {
+		if HeaderValue.has_crlf(raw) { return Err(InvalidMediaType) }
 		pieces = Str.split_on(raw, ";")
 		essence = Str.split_on(List.first(pieces) ?? "", "/")
 		valid = match essence {
@@ -67,3 +70,6 @@ expect MediaType.from_str("a b/c") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; charset") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; charset=") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv\r\nx: y") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv;\tcharset=utf-8") == Ok(MediaType.("text/csv;\tcharset=utf-8"))
+expect MediaType.from_str("text/csv;\rcharset=utf-8") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; charset=utf-8\n") == Err(InvalidMediaType)
