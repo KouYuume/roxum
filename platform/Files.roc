@@ -19,9 +19,10 @@ import Reply
 ##         .route("/static/{*path}", MethodRouter.get(Files.serve(|model| model.public)))
 ## ```
 ##
-## Either way the response has a `content-type` from the file's extension,
-## `ETag` and `Last-Modified`, and answers conditional requests (304) and a
-## single byte range (206). A directory answers with its `index.html` when
+## File responses include an `ETag` and a `content-type` from the file's
+## extension. They include `Last-Modified` for modification dates in years
+## 1900 through 9999. They support conditional requests (304) and a single
+## byte range (206). A directory answers with its `index.html` when
 ## the URL path ends in `/`, and redirects to that URL otherwise. The host
 ## reads files off the request threads, so a slow disk does not hold other
 ## requests.

@@ -48,8 +48,8 @@ Either way:
   with the `/`. There are no directory listings
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
-- The response has `ETag` and `Last-Modified`, and `If-None-Match` or `If-Modified-Since` that match get 304. A malformed
-  or repeated `If-Modified-Since` is ignored. `If-None-Match` accepts a standalone `*` or a list of quoted entity tags
+- The response has an `ETag` and includes `Last-Modified` for file dates in years 1900 through 9999.
+  Matching `If-None-Match` or `If-Modified-Since` conditions return 304. A malformed or repeated `If-Modified-Since` is ignored. `If-None-Match` accepts a standalone `*` or a list of quoted entity tags
   across one or more field lines. A comma inside a quoted tag is part of the tag. File ETags include the
   modification time in whole seconds, including dates before 1970
 - The `bytes` range unit is case-insensitive. A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
