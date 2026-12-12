@@ -358,6 +358,8 @@ def main():
     parser.add_argument("--timing-jobs", type=int, default=1,
                         help="variants of timing tests to run at once after everything else (default: 1)")
     arguments = parser.parse_args()
+    if arguments.only == "":
+        parser.error("--only requires a nonempty step name")
     if arguments.jobs < 1:
         parser.error("--jobs must be a positive integer")
     if arguments.timing_jobs < 1:
