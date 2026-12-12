@@ -471,19 +471,25 @@ headers_to_str = |header_list| {
 	Ok($raw)
 }
 
-multipart_boundary = |headers|
+# Content-Type is a singleton, including when field names differ only in case.
+single_content_type : List(Http.RequestHeader) -> [One(List(U8)), MissingOrRepeated]
+single_content_type = |headers|
 	match List.keep_if(headers, |field| ascii_lower(Http.HeaderName.inner(field.name)) == "content-type") {
-		[field] => MultipartBody.boundary(field.value)
-		_ => Err(NotMultipart)
+		[field] => One(field.value)
+		_ => MissingOrRepeated
 	}
 
-form_content_type = |headers| {
-	fields = List.keep_if(headers, |field| ascii_lower(Http.HeaderName.inner(field.name)) == "content-type")
-	match fields {
-		[field] => form_media_type(field.value)
-		_ => Bool.False
+multipart_boundary = |headers|
+	match single_content_type(headers) {
+		One(value) => MultipartBody.boundary(value)
+		MissingOrRepeated => Err(NotMultipart)
 	}
-}
+
+form_content_type = |headers|
+	match single_content_type(headers) {
+		One(value) => form_media_type(value)
+		MissingOrRepeated => Bool.False
+	}
 
 form_media_type = |bytes| {
 	type_part = take_token(skip_ows(bytes))
@@ -505,13 +511,20 @@ expect !form_media_type("application/json".to_utf8())
 expect !form_media_type("multipart/form-data".to_utf8())
 expect !form_media_type("application/x-www-form-urlencoded; charset=".to_utf8())
 
-# Content-Type is a singleton; ambiguity is rejected rather than picking a field.
-json_content_type = |headers| {
-	fields = List.keep_if(headers, |field| ascii_lower(Http.HeaderName.inner(field.name)) == "content-type")
-	match fields {
-		[field] => json_media_type(field.value)
-		_ => Bool.False
+json_content_type = |headers|
+	match single_content_type(headers) {
+		One(value) => json_media_type(value)
+		MissingOrRepeated => Bool.False
 	}
+
+expect {
+	value = "application/json".to_utf8()
+	other = Http.RequestHeader.{ name: Http.HeaderName.("accept"), value }
+	field = Http.RequestHeader.{ name: Http.HeaderName.("Content-Type"), value }
+	repeated = Http.RequestHeader.{ name: Http.HeaderName.("content-type"), value }
+	single_content_type([other]) == MissingOrRepeated
+		and single_content_type([other, field]) == One(value)
+		and single_content_type([field, other, repeated]) == MissingOrRepeated
 }
 
 ascii_lower = |value| Str.from_utf8_lossy(
