@@ -154,7 +154,7 @@ FileReply := [].{
 	etag : { size : U64, modified_seconds : I64, directory : Bool }, Str -> Str
 	etag = |entry, coding| {
 		suffix = if coding == "" { "" } else { "-${coding}" }
-		"W/\"${hex(entry.size)}-${hex((if entry.modified_seconds < 0 { 0 } else { entry.modified_seconds }).to_u64_wrap())}${suffix}\""
+		"W/\"${hex(entry.size)}-${hex(entry.modified_seconds.to_u64_wrap())}${suffix}\""
 	}
 
 	## Whether a request with these validators already has the file: an

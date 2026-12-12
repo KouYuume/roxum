@@ -50,7 +50,8 @@ Either way:
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
 - The response has `ETag` and `Last-Modified`, and `If-None-Match` or `If-Modified-Since` that match get 304. A malformed
   or repeated `If-Modified-Since` is ignored. `If-None-Match` accepts a standalone `*` or a list of quoted entity tags
-  across one or more field lines. A comma inside a quoted tag is part of the tag
+  across one or more field lines. A comma inside a quoted tag is part of the tag. File ETags include the
+  modification time in whole seconds, including dates before 1970
 - The `bytes` range unit is case-insensitive. A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
   When either `Range` or `If-Range` is repeated, the server ignores `Range`.
   A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200
