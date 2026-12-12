@@ -81,7 +81,7 @@ fn loadFileBundle(allocator: std.mem.Allocator, path: []const u8, now: std.Io.Ti
 
 /// Why the socket under the TLS client stopped, which the client itself
 /// reports only as a read or write failure.
-const SocketFailure = enum { none, timeout, closed, failed };
+const SocketFailure = enum { none, timeout, failed };
 
 /// Bytes from the socket, waiting no later than `deadline`.
 const SocketReader = struct {
@@ -97,10 +97,9 @@ const SocketReader = struct {
             self.failure = if (err == error.ReceiveTimeout) SocketFailure.timeout else SocketFailure.failed;
             return error.ReadFailed;
         };
-        if (count == 0) {
-            self.failure = SocketFailure.closed;
-            return error.EndOfStream;
-        }
+        // Only the TLS reader can distinguish close_notify from truncation.
+        // Recording TCP EOF as a clean close would mask its read failure.
+        if (count == 0) return error.EndOfStream;
         w.advance(count);
         return count;
     }
@@ -187,7 +186,11 @@ pub const Session = struct {
             .write_buffer = tls_write,
             .entropy = &entropy,
             .realtime_now = realtimeNow(),
-        }) catch return self.socketError(error.TlsFailed);
+        }) catch |err| switch (err) {
+            // Before the session starts, EOF still means the peer closed during negotiation.
+            error.TlsConnectionTruncated => return error.Closed,
+            else => return self.socketError(error.TlsFailed),
+        };
         return self;
     }
 
@@ -226,7 +229,6 @@ pub const Session = struct {
         return switch (failure) {
             SocketFailure.none => otherwise,
             SocketFailure.timeout => error.Timeout,
-            SocketFailure.closed => error.Closed,
             SocketFailure.failed => error.Failed,
         };
     }

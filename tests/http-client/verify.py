@@ -109,17 +109,28 @@ class Upstream:
             send(200, b"hello")
         elif segment == "method":
             send(200, f"{handler.command} {body.decode()} {handler.headers.get('Content-Type')}".encode())
-        elif segment == "chunked":
+        elif segment in ("chunked", "complete-chunks"):
             handler.send_response(200)
+            if segment == "complete-chunks":
+                handler.send_header("Connection", "close")
             handler.send_header("Transfer-Encoding", "chunked")
             handler.end_headers()
             handler.wfile.write(b"5;ext=1\r\nhello\r\n6\r\n chunk\r\n0\r\nX-Trailer: t\r\n\r\n")
-        elif segment == "until-close":
+        elif segment in ("until-close", "until-notify"):
             handler.send_response(200)
             handler.send_header("Connection", "close")
             handler.end_headers()
             handler.wfile.write(b"until the end")
             handler.close_connection = True
+            if segment == "until-notify":
+                # Send close_notify without waiting for a reciprocal alert.
+                handler.connection.setblocking(False)
+                try:
+                    handler.connection.unwrap()
+                except ssl.SSLWantReadError:
+                    pass
+        elif segment == "complete-length":
+            send(200, b"complete", [("Connection", "close")])
         elif segment == "dribble":
             # Every byte of the response in its own write.
             raw = b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\ndribble"
@@ -253,6 +264,11 @@ def main(executable, certificates, contract_alloc):
                     ("/get/plain/hello", "200 hello"),
                     ("/get/plain/chunked", "200 hello chunk"),
                     ("/get/plain/until-close", "200 until the end"),
+                    # TLS needs close_notify only when closure delimits the body.
+                    ("/get/ec/until-notify", "200 until the end"),
+                    ("/get/ec/complete-length", "200 complete"),
+                    ("/get/ec/complete-chunks", "200 hello chunk"),
+                    ("/get/ec/until-close", "HttpClientClosed"),
                     ("/get/plain/dribble", "200 dribble"),
                     ("/get/plain/no-content", "204 "),
                     ("/head/plain/hello", "200 "),

@@ -36,6 +36,7 @@ class LineServer:
         self.listener = socket.create_server(("127.0.0.1", 0))
         # `STARTTLS` gets `GO`, then the connection switches to TLS.
         self.later_context = later_context
+        self.close_on_upgrade = threading.Event()
         self.port = self.listener.getsockname()[1]
         self.context = context
         self.lock = threading.Lock()
@@ -78,6 +79,13 @@ class LineServer:
                     line, pending = pending.split(b"\n", 1)
                     if line == b"STARTTLS" and self.later_context is not None:
                         client.sendall(b"GO\n")
+                        if self.close_on_upgrade.is_set():
+                            self.close_on_upgrade.clear()
+                            # End the handshake with FIN and drain the ClientHello to avoid a reset.
+                            client.shutdown(socket.SHUT_WR)
+                            while client.recv(4096):
+                                pass
+                            return
                         with self.lock:
                             self.connections.discard(client)
                         client = self.later_context.wrap_socket(client, server_side=True)
@@ -277,6 +285,9 @@ def main(executable, certificates, contract_alloc):
 
                 check("tls", get(port, "/line/tls/PING"), "PONG")
                 check("tls reuse", get(port, "/line/tls/hello"), "ECHO hello")
+                check("TLS EOF without close_notify", get(port, "/line/tls/CLOSE"), "TcpFailed")
+                echo.close_on_upgrade.set()
+                check("EOF during STARTTLS", get(port, "/start-tls"), "TcpClosed")
                 check("start tls", get(port, "/start-tls"), "PONG")
                 check("start tls reuse", get(port, "/start-tls"), "PONG")
                 check("untrusted", get(port, "/line/untrusted/PING"), "TcpTlsFailed")
@@ -284,7 +295,7 @@ def main(executable, certificates, contract_alloc):
                 check("refused", get(port, "/line/refused/PING"), "TcpConnectFailed")
                 check("secret", get(port, "/secret"), "GOT SECRET")
                 check("secret received", echo.secrets, [SECRET])
-                requests += 8
+                requests += 10
             finally:
                 stop(server)
             stderr.seek(0)

@@ -145,6 +145,10 @@ process's requests hold more memory than `Server.Limits.request_memory`; answer 
 type requires a column the result lacks), `PostgresTransactionEnded`, and the `Tcp...` errors of making a connection
 (`TcpConnectFailed`, `TcpBusy` when the pool stayed full or the worker could not register a lease, ...).
 
+On an established TLS connection, a read that reaches EOF without a TLS
+`close_notify` alert returns `PostgresFailed`. A clean TLS shutdown during
+a read returns `PostgresClosed`.
+
 Messages name the column or the constraint but never the values: PostgreSQL's `DETAIL` field, which often contains
 values, is not read. In an adapter, map the database's errors to what the core understands (`Unavailable` in the
 examples) and log which query failed.
