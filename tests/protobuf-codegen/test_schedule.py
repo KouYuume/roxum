@@ -30,6 +30,16 @@ class Schedule(unittest.TestCase):
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn(option, diagnostic.getvalue().splitlines()[-1])
 
+    def test_empty_step_name_is_rejected_before_cleanup(self):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(sys, 'argv', ['check.py', '--only', '']))
+            stack.enter_context(patch.object(check.shutil, 'rmtree', side_effect=AssertionError('cleanup started')))
+            diagnostic = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            with self.assertRaises(SystemExit) as error:
+                check.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn('--only', diagnostic.getvalue().splitlines()[-1])
+
     def test_verification_waits_for_preparation(self):
         prepared = threading.Event()
         builds_finished = threading.Event()
