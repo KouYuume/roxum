@@ -20,11 +20,7 @@ Respond :: [].{
 					Ok(field) => field
 					Err(CrlfInjection) => crash "a MediaType holds no line break"
 				}
-				Http.Response.{
-					status: 200,
-					headers: [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: header }],
-					body: Http.ResponseBody.Bytes(value),
-				}
+				with_body(value, header)
 			}
 			Empty => Http.Response.{ status: 200, headers: [], body: Http.ResponseBody.Empty }
 			StatusOnly(status) => Http.Response.{ status: Status.code(status), headers: [], body: Http.ResponseBody.Empty }
@@ -58,15 +54,13 @@ Respond :: [].{
 		}
 }
 
-with_body = |bytes, content_type| {
-	value : HeaderValue
-	value = content_type
+with_body : List(U8), HeaderValue -> Http.Response
+with_body = |bytes, content_type|
 	Http.Response.{
 		status: 200,
-		headers: [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value }],
+		headers: [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: content_type }],
 		body: Http.ResponseBody.Bytes(bytes),
 	}
-}
 
 error_response = |error| {
 	response = with_body(error.message.to_utf8(), "text/plain; charset=utf-8")
