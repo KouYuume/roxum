@@ -18,6 +18,18 @@ spec.loader.exec_module(check)
 
 
 class Schedule(unittest.TestCase):
+    def test_invalid_worker_counts_are_rejected_before_cleanup(self):
+        for option in ('--jobs', '--timing-jobs'):
+            for count in ('-1', '0'):
+                with self.subTest(option=option, count=count), contextlib.ExitStack() as stack:
+                    stack.enter_context(patch.object(sys, 'argv', ['check.py', option, count]))
+                    stack.enter_context(patch.object(check.shutil, 'rmtree', side_effect=AssertionError('cleanup started')))
+                    diagnostic = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                    with self.assertRaises(SystemExit) as error:
+                        check.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn(option, diagnostic.getvalue().splitlines()[-1])
+
     def test_verification_waits_for_preparation(self):
         prepared = threading.Event()
         builds_finished = threading.Event()
