@@ -8,6 +8,7 @@ root, a large file without the worker's memory growing, other requests going
 on beside a client that does not read, and no file left open by clients
 that go half way.
 """
+from email.utils import formatdate
 import http.client
 import json
 import os
@@ -274,14 +275,23 @@ def check_no_open_files(port, worker):
         time.sleep(0.1)
 
 
-def check_historical_etags(port, public):
+def check_historical_validators(port, public):
     file = public / "historical.txt"
     tag = None
+    previous_date = None
     for modified, content in ((-2, b"a"), (-1, b"b"), (0, b"c"), (1, b"d")):
         file.write_bytes(content)
         os.utime(file, (modified, modified))
         status, headers, body = request(port, "/files/historical.txt", {"If-None-Match": tag} if tag else {})
         check(f"changed file at timestamp {modified}", (status, body), (200, content))
+        date = headers["last-modified"]
+        check(f"Last-Modified at timestamp {modified}", date, formatdate(modified, usegmt=True))
+        if previous_date is not None:
+            check("changed file since previous date",
+                  request(port, "/files/historical.txt", {"If-Modified-Since": previous_date})[::2], (200, content))
+        check("unchanged file since current date",
+              request(port, "/files/historical.txt", {"If-Modified-Since": date})[::2], (304, b""))
+        previous_date = date
         tag = headers["etag"]
         check(f"unchanged file at timestamp {modified}",
               request(port, "/files/historical.txt", {"If-None-Match": tag})[::2], (304, b""))
@@ -292,7 +302,7 @@ def run_checks(server, port, public):
     check_answers(port, public)
     print("files, HEAD, links, and paths out of the root: PASS")
     check_http_features(port)
-    check_historical_etags(port, public)
+    check_historical_validators(port, public)
     for prefix in ("/serve", "/files"):
         check("path with parent segment", request(port, f"{prefix}/link_sub/../outside/")[0] in (400, 404), True)
     print("validators, conditional requests, ranges, directories, precompressed files: PASS")

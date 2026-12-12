@@ -99,17 +99,19 @@ FileReply := [].{
 
 	## A time as an HTTP date (IMF-fixdate), such as
 	## `Sun, 06 Nov 1994 08:49:37 GMT`, from seconds since the Unix epoch.
-	http_date : I64 -> Str
+	http_date : I64 -> Try(Str, [OutOfRange])
 	http_date = |seconds| {
-		clamped = if seconds < 0 { 0 } else { seconds }
-		days = clamped // 86_400
-		of_day = clamped % 86_400
+		if !representable_http_time(seconds) { return Err(OutOfRange) }
+		# Count from 1900 so division gives a nonnegative time of day before 1970 too.
+		since_1900 = seconds - first_http_second
+		days = since_1900 // 86_400 + days_from_civil(1900, 1, 1)
+		of_day = since_1900 % 86_400
 		{ year, month, day } = civil_from_days(days)
 		month_name = match List.get(month_names, (month - 1).to_u64_wrap()) {
 			Ok(name) => name
 			Err(_) => "Jan"
 		}
-		"${weekday_name(days)}, ${two(day)} ${month_name} ${year.to_str()} ${two(of_day // 3600)}:${two((of_day % 3600) // 60)}:${two(of_day % 60)} GMT"
+		Ok("${weekday_name(days)}, ${two(day)} ${month_name} ${year.to_str()} ${two(of_day // 3600)}:${two((of_day % 3600) // 60)}:${two(of_day % 60)} GMT")
 	}
 
 	## Seconds since the Unix epoch of an HTTP date in IMF-fixdate, the form
@@ -168,7 +170,7 @@ FileReply := [].{
 				match conditions.if_modified_since {
 					Ok(date) =>
 						match FileReply.parse_http_date(date) {
-							Ok(since) => modified_seconds <= since
+							Ok(since) => representable_http_time(modified_seconds) and modified_seconds <= since
 							Err(Invalid) => Bool.False
 						}
 					Err(Missing) => Bool.False
@@ -276,11 +278,14 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	tag = FileReply.etag(chosen, coding)
 	last_modified = FileReply.http_date(chosen.modified_seconds)
 	base_headers = if List.is_empty(variants) { response.headers } else { with_header(response.headers, "vary", "accept-encoding") }
-	validated =
+	file_headers =
 		with_content_type(base_headers, path)
 		|> with_header("etag", tag)
-		|> with_header("last-modified", last_modified)
 		|> with_header("accept-ranges", "bytes")
+	validated = match last_modified {
+		Ok(date) => with_header(file_headers, "last-modified", date)
+		Err(OutOfRange) => file_headers
+	}
 	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
 	range_field = single_header_value(request, "range")
 	# Ranges use the file's own bytes, and precompressed files already have a coding.
@@ -406,10 +411,10 @@ stream! = |request, response, start, length, gzip, route| {
 ## Whether `Range` applies: without `If-Range`, or with one equal to the
 ## file's `Last-Modified`. The ETag is weak, so an entity tag in `If-Range`
 ## never matches it (RFC 9110 §13.1.5) and the file is sent whole.
-range_applies : Http.Request, Str -> Bool
+range_applies : Http.Request, Try(Str, [OutOfRange]) -> Bool
 range_applies = |request, last_modified|
 	match single_header_value(request, "if-range") {
-		Ok(value) => Str.trim(value) == last_modified
+		Ok(value) => Ok(Str.trim(value)) == last_modified
 		Err(Repeated) => Bool.False
 		Err(Missing) => Bool.True
 	}
@@ -428,6 +433,13 @@ with_header = |headers, name, text|
 		Ok(value) => List.append(headers, Http.ResponseHeader.{ name: Http.HeaderName.(name), value })
 		Err(CrlfInjection) => headers
 	}
+
+first_http_second : I64
+first_http_second = -2_208_988_800
+
+# The parser accepts four-digit years starting at 1900.
+representable_http_time : I64 -> Bool
+representable_http_time = |seconds| seconds >= first_http_second and seconds <= 253_402_300_799
 
 month_names : List(Str)
 month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -576,9 +588,16 @@ expect FileReply.content_type(".config/settings") == "application/octet-stream"
 expect FileReply.content_type("a.b/c") == "application/octet-stream"
 expect relative("//a/b.txt") == "a/b.txt"
 
-expect FileReply.http_date(784_111_777) == "Sun, 06 Nov 1994 08:49:37 GMT"
-expect FileReply.http_date(0) == "Thu, 01 Jan 1970 00:00:00 GMT"
-expect FileReply.http_date(951_782_400) == "Tue, 29 Feb 2000 00:00:00 GMT"
+expect FileReply.http_date(-2_208_988_801) == Err(OutOfRange)
+expect FileReply.http_date(-2_208_988_800) == Ok("Mon, 01 Jan 1900 00:00:00 GMT")
+expect FileReply.http_date(-2_208_988_799) == Ok("Mon, 01 Jan 1900 00:00:01 GMT")
+expect FileReply.http_date(-1) == Ok("Wed, 31 Dec 1969 23:59:59 GMT")
+expect FileReply.http_date(253_402_300_798) == Ok("Fri, 31 Dec 9999 23:59:58 GMT")
+expect FileReply.http_date(253_402_300_799) == Ok("Fri, 31 Dec 9999 23:59:59 GMT")
+expect FileReply.http_date(253_402_300_800) == Err(OutOfRange)
+expect FileReply.http_date(784_111_777) == Ok("Sun, 06 Nov 1994 08:49:37 GMT")
+expect FileReply.http_date(0) == Ok("Thu, 01 Jan 1970 00:00:00 GMT")
+expect FileReply.http_date(951_782_400) == Ok("Tue, 29 Feb 2000 00:00:00 GMT")
 expect FileReply.parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT") == Ok(784_111_777)
 expect FileReply.parse_http_date("Tue, 29 Feb 2000 00:00:00 GMT") == Ok(951_782_400)
 expect FileReply.parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT") == Err(Invalid)
@@ -600,7 +619,7 @@ expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:59 GMT") == Ok(1_483_22
 expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:60 GMT") == Ok(1_483_228_800)
 expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:61 GMT") == Err(Invalid)
 expect FileReply.parse_http_date("Wed, 31 Dec 1969 23:59:59 GMT") == Ok(-1)
-expect FileReply.parse_http_date(FileReply.http_date(1_798_765_432)) == Ok(1_798_765_432)
+expect FileReply.parse_http_date(FileReply.http_date(1_798_765_432) ?? "") == Ok(1_798_765_432)
 
 expect FileReply.etag({ size: 255, modified_seconds: 16, directory: Bool.False }, "") == "W/\"ff-10\""
 expect FileReply.etag({ size: 0, modified_seconds: 0, directory: Bool.False }, "br") == "W/\"0-0-br\""
@@ -621,6 +640,14 @@ expect !matches_etag("\"a", "W/\"a\"")
 expect !FileReply.not_modified({ if_none_match: Ok("\"other\""), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 0)
 expect FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 784_111_777)
 expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 784_111_778)
+expect {
+	conditions = { if_none_match: Err(Missing), if_modified_since: Ok("Mon, 01 Jan 1900 00:00:00 GMT") }
+	!FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801)
+}
+expect {
+	conditions = { if_none_match: Ok("\"a\""), if_modified_since: Ok("Mon, 01 Jan 1900 00:00:00 GMT") }
+	FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801)
+}
 expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("yesterday") }, "W/\"a\"", 0)
 
 expect FileReply.range("bytes=0-9", 100) == Part({ start: 0, length: 10 })
