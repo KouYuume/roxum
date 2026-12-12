@@ -6,6 +6,9 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Tcp.read!` returns `TcpFailed` if the socket ends without a TLS `close_notify` alert. Only a clean TLS shutdown returns `TcpClosed` on an established TLS connection.
+- roxum-http-client returns `HttpClientClosed` for an HTTPS response delimited by connection closure without `close_notify`. Servers can send the alert or frame the response with `Content-Length` or chunked encoding.
+- roxum-postgres reports `PostgresFailed` instead of `PostgresClosed` when a read on an established TLS connection encounters EOF without `close_notify`.
 - `Reply.with_route` and `Reply.route` are removed. The access log and metrics receive the pattern from the router. Code that inspects the result of dispatch can read `Router.dispatch_with_route!(router, initial, model, request).route`, which returns `Ok(pattern)` or `Err(Unrouted)`. Remove calls to `Reply.with_route`. A handler on a matched route gets its registered pattern automatically.
 - When an `AfterHandler` stage in any layer around a route replaces the reply with a new one, rather than wrapping it, the access log's and metrics' `route` now still names the route. This also holds for a custom fallback's reply (`fallback`) and for the answer to a rejected path parameter (the route's pattern). The name was left out before.
 

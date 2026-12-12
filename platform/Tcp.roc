@@ -241,7 +241,9 @@ Tcp := [].{
 
 	## The next bytes the server sent, at most `maximum_bytes` (capped at
 	## 64 KiB), waiting no longer than `timeout_milliseconds`. `TcpClosed`
-	## means the server ended the connection. `TcpOverloaded` means the
+	## means the server ended the connection. On TLS this requires a
+	## `close_notify` alert. A premature socket EOF returns `TcpFailed`.
+	## `TcpOverloaded` means the
 	## process's requests hold more memory than `Server.Limits.request_memory`:
 	## nothing was read, and the connection is closed when `with!` returns.
 	read! : Tcp.Connection, U64, U64 => Try(List(U8), [TcpTimedOut, TcpClosed, TcpFailed, TcpReleased, TcpOverloaded])

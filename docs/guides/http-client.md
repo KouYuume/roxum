@@ -70,6 +70,11 @@ if response.status() == 200 {
   before sending anything. It sets `Host` and `Content-Length` itself, so the request must not
 - Compressed responses come back decompressed; see [Compressed responses](#compressed-responses)
 
+For HTTPS responses whose body ends at connection closure, the client requires
+a TLS `close_notify` alert. A premature disconnect returns `HttpClientClosed`.
+A response is already complete once the client receives the declared
+`Content-Length` or the end of a chunked body including its trailers.
+
 ## Compressed responses
 
 With `decompress` on (the default), a request without `Accept-Encoding` is sent with `Accept-Encoding: gzip, zstd`,
