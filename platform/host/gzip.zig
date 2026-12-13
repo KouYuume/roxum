@@ -83,8 +83,23 @@ pub fn decompressBounded(allocator: std.mem.Allocator, coding: Coding, compresse
         Coding.gzip => {
             const window = try std.heap.smp_allocator.alloc(u8, flate.max_window_len);
             defer std.heap.smp_allocator.free(window);
-            var decompress: flate.Decompress = .init(&input, flate.Container.gzip, window);
-            return readBounded(allocator, &decompress.reader, limit);
+            var output: std.ArrayList(u8) = .empty;
+            defer output.deinit(allocator);
+            // Each decoder stops after one member. Reset its history but keep
+            // the input cursor and the output budget across member boundaries.
+            while (true) {
+                const start = output.items.len;
+                var decompress: flate.Decompress = .init(&input, flate.Container.gzip, window);
+                // appendRemaining reports StreamTooLong when it reaches its limit.
+                const bound = std.Io.Limit.limited((limit - start) +| 1);
+                decompress.reader.appendRemaining(allocator, &output, bound) catch |err| return readError(err);
+                // The decoder reads the footer without verifying it.
+                const member = output.items[start..];
+                const footer = decompress.container_metadata.gzip;
+                const size: u32 = @truncate(member.len);
+                if (footer.count != size or footer.crc != std.hash.Crc32.hash(member)) return error.Invalid;
+                if (input.bufferedLen() == 0) return output.toOwnedSlice(allocator);
+            }
         },
         Coding.zstd => {
             const zstd = std.compress.zstd;
@@ -92,13 +107,13 @@ pub fn decompressBounded(allocator: std.mem.Allocator, coding: Coding, compresse
             const window = try std.heap.smp_allocator.alloc(u8, zstd.default_window_len + zstd.block_size_max);
             defer std.heap.smp_allocator.free(window);
             var decompress: zstd.Decompress = .init(&input, window, .{});
-            return readBounded(allocator, &decompress.reader, limit);
+            return decompress.reader.allocRemaining(allocator, .limited(limit)) catch |err| return readError(err);
         },
     }
 }
 
-fn readBounded(allocator: std.mem.Allocator, reader: *std.Io.Reader, limit: usize) DecompressError![]u8 {
-    return reader.allocRemaining(allocator, .limited(limit)) catch |err| switch (err) {
+fn readError(err: std.Io.Reader.LimitedAllocError) DecompressError {
+    return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.StreamTooLong => error.TooLarge,
         error.ReadFailed => error.Invalid,
@@ -165,6 +180,44 @@ test "a body is decompressed within its limit, and a larger one is refused" {
     try std.testing.expectEqualStrings(body, below_limit);
     try std.testing.expectError(error.TooLarge, decompressBounded(allocator, Coding.gzip, compressed, body.len - 1));
     try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, "not gzip at all", 1024));
+}
+
+fn checkJoinedGzip(allocator: std.mem.Allocator, compressed: []const u8) !void {
+    const restored = try decompressBounded(allocator, Coding.gzip, compressed, 6);
+    defer allocator.free(restored);
+    try std.testing.expectEqualStrings("first!", restored);
+}
+
+test "gzip members share a limit and every footer must match its own output" {
+    const allocator = std.testing.allocator;
+    const first = try compressAll(allocator, "first");
+    defer allocator.free(first);
+    const empty = try compressAll(allocator, "");
+    defer allocator.free(empty);
+    const joined = try std.mem.concat(allocator, u8, &.{ first, empty });
+    defer allocator.free(joined);
+    const last = try compressAll(allocator, "!");
+    defer allocator.free(last);
+    const all = try std.mem.concat(allocator, u8, &.{ joined, last });
+    defer allocator.free(all);
+    try std.testing.checkAllAllocationFailures(allocator, checkJoinedGzip, .{all});
+    try std.testing.expectError(error.TooLarge, decompressBounded(allocator, Coding.gzip, all, 5));
+
+    // An empty member still has to be decoded when the budget is exhausted.
+    const restored = try decompressBounded(allocator, Coding.gzip, joined, "first".len);
+    defer allocator.free(restored);
+    try std.testing.expectEqualStrings("first", restored);
+    try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, "", 0));
+    try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, joined[0 .. first.len + 1], 5));
+    try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, joined[0 .. joined.len - 1], 5));
+    // Corrupt the CRC and the uncompressed size separately, in both members.
+    for ([_]usize{ first.len, joined.len }) |end| {
+        for ([_]usize{ 8, 4 }) |offset| {
+            joined[end - offset] ^= 1;
+            defer joined[end - offset] ^= 1;
+            try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, joined, 5));
+        }
+    }
 }
 
 test "a Zstandard body is decompressed" {

@@ -155,6 +155,9 @@ fields, a field's headers, and a field's bytes. The body's own limit is `Server.
 `zstd` before the handler reads it. Past `maximum_bytes` it answers `413`, for an invalid body `400`, and for another
 coding `415` before the body is received. A `Handler.streaming` handler gets the parts as they were sent.
 
+For gzip, the handler receives the decompressed bytes of all members in order. The layer returns `413` if their
+combined output exceeds the limit and `400` if a member is truncated or its trailer CRC32 or size is incorrect.
+
 ## Cookies
 
 Cookies are in the optional [`roxum-cookie`](../../integrations/roxum-cookie/README.md) package. Its `Cookie.Read` is a

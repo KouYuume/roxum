@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.decompress!` decodes all gzip members in order and applies `maximum_bytes` to their combined output. A truncated member or a mismatched trailer CRC32 or size (ISIZE) returns `DecompressFailed`. The `Compression.decompress_requests` layer responds with 400 for invalid data and 413 for oversized output.
+- roxum-http-client applies `maximum_body_bytes` to the combined output of all gzip members. A truncated member or a mismatched trailer CRC32 or size returns `HttpClientInvalidResponse`.
 - roxum-http-client checks secret header values before connecting and returns `HttpClientInvalidHeader(name)` for invalid bytes. Remove control characters other than horizontal tabs from header secrets.
 - `Tcp.read!` returns `TcpFailed` if the socket ends without a TLS `close_notify` alert. Only a clean TLS shutdown returns `TcpClosed` on an established TLS connection.
 - roxum-http-client returns `HttpClientClosed` for an HTTPS response delimited by connection closure without `close_notify`. Servers can send the alert or frame the response with `Content-Length` or chunked encoding.
