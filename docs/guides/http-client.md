@@ -124,6 +124,7 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 301, 302, 303, 307, and 308 are followed, up to `maximum_redirects`:
 
 - 301, 302, and 303 turn a request other than GET or HEAD into a GET without a body; 307 and 308 repeat it
+- When switching to GET, the client removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular and secret headers
 - Moving to another origin (scheme, host, or port) drops the secret headers and `Authorization`, `Cookie`,
   `Proxy-Authorization`, and `WWW-Authenticate`
 - A redirect from https to http is `HttpClientInsecureRedirect`: the request would travel in plain text

@@ -42,8 +42,9 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   `HttpClient.configure!` in `init!` changes them
 - A 4xx or 5xx response is `Ok`; look at `response.status()`
 - Redirects (301, 302, 303, 307, 308) are followed. 301, 302, and 303 turn a request other than GET or HEAD into a GET
-  without a body. Moving to another origin drops the secret headers and `Authorization`, `Cookie`,
-  `Proxy-Authorization`, and `WWW-Authenticate`. A redirect from https to http is refused
+  without a body. The client then removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular
+  and secret headers. 307 and 308 preserve the method and body. Moving to another origin drops the secret headers
+  and `Authorization`, `Cookie`, `Proxy-Authorization`, and `WWW-Authenticate`. A redirect from https to http is refused
 - The client checks all headers before connecting. Names must be tokens. Values may contain horizontal tabs
   but no other control characters (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`,
   and `Transfer-Encoding`

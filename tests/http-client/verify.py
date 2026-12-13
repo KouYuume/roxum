@@ -165,6 +165,12 @@ class Upstream:
             send(303, b"", [("Location", "/x/method")])
         elif segment == "temporary":
             send(307, b"", [("Location", "/x/method")])
+        elif segment.startswith("rewrite-"):
+            send(int(segment.removeprefix("rewrite-")), b"", [("Location", "/x/body-fields")])
+        elif segment == "body-fields":
+            fields = ("Content-Type", "Content-Encoding", "Content-Language", "X-Kept")
+            present = " ".join(name for name in fields if name in handler.headers)
+            send(200, f"{handler.command} body={body.decode()} {present}".encode())
         elif segment.startswith("to-other-"):
             port = segment[len("to-other-"):]
             send(302, b"", [("Location", f"http://localhost:{port}/x/headers")])
@@ -361,6 +367,13 @@ def main(executable, certificates, contract_alloc):
                     # Content-Type; 307 repeats it.
                     ("/post/plain/see-other", "200 GET  None"),
                     ("/post/plain/temporary", "200 POST payload text/plain"),
+                    # Same-origin redirects keep unrelated secrets. Body fields
+                    # follow the body even when supplied as secret headers.
+                    ("/post-secret/plain/rewrite-301", "200 GET body= X-Kept"),
+                    ("/post-secret/plain/rewrite-302", "200 GET body= X-Kept"),
+                    ("/post-secret/plain/rewrite-303", "200 GET body= X-Kept"),
+                    ("/post-secret/plain/rewrite-307", "200 POST body=payload Content-Type Content-Encoding Content-Language X-Kept"),
+                    ("/post-secret/plain/rewrite-308", "200 POST body=payload Content-Type Content-Encoding Content-Language X-Kept"),
                     # Credentials stay on the same origin and are dropped on
                     # another; other headers stay.
                     ("/auth/plain/to-same", "200 auth=Basic dXNlcjpwYXNz kept=kept"),
