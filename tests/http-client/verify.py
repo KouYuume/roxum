@@ -156,6 +156,10 @@ class Upstream:
         elif segment == "hang":
             time.sleep(2)
             handler.close_connection = True
+        elif segment == "relative-query":
+            send(302, b"", [("Location", "next?at=12:30#part:1")])
+        elif segment == "next?at=12:30":
+            send(200, handler.path.encode())
         elif segment.startswith("redirect-"):
             # `redirect-N` redirects N times in all.
             remaining = int(segment[len("redirect-"):])
@@ -380,6 +384,8 @@ def main(executable, certificates, contract_alloc):
                     ("/get/plain/redirect-11", "HttpClientTooManyRedirects"),
                     ("/small/plain/redirect-2", "200 hello"),
                     ("/small/plain/redirect-3", "HttpClientTooManyRedirects"),
+                    # Preserve the query and omit the fragment on the wire.
+                    ("/get/plain/relative-query", "200 /next?at=12:30"),
                     # 303 turns a POST into a GET without a body or its
                     # Content-Type; 307 repeats it.
                     ("/post/plain/see-other", "200 GET  None"),

@@ -125,6 +125,8 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 
 301, 302, 303, 307, and 308 are followed, up to `maximum_redirects`:
 
+- Relative locations resolve against the current URL. From `/events/today`, a `Location` of
+  `next?at=12:30#part:1` requests `/events/next?at=12:30`. The client omits the fragment.
 - 301, 302, and 303 turn a request other than GET or HEAD into a GET without a body; 307 and 308 repeat it
 - When switching to GET, the client removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular and secret headers
 - Moving to another origin (scheme, host, or port) drops the secret headers and `Authorization`, `Cookie`,
