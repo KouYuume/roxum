@@ -95,6 +95,18 @@ call! = |model, context| {
 		"get" | "inspect" => HttpClient.send!(model.client, get)
 		"head" => HttpClient.send!(model.client, get.with_method(Method.HEAD))
 		"post" => HttpClient.send!(model.client, get.with_method(Method.POST).with_body("payload".to_utf8()).add_header("Content-Type", "text/plain"))
+		"post-secret" => HttpClient.send_with!(
+			model.client,
+			get.with_method(Method.POST).with_body("payload".to_utf8()),
+			HttpClient.SendOptions.{
+				secret_headers: [
+					{ name: "Content-Type", prefix: "application/", secret: model.secret },
+					{ name: "content-ENCODING", prefix: "", secret: model.secret },
+					{ name: "Content-Language", prefix: "", secret: model.secret },
+					{ name: "X-Kept", prefix: "", secret: model.secret },
+				],
+			},
+		)
 		"post-no-retry" => HttpClient.send!(model.no_retry, get.with_method(Method.POST))
 		"get-no-retry" => HttpClient.send!(model.no_retry, get)
 		"small" => HttpClient.send!(model.small, get)

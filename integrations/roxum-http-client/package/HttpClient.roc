@@ -28,7 +28,9 @@ import pf.Tcp
 ##   connections: at most 64 in use at once per origin, idle ones close
 ##   after 90 seconds, and at most 100 stay idle
 ## - A 4xx or 5xx response is `Ok`; look at its status
-## - Redirects are followed up to `maximum_redirects`. Moving to another
+## - Redirects are followed up to `maximum_redirects`. Switching to GET
+##   drops Content-Type, Content-Encoding, and Content-Language from
+##   both regular and secret headers. Moving to another
 ##   origin drops the secret headers and `Authorization`, `Cookie`,
 ##   `Proxy-Authorization`, and `WWW-Authenticate`. A redirect from https to
 ##   http is `HttpClientInsecureRedirect`
@@ -184,6 +186,9 @@ Hop : {
 	secrets : List(HttpClient.SecretHeader),
 }
 
+body_header : Str -> Bool
+body_header = |name| ["content-type", "content-encoding", "content-language"].any(|field| name.caseless_ascii_equals(field))
+
 ## The request a redirect asks for (RFC 9110 §15.4): 301, 302, and 303 turn
 ## a request other than GET or HEAD into a GET without a body, as browsers,
 ## Go, and reqwest do; 307 and 308 repeat it.
@@ -194,13 +199,13 @@ next_hop = |hop, status, location| {
 		return Err(HttpClientInsecureRedirect)
 	}
 	to_get = status <= 303 and hop.method != "GET" and hop.method != "HEAD"
-	(method, body, kept) = if to_get {
-		("GET", [], hop.headers.drop_if(|(name, _)| ["content-type", "content-encoding", "content-language"].any(|dropped| name.caseless_ascii_equals(dropped))))
+	(method, body, kept, secrets) = if to_get {
+		("GET", [], hop.headers.drop_if(|(name, _)| body_header(name)), hop.secrets.drop_if(|header| body_header(header.name)))
 	} else {
-		(hop.method, hop.body, hop.headers)
+		(hop.method, hop.body, hop.headers, hop.secrets)
 	}
 	if HttpUrl.same_origin(hop.url, url) {
-		Ok({ ..hop, url: url, method: method, body: body, headers: kept })
+		Ok({ ..hop, url: url, method: method, body: body, headers: kept, secrets })
 	} else {
 		sensitive = ["authorization", "cookie", "proxy-authorization", "www-authenticate"]
 		Ok({ url, method, body, headers: kept.drop_if(|(name, _)| sensitive.any(|dropped| name.caseless_ascii_equals(dropped))), secrets: [] })
