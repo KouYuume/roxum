@@ -192,7 +192,14 @@ class Upstream:
                 return
             send(200, b"flaky")
         elif segment == "accept":
-            send(200, f"accept={handler.headers.get('Accept-Encoding')}".encode())
+            values = handler.headers.get_all("Accept-Encoding", [])
+            # Report only known combinations, never the secret bytes.
+            accepted = {(): "None", ("gzip",): "gzip", ("gzip, zstd",): "gzip, zstd", (SECRET,): "secret"}
+            send(200, f"accept={accepted.get(tuple(values), 'unexpected')}".encode())
+        elif segment == "accept-same":
+            send(302, b"", [("Location", "/x/accept")])
+        elif segment == "accept-other":
+            send(302, b"", [("Location", f"http://localhost:{self.port}/x/accept")])
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
         elif segment in ("stack-list", "stack-lines"):
@@ -327,8 +334,18 @@ def main(executable, certificates, contract_alloc):
                     # whoever asked, within the limit; other codings and a
                     # client that does not decompress get the bytes.
                     ("/get/plain/accept", "200 accept=gzip, zstd"),
+                    # A secret Authorization header leaves the default offer intact.
+                    ("/secret/plain/accept", "200 accept=gzip, zstd"),
                     ("/own-accept/plain/accept", "200 accept=gzip"),
+                    # A secret override survives a same-origin redirect. Once
+                    # it is stripped, the new origin gets the default offer.
+                    ("/secret-accept/plain/accept", "200 accept=secret"),
+                    ("/secret-accept/plain/accept-same", "200 accept=secret"),
+                    ("/secret-accept/plain/accept-other", "200 accept=gzip, zstd"),
+                    ("/own-accept/plain/accept-other", "200 accept=gzip"),
                     ("/raw/plain/accept", "200 accept=None"),
+                    ("/raw-secret-accept/plain/accept", "200 accept=secret"),
+                    ("/raw-secret-accept/plain/accept-other", "200 accept=None"),
                     ("/get/plain/gzip-body", "200 compressed hello"),
                     # One ordered list, whether sent as one field line or several.
                     ("/inspect/plain/stack-lines", "200 zstd hello []"),

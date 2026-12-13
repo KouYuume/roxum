@@ -37,8 +37,8 @@ import pf.Tcp
 ## - When an idle connection turns out closed, the request is sent again on
 ##   a new connection: any request that left nothing, and GET, HEAD,
 ##   OPTIONS, or TRACE when no response came back
-## - With `decompress` (on by default), a request without `Accept-Encoding`
-##   is sent with `Accept-Encoding: gzip, zstd`. The client decodes gzip
+## - With `decompress` (on by default), the client adds `Accept-Encoding: gzip, zstd`
+##   unless a regular or secret header sets it. The client decodes gzip
 ##   and Zstandard in reverse application order and removes
 ##   `Content-Encoding` and `Content-Length` after decoding. Each step
 ##   must fit `maximum_body_bytes`. If any coding is unsupported, the
@@ -141,12 +141,7 @@ HttpClient := [].{
 		}
 		method = request.method_str()
 		HttpWire.check_method(method)?
-		given = request.headers().map(|header| (header.name, header.value))
-		headers = if client.decompress and HttpWire.header(given, "accept-encoding") == Err(NotFound) {
-			given.append(("accept-encoding", "gzip, zstd"))
-		} else {
-			given
-		}
+		headers = request.headers().map(|header| (header.name, header.value))
 		for (name, value) in headers {
 			HttpWire.check_header(name, value)?
 		}
@@ -160,7 +155,7 @@ HttpClient := [].{
 		var $hop = { url, method, headers, body: request.body(), secrets: secret_headers }
 		var $redirects = 0
 		while Bool.True {
-			hop = $hop
+			hop = with_accept_encoding($hop, client.decompress)
 			message = exchange!(client, hop, started, timeout)?
 			location = HttpWire.header(message.headers, "location")
 			redirect = [301, 302, 303, 307, 308].contains(message.status)
@@ -184,6 +179,18 @@ Hop : {
 	headers : List((Str, Str)),
 	body : List(U8),
 	secrets : List(HttpClient.SecretHeader),
+}
+
+## Recheck after redirects because a change of origin drops secret headers.
+with_accept_encoding : Hop, Bool -> Hop
+with_accept_encoding = |hop, decompress| {
+	if !decompress or HttpWire.header(hop.headers, "accept-encoding") != Err(NotFound) {
+		return hop
+	}
+	if hop.secrets.any(|header| header.name.caseless_ascii_equals("accept-encoding")) {
+		return hop
+	}
+	{ ..hop, headers: hop.headers.append(("accept-encoding", "gzip, zstd")) }
 }
 
 body_header : Str -> Bool

@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-http-client skips the default `Accept-Encoding: gzip, zstd` when `secret_headers` supplies `Accept-Encoding`. A redirect to another origin drops secret headers and restores the default if decompression is enabled and no regular override remains.
 - roxum-http-client drops `Content-Type`, `Content-Encoding`, and `Content-Language` supplied through `secret_headers` when a redirect changes the method to GET, matching regular headers.
 - roxum-http-client decodes repeated and comma-separated `Content-Encoding` values in reverse order. Each step must fit `maximum_body_bytes`. If any coding is unsupported, the client preserves the entire encoded body and its headers.
 - `Compression.decompress!` decodes all gzip members in order and applies `maximum_bytes` to their combined output. A truncated member or a mismatched trailer CRC32 or size (ISIZE) returns `DecompressFailed`. The `Compression.decompress_requests` layer responds with 400 for invalid data and 413 for oversized output.
