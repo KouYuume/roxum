@@ -59,7 +59,7 @@ HttpClient := [].{
 	}
 
 	## A header whose value the host writes: `prefix`, then the secret
-	## (D14). The value never passes through Roc.
+	## (D14). The host checks the secret before connecting. Its bytes never pass through Roc.
 	SecretHeader : { name : Str, prefix : Str, secret : Secret }
 
 	SendOptions := {
@@ -150,6 +150,9 @@ HttpClient := [].{
 		}
 		for secret_header in secret_headers {
 			HttpWire.check_header(secret_header.name, secret_header.prefix)?
+			if !Secret.is_http_field_value!(secret_header.secret) {
+				return Err(HttpClientInvalidHeader(secret_header.name))
+			}
 		}
 		url = HttpUrl.parse(request.uri()).map_err(|InvalidUrl(problem)| HttpClientInvalidUrl(problem))?
 		var $hop = { url, method, headers, body: request.body(), secrets: secret_headers }

@@ -66,8 +66,9 @@ if response.status() == 200 {
 
 - A 4xx or 5xx response is `Ok`. Look at `response.status()`: a 404 from the API may mean "no such item" rather than
   a failure
-- Header names must be tokens and values must not contain CR, LF, or other control characters; the client checks
-  before sending anything. It sets `Host` and `Content-Length` itself, so the request must not
+- Header names must be tokens. Values may contain horizontal tabs but no other control characters
+  (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`, and `Transfer-Encoding`
+  and rejects requests that set them
 - Compressed responses come back decompressed; see [Compressed responses](#compressed-responses)
 
 For HTTPS responses whose body ends at connection closure, the client requires
@@ -101,6 +102,10 @@ HttpClient.send_with!(model.client, request, HttpClient.SendOptions.{
 	secret_headers: [{ name: "Authorization", prefix: "Bearer ", secret: model.tax_token }],
 })
 ```
+
+The client checks every header before connecting. For a secret header, it checks the name and prefix in Roc
+and the secret bytes in the host. An invalid value returns `HttpClientInvalidHeader(name)` without sending
+any part of the request or including the value in the error.
 
 The secret goes only with that request. Put the call in an adapter (`TaxRateApi` in the example), so the rest of the
 app neither sees the token nor repeats the options. For `Authorization: Basic`, store the already encoded

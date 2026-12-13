@@ -17,6 +17,7 @@ const allocator_context = @import("../allocator/context.zig");
 const request_bridge = @import("../bridge/request.zig");
 const runtime = @import("../runtime.zig");
 const file = @import("file.zig");
+const http_syntax = @import("../http1/syntax.zig");
 
 pub const maximum_secrets = 64;
 pub const maximum_secret_bytes = 4096;
@@ -27,6 +28,7 @@ const maximum_iterations = 1_000_000;
 pub const Op = enum(u8) {
     secret = 0x01,
     bytes = 0x02,
+    check_http_field_value = 0x03,
     sha256 = 0x10,
     sha1 = 0x11,
     md5 = 0x12,
@@ -220,6 +222,12 @@ fn evaluate(secrets: *Table, handle: u64, code: []const u8, outputs: *Outputs, a
         const op = std.enums.fromInt(Op, code[index]) orelse return Status.invalid;
         index += 1;
         switch (op) {
+            Op.check_http_field_value => {
+                // A standalone check on the immutable slot. Never inspect an
+                // expression result or return any of the secret's bytes.
+                if (allow_secret or code.len != 1) return Status.invalid;
+                return if (http_syntax.isFieldValueSlice(secret)) Status.ok else Status.invalid;
+            },
             Op.secret => {
                 if (depth == maximum_stack) return Status.invalid;
                 stack[depth] = .{ .bytes = dupe(secret) orelse return Status.invalid, .exposes_secret = true };
@@ -391,6 +399,30 @@ test "a result that contains the secret is refused for derive and allowed for a 
     const prefix = try evaluateOne(&secrets, &length, false);
     defer std.testing.allocator.free(prefix.value.?);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 13 }, prefix.value.?);
+}
+
+test "HTTP field validation reports only the status of the stored secret" {
+    const check = [_]u8{@backingInt(Op.check_http_field_value)};
+    // HTAB is the only allowed control. Space and high bytes are valid, DEL is not.
+    for (0..256) |n| {
+        const byte: u8 = @intCast(n);
+        var secrets = try testTable(&.{ 'a', byte, 'b' });
+        defer secrets.deinit();
+        var reply: std.ArrayList(u8) = .empty;
+        defer reply.deinit(std.heap.smp_allocator);
+        try encodeDerive(&secrets, 1, &check, &reply);
+        const expected = if (byte == '\t' or (byte >= 32 and byte != 127)) Status.ok else Status.invalid;
+        try std.testing.expectEqualSlices(u8, &.{@backingInt(expected)}, reply.items);
+    }
+    var secrets = try testTable("");
+    defer secrets.deinit();
+    var outputs: Outputs = .{};
+    defer outputs.deinit();
+    try std.testing.expectEqual(Status.ok, evaluate(&secrets, 1, &check, &outputs, false));
+    try std.testing.expectEqual(Status.unknown_secret, evaluate(&secrets, 0, &check, &outputs, false));
+    try std.testing.expectEqual(Status.invalid, evaluate(&secrets, 1, &check, &outputs, true));
+    try std.testing.expectEqual(Status.invalid, evaluate(&secrets, 1, &.{ 0x01, 0x03 }, &outputs, false));
+    try std.testing.expectEqual(Status.invalid, evaluate(&secrets, 1, &.{ 0x03, 0x01 }, &outputs, false));
 }
 
 test "malformed expressions and unknown handles are refused" {
