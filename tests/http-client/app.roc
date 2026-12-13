@@ -123,6 +123,10 @@ call! = |model, context| {
 		"bad-header" => HttpClient.send!(model.client, get.add_header("X-Bad", "a\r\nInjected: 1"))
 		"raw" | "inspect-raw" => HttpClient.send!(model.raw, get)
 		"own-accept" => HttpClient.send!(model.client, get.add_header("Accept-Encoding", "gzip"))
+		"secret-accept" | "raw-secret-accept" => {
+			client = if call == "raw-secret-accept" { model.raw } else { model.client }
+			HttpClient.send_with!(client, get, HttpClient.SendOptions.{ secret_headers: [{ name: "aCcEpT-Encoding", prefix: "", secret: model.secret }] })
+		}
 		"configure-late" =>
 			match HttpClient.configure!(HttpClient.Limits.{}) {
 				Ok({}) => HttpClient.send!(model.client, get)

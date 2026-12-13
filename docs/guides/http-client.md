@@ -78,7 +78,9 @@ A response is already complete once the client receives the declared
 
 ## Compressed responses
 
-With `decompress` on (the default), the client adds `Accept-Encoding: gzip, zstd` unless you set it yourself.
+With `decompress` on (the default), the client adds `Accept-Encoding: gzip, zstd` unless you set it in a regular or secret header.
+If a redirect changes the origin, the client drops secret headers and adds the default only if no regular
+`Accept-Encoding` remains.
 Either way, the client reads all `Content-Encoding` lines as one ordered list. For example,
 `Content-Encoding: zstd, gzip` means the client removes gzip first and then Zstandard.
 After decoding it removes `Content-Encoding` and `Content-Length`. If any coding is unsupported, such as
