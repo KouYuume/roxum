@@ -41,7 +41,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   `HttpClientBusy`), idle ones close after 90 seconds, and at most 100 for each thread stay idle across origins.
   `HttpClient.configure!` in `init!` changes them
 - A 4xx or 5xx response is `Ok`; look at `response.status()`
-- Redirects (301, 302, 303, 307, 308) are followed. 301, 302, and 303 turn a request other than GET or HEAD into a GET
+- Redirects (301, 302, 303, 307, 308) are followed. Relative locations preserve the query, including colons,
+  and omit the fragment. 301, 302, and 303 turn a request other than GET or HEAD into a GET
   without a body. The client then removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular
   and secret headers. 307 and 308 preserve the method and body. Moving to another origin drops the secret headers
   and `Authorization`, `Cookie`, `Proxy-Authorization`, and `WWW-Authenticate`. A redirect from https to http is refused

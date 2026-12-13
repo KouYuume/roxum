@@ -67,13 +67,10 @@ HttpUrl := [].{
 		if !all_visible(trimmed) {
 			return Err(InvalidUrl("the redirect location contains spaces or control characters"))
 		}
-		if trimmed.to_utf8().contains(':') and !trimmed.starts_with("/") and !(trimmed.starts_with("?")) {
-			# Another scheme, such as `ftp:`, before any slash.
-			first_colon = trimmed.to_utf8().find_first_index(|byte| byte == ':') ?? 0
-			first_slash = trimmed.to_utf8().find_first_index(|byte| byte == '/') ?? trimmed.to_utf8().len()
-			if first_colon < first_slash {
-				return Err(InvalidUrl("only http:// and https:// URLs are supported"))
-			}
+		# Only the first path segment can contain a scheme delimiter.
+		first_delimiter = trimmed.to_utf8().find_first(|byte| byte == ':' or byte == '/' or byte == '?' or byte == '#')
+		if first_delimiter == Ok(':') {
+			return Err(InvalidUrl("only http:// and https:// URLs are supported"))
 		}
 		relative = before_byte(trimmed, '#')
 		target = if relative.starts_with("/") {
@@ -239,6 +236,21 @@ normalize_target = |target| {
 		""
 	}
 	"${normalized}${suffix}${query}"
+}
+
+# Only a colon in the first path segment can introduce a scheme.
+expect {
+	base = HttpUrl.parse("https://example.com/a/b?old=1") ?? crash "base"
+	HttpUrl.resolve(base, "next:part?q=1").is_err()
+		and HttpUrl.resolve(base, "next/part:1") == HttpUrl.parse("https://example.com/a/next/part:1")
+		and HttpUrl.resolve(base, "next?at=12:30") == HttpUrl.parse("https://example.com/a/next?at=12:30")
+}
+
+# Fragments never reach the request target, even when they contain a colon.
+expect {
+	base = HttpUrl.parse("https://example.com/a/b?old=1") ?? crash "base"
+	HttpUrl.resolve(base, "next#part:1") == HttpUrl.parse("https://example.com/a/next")
+		and HttpUrl.resolve(base, "#part:1") == Ok(base)
 }
 
 # Parent traversal, current directory, and query isolation.
