@@ -123,6 +123,11 @@ CASES = [
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"x" * 15), 200, b"x" * 15),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"x" * 16), 200, b"x" * 16),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"x" * 17), 413, None),
+    # Concatenated members share the 16-byte limit. A bad second member invalidates the whole body.
+    ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"a" * 8) + gzip.compress(b"b" * 7), 200, b"a" * 8 + b"b" * 7),
+    ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"a" * 8) + gzip.compress(b"b" * 8), 200, b"a" * 8 + b"b" * 8),
+    ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"a" * 8) + gzip.compress(b"b" * 9), 413, None),
+    ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"first") + gzip.compress(b"last")[:-1], 400, None),
     ("POST", "/decompress", {"content-encoding": "gzip"}, b"not gzip", 400, None),
     ("POST", "/decompress", {"content-encoding": "br"}, b"x", 415, None),
     ("POST", "/decompress", {"content-encoding": "gzip, zstd"}, b"x", 415, None),

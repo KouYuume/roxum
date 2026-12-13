@@ -86,6 +86,10 @@ decompressed as well, so a small body that would expand to gigabytes is `HttpCli
 limit, and one that does not decompress is `HttpClientInvalidResponse`. The host decompresses off the request
 threads. With `decompress: Bool.False`, nothing is added or decompressed.
 
+For a gzip response made of several concatenated members, the client joins their decompressed bytes in order.
+The size limit applies to the combined result. If any member is truncated or its trailer CRC32 or size (ISIZE) is wrong,
+the client returns `HttpClientInvalidResponse` without a partial body.
+
 ## Tokens and API keys
 
 An API key or token travels as a secret header: the host writes it into the request, and Roc code holds only a

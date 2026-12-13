@@ -189,6 +189,15 @@ class Upstream:
             send(200, f"accept={handler.headers.get('Accept-Encoding')}".encode())
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
+        elif segment == "gzip-members":
+            members = gzip.compress(b"first") + gzip.compress(b"") + gzip.compress(b" last")
+            send(200, members, [("Content-Encoding", "gzip")])
+        elif segment == "gzip-truncated":
+            send(200, gzip.compress(b"first") + gzip.compress(b"last")[:-1], [("Content-Encoding", "gzip")])
+        elif segment.startswith("gzip-pair-"):
+            total = int(segment.removeprefix("gzip-pair-"))
+            members = gzip.compress(b"a" * 500) + gzip.compress(b"b" * (total - 500))
+            send(200, members, [("Content-Encoding", "gzip")])
         elif segment == "zstd-body":
             send(200, ZSTD_HELLO, [("Content-Encoding", "zstd")])
         elif segment == "br-body":
@@ -294,6 +303,12 @@ def main(executable, certificates, contract_alloc):
                     ("/own-accept/plain/accept", "200 accept=gzip"),
                     ("/raw/plain/accept", "200 accept=None"),
                     ("/get/plain/gzip-body", "200 compressed hello"),
+                    ("/get/plain/gzip-members", "200 first last"),
+                    ("/get/plain/gzip-truncated", "HttpClientInvalidResponse"),
+                    # The 1000-byte limit applies to the sum of all members.
+                    ("/small/plain/gzip-pair-999", "200 " + "a" * 500 + "b" * 499),
+                    ("/small/plain/gzip-pair-1000", "200 " + "a" * 500 + "b" * 500),
+                    ("/small/plain/gzip-pair-1001", "HttpClientBodyTooLarge"),
                     ("/own-accept/plain/gzip-body", "200 compressed hello"),
                     ("/get/plain/zstd-body", "200 zstd hello"),
                     ("/get/plain/br-body", "200 brotli-bytes (br)"),
