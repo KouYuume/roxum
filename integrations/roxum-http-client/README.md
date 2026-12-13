@@ -44,9 +44,11 @@ The app names roc-lang/http by the same URL as this package, so that both use th
 - Redirects (301, 302, 303, 307, 308) are followed. 301, 302, and 303 turn a request other than GET or HEAD into a GET
   without a body. Moving to another origin drops the secret headers and `Authorization`, `Cookie`,
   `Proxy-Authorization`, and `WWW-Authenticate`. A redirect from https to http is refused
-- Headers are checked before anything is sent: names must be tokens, values must not contain CR, LF, or other control
-  characters. `Host`, `Content-Length`, and `Transfer-Encoding` are the client's own
-- Secret headers are written by the host, so the token never passes through Roc
+- The client checks all headers before connecting. Names must be tokens. Values may contain horizontal tabs
+  but no other control characters (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`,
+  and `Transfer-Encoding`
+- The host checks the secret bytes and writes the header, so the token never passes through Roc.
+  An invalid secret value returns `HttpClientInvalidHeader(name)`
 - When an idle connection turns out closed by the server, the request is sent again on a new connection: any request
   of which nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. Other methods return
   `HttpClientClosed`

@@ -38,6 +38,7 @@ Model := {
 	no_retry : HttpClient.Client,
 	raw : HttpClient.Client,
 	secret : Secret,
+	invalid_secret : Secret,
 }
 
 program = { init!, routes: Router.build(routes, {}) }
@@ -56,6 +57,7 @@ init! = |{}| {
 		no_retry: client!(HttpClient.Config.{ ca: HttpClient.Ca.File(settings.ca_file), retry_on_stale_connection: Bool.False })?,
 		raw: client!(HttpClient.Config.{ ca: HttpClient.Ca.File(settings.ca_file), decompress: Bool.False })?,
 		secret: Secret.from_env!("ROXUM_TEST_SECRET").map_err(|_| StartupErr("secret"))?,
+		invalid_secret: Secret.from_env!("ROXUM_TEST_INVALID_SECRET").map_err(|_| StartupErr("invalid secret fixture"))?,
 	}
 	Ok({
 		model,
@@ -99,6 +101,12 @@ call! = |model, context| {
 		"timeout" => HttpClient.send!(model.client, get.with_timeout(TimeoutMilliseconds(300)))
 		"auth" => HttpClient.send!(model.client, get.add_header("Authorization", "Basic dXNlcjpwYXNz").add_header("X-Kept", "kept"))
 		"secret" => HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{ secret_headers: [{ name: "Authorization", prefix: "Bearer ", secret: model.secret }] })
+		"bad-secret" => HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{
+			secret_headers: [
+				{ name: "Authorization", prefix: "Bearer ", secret: model.secret },
+				{ name: "X-Token", prefix: "", secret: model.invalid_secret },
+			],
+		})
 		"bad-header" => HttpClient.send!(model.client, get.add_header("X-Bad", "a\r\nInjected: 1"))
 		"raw" => HttpClient.send!(model.raw, get)
 		"own-accept" => HttpClient.send!(model.client, get.add_header("Accept-Encoding", "gzip"))

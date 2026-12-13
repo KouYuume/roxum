@@ -26,6 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "
 from roxum_process import read_port, stop  # noqa: E402
 
 SECRET = "http-client-secret-7c2e"
+INVALID_SECRET = "invalid-token-9ef4\nsecond-line"
 
 
 class Upstream:
@@ -251,13 +252,20 @@ def main(executable, certificates, contract_alloc):
         (config / "local.toml").write_text(
             f"plain_port = {plain.port}\nec_port = {ec.port}\nrsa_port = {rsa.port}\nclosed_port = {closed_port}\n"
             f"ca_file = \"{certificates / 'ca.pem'}\"\n")
-        environment = {**os.environ, "ROXUM_TEST_SECRET": SECRET}
+        environment = {**os.environ, "ROXUM_TEST_SECRET": SECRET, "ROXUM_TEST_INVALID_SECRET": INVALID_SECRET}
         requests = 0
         with tempfile.TemporaryFile() as stderr:
             server = subprocess.Popen([executable], cwd=directory, env=environment, stdout=subprocess.PIPE,
                                       stderr=stderr, text=True, start_new_session=True)
             try:
                 port = read_port(server)
+
+                # Even a later secret header must be checked before opening a connection.
+                for target in ("refused", "plain"):
+                    check("invalid second secret", get(port, f"/bad-secret/{target}/hello"),
+                          "HttpClientInvalidHeader X-Token")
+                    requests += 1
+                check("no connection for an invalid secret", plain.counts(), 0)
 
                 cases = [
                     # Framing.
@@ -399,7 +407,7 @@ def main(executable, certificates, contract_alloc):
                 stop(server)
             stderr.seek(0)
             log = stderr.read().decode(errors="replace")
-        if SECRET in log:
+        if SECRET in log or INVALID_SECRET.splitlines()[0] in log:
             raise RuntimeError("the secret appeared in the server's output")
         other = [line for line in log.splitlines() if "roxum-contract-request-ok" not in line]
         if other:

@@ -59,6 +59,11 @@ Secret :: U64.{
 			_ => Err(SecretNotSet)
 		}
 
+	## Whether the host-held bytes are valid in an HTTP field value.
+	## Only the validation result crosses into Roc.
+	is_http_field_value! : Secret => Bool
+	is_http_field_value! = |secret| HostSecret.derive!(Secret.handle(secret), [0x03]) == [0]
+
 	## The results of `exprs`, in order. Refused when a result contains the
 	## secret without a hash, HMAC, or PBKDF2 in between.
 	derive! : Secret, List(Secret.Expr) => Try(List(List(U8)), [SecretExposed, SecretInvalidExpr, SecretUnknown])
