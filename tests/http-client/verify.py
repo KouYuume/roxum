@@ -189,6 +189,25 @@ class Upstream:
             send(200, f"accept={handler.headers.get('Accept-Encoding')}".encode())
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
+        elif segment in ("stack-list", "stack-lines"):
+            fields = [("Content-Encoding", "zstd,\tX-GZip")] if segment == "stack-list" else [
+                ("Content-Encoding", "Zstd"), ("content-encoding", "gzip")]
+            send(200, STACKED_HELLO, fields)
+        elif segment == "stack-unknown":
+            send(200, b"opaque", [("Content-Encoding", "gzip"), ("Content-Encoding", "br")])
+        elif segment == "stack-unknown-inner":
+            send(200, b"opaque", [("Content-Encoding", "br, gzip")])
+        elif segment == "stack-intermediate":
+            # The inner gzip stream exceeds the limit even though it expands to zero bytes.
+            send(200, gzip.compress(gzip.compress(b"") * 51), [("Content-Encoding", "gzip, gzip")])
+        elif segment == "stack-bad-inner":
+            send(200, gzip.compress(b"not zstd"), [("Content-Encoding", "zstd, gzip")])
+        elif segment in ("stack-missing-frame", "stack-empty-body"):
+            inner = b"" if segment == "stack-missing-frame" else ZSTD_EMPTY
+            send(200, gzip.compress(inner), [("Content-Encoding", "zstd, gzip")])
+        elif segment.startswith("stack-size-"):
+            payload = b"x" * int(segment.removeprefix("stack-size-"))
+            send(200, gzip.compress(gzip.compress(payload)), [("Content-Encoding", "gzip, gzip")])
         elif segment == "gzip-members":
             members = gzip.compress(b"first") + gzip.compress(b"") + gzip.compress(b" last")
             send(200, members, [("Content-Encoding", "gzip")])
@@ -215,6 +234,8 @@ class Upstream:
 
 # "zstd hello" compressed by `zstd` (Python has no Zstandard here).
 ZSTD_HELLO = bytes.fromhex("28b52ffd04585100007a7374642068656c6c6f05dcba63")
+ZSTD_EMPTY = bytes.fromhex("28b52ffd2000010000")
+STACKED_HELLO = gzip.compress(ZSTD_HELLO, mtime=0)
 
 
 def get(port, path):
@@ -303,6 +324,18 @@ def main(executable, certificates, contract_alloc):
                     ("/own-accept/plain/accept", "200 accept=gzip"),
                     ("/raw/plain/accept", "200 accept=None"),
                     ("/get/plain/gzip-body", "200 compressed hello"),
+                    # One ordered list, whether sent as one field line or several.
+                    ("/inspect/plain/stack-lines", "200 zstd hello []"),
+                    ("/inspect/plain/stack-list", "200 zstd hello []"),
+                    ("/inspect/plain/stack-unknown", "200 opaque [Content-Encoding=gzip|Content-Encoding=br|Content-Length=6]"),
+                    ("/inspect/plain/stack-unknown-inner", "200 opaque [Content-Encoding=br, gzip|Content-Length=6]"),
+                    ("/get/plain/stack-bad-inner", "HttpClientInvalidResponse"),
+                    ("/get/plain/stack-missing-frame", "HttpClientInvalidResponse"),
+                    ("/inspect/plain/stack-empty-body", "200  []"),
+                    ("/small/plain/stack-intermediate", "HttpClientBodyTooLarge"),
+                    ("/small/plain/stack-size-999", "200 " + "x" * 999),
+                    ("/small/plain/stack-size-1000", "200 " + "x" * 1000),
+                    ("/small/plain/stack-size-1001", "HttpClientBodyTooLarge"),
                     ("/get/plain/gzip-members", "200 first last"),
                     ("/get/plain/gzip-truncated", "HttpClientInvalidResponse"),
                     # The 1000-byte limit applies to the sum of all members.
@@ -358,7 +391,10 @@ def main(executable, certificates, contract_alloc):
                 raw = get(port, "/raw/plain/gzip-body")
                 if not raw.endswith(" (gzip)") or "compressed hello" in raw:
                     raise RuntimeError(f"a client that does not decompress got {raw!r}")
-                requests += 1
+                wire_bytes = ",".join(map(str, STACKED_HELLO))
+                check("raw stacked response", get(port, "/inspect-raw/plain/stack-lines"),
+                      f"200 {wire_bytes} [Content-Encoding=Zstd|content-encoding=gzip|Content-Length={len(STACKED_HELLO)}]")
+                requests += 2
                 bad = [seen for seen in plain.seen if seen[1] == "hello" and "Injected" in seen[2]]
                 check("no injected header reached the server", bad, [])
 

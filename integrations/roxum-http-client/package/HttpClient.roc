@@ -36,11 +36,11 @@ import pf.Tcp
 ##   a new connection: any request that left nothing, and GET, HEAD,
 ##   OPTIONS, or TRACE when no response came back
 ## - With `decompress` (on by default), a request without `Accept-Encoding`
-##   is sent with `Accept-Encoding: gzip, zstd`, and a response with
-##   `Content-Encoding: gzip` or `zstd` comes back decompressed, without
-##   those two headers and `Content-Length`, whoever asked for it (as
-##   reqwest does). `maximum_body_bytes` applies to the body decompressed
-##   too. Other codings, such as `br`, come back as they are
+##   is sent with `Accept-Encoding: gzip, zstd`. The client decodes gzip
+##   and Zstandard in reverse application order and removes
+##   `Content-Encoding` and `Content-Length` after decoding. Each step
+##   must fit `maximum_body_bytes`. If any coding is unsupported, the
+##   client keeps the original body and headers
 HttpClient := [].{
 
 	## The CA certificates trusted for https: the system's, or those in a PEM
@@ -170,7 +170,7 @@ HttpClient := [].{
 					$hop = next_hop(hop, message.status, target)?
 					$redirects = $redirects + 1
 				}
-				_ => return Ok(response_of(decoded!(client, message)?))
+				_ => return Ok(response_of(decoded!(client, message, started, timeout)?))
 			}
 		}
 	}
@@ -207,33 +207,66 @@ next_hop = |hop, status, location| {
 	}
 }
 
-## The message with its body decompressed, when the client decompresses and
-## the body is in gzip or Zstandard.
-decoded! = |client, message| {
-	coding = match HttpWire.header(message.headers, "content-encoding") {
-		Ok(value) => {
-			named = value.trim()
-			if named.caseless_ascii_equals("gzip") or named.caseless_ascii_equals("x-gzip") {
-				Ok(Compression.Coding.Gzip)
-			} else if named.caseless_ascii_equals("zstd") {
-				Ok(Compression.Coding.Zstd)
-			} else {
-				Err(Kept)
+## Repeated field lines form one list in application order. Check the
+## entire list before decoding so an unknown coding keeps the body intact.
+content_codings : List((Str, Str)) -> List(Compression.Coding)
+content_codings = |headers| {
+	var $codings = []
+	for (name, value) in headers {
+		if name.caseless_ascii_equals("content-encoding") {
+			for item in value.split_on(",") {
+				named = item.trim()
+				if named.caseless_ascii_equals("gzip") or named.caseless_ascii_equals("x-gzip") {
+					$codings = $codings.append(Compression.Coding.Gzip)
+				} else if named.caseless_ascii_equals("zstd") {
+					$codings = $codings.append(Compression.Coding.Zstd)
+				} else if named != "" {
+					return []
+				}
 			}
 		}
-		Err(NotFound) => Err(Kept)
 	}
-	match coding {
-		Ok(known) if client.decompress and !message.body.is_empty() =>
-			match Compression.decompress!(message.body, known, client.maximum_body_bytes) {
-				Ok(body) => {
-					framing = ["content-encoding", "content-length"]
-					Ok({ ..message, body, headers: message.headers.drop_if(|(name, _)| framing.any(|dropped| name.caseless_ascii_equals(dropped))) })
-				}
-				Err(DecompressedTooLarge) => Err(HttpClientBodyTooLarge)
-				Err(DecompressFailed) => Err(HttpClientInvalidResponse("the body does not decompress as its content-encoding says"))
-			}
-		_ => Ok(message)
+	$codings
+}
+
+## Both starting another layer and returning the final body require time
+## left on the original request's deadline.
+decode_step : List(Compression.Coding), Instant, U64, Instant -> Try([Decode(Compression.Coding), Done], [HttpClientTimedOut])
+decode_step = |pending, started, timeout, now| {
+	_ = remaining_milliseconds(started, timeout, now)?
+	match pending.last() {
+		Ok(coding) => Ok(Decode(coding))
+		Err(_) => Ok(Done)
+	}
+}
+
+decoded! = |client, message, started, timeout| {
+	if !client.decompress or message.body.is_empty() {
+		return Ok(message)
+	}
+	codings = content_codings(message.headers)
+	if codings.is_empty() {
+		return Ok(message)
+	}
+	framing = ["content-encoding", "content-length"]
+	headers = message.headers.drop_if(|(name, _)| framing.any(|dropped| name.caseless_ascii_equals(dropped)))
+	var $body = message.body
+	var $pending = codings
+	while Bool.True {
+		coding = match decode_step($pending, started, timeout, Instant.now!({}))? {
+			Done => return Ok({ ..message, body: $body, headers })
+			Decode(next) => next
+		}
+		# A decoded body may be empty, but every remaining coding needs a frame.
+		if $body.is_empty() {
+			return Err(HttpClientInvalidResponse("missing compressed data for the next content coding"))
+		}
+		$body = match Compression.decompress!($body, coding, client.maximum_body_bytes) {
+			Ok(body) => body
+			Err(DecompressedTooLarge) => return Err(HttpClientBodyTooLarge)
+			Err(DecompressFailed) => return Err(HttpClientInvalidResponse("the body does not decompress as its content-encoding says"))
+		}
+		$pending = $pending.drop_last(1)
 	}
 }
 
@@ -359,8 +392,11 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 ## What is left of the exchange's time, rounded down; none left is
 ## `HttpClientTimedOut`.
 remaining_milliseconds! : Instant, U64 => Try(U64, [HttpClientTimedOut])
-remaining_milliseconds! = |started, timeout| {
-	elapsed = Instant.nanoseconds_between(started, Instant.now!({})) // 1_000_000
+remaining_milliseconds! = |started, timeout| remaining_milliseconds(started, timeout, Instant.now!({}))
+
+remaining_milliseconds : Instant, U64, Instant -> Try(U64, [HttpClientTimedOut])
+remaining_milliseconds = |started, timeout, now| {
+	elapsed = Instant.nanoseconds_between(started, now) // 1_000_000
 	if elapsed >= timeout {
 		Err(HttpClientTimedOut)
 	} else {
@@ -376,3 +412,23 @@ remaining_on_connection! = |connection, started, timeout|
 			Err(problem)
 		}
 	}
+
+# The outer gzip layer has finished, but the inner Zstandard layer is still pending.
+expect {
+	started = Instant.from_nanoseconds(5_000_000)
+	step = |ns| decode_step([Compression.Coding.Zstd], started, 1, Instant.from_nanoseconds(ns))
+	match (step(5_999_999), step(6_000_000), step(6_000_001)) {
+		(Ok(Decode(Compression.Coding.Zstd)), Err(HttpClientTimedOut), Err(HttpClientTimedOut)) => Bool.True
+		_ => Bool.False
+	}
+}
+
+# The final layer has finished. A late result must not be returned as a success.
+expect {
+	started = Instant.from_nanoseconds(5_000_000)
+	step = |ns| decode_step([], started, 1, Instant.from_nanoseconds(ns))
+	match (step(5_999_999), step(6_000_000), step(6_000_001)) {
+		(Ok(Done), Err(HttpClientTimedOut), Err(HttpClientTimedOut)) => Bool.True
+		_ => Bool.False
+	}
+}

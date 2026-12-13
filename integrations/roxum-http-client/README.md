@@ -53,8 +53,9 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   of which nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. Other methods return
   `HttpClientClosed`
 - With `decompress` (on by default), a request without `Accept-Encoding` is sent with `Accept-Encoding: gzip, zstd`,
-  and a gzip or Zstandard response comes back decompressed, without `Content-Encoding` and `Content-Length`, also when
-  the app set `Accept-Encoding` itself (as reqwest does). `maximum_body_bytes` applies to the body decompressed too
+  and the client decodes gzip and Zstandard in reverse order across all `Content-Encoding` lines. Each step must
+  fit `maximum_body_bytes`. Decoding removes `Content-Encoding` and `Content-Length`. If any coding is unsupported,
+  the original body and headers pass through unchanged
 - For concatenated gzip members, the limit applies to their combined output. A truncated member or a mismatch
   in the trailer CRC32 or size (ISIZE) returns `HttpClientInvalidResponse`
 
