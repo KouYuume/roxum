@@ -36,11 +36,11 @@ import pf.Tcp
 ##   a new connection: any request that left nothing, and GET, HEAD,
 ##   OPTIONS, or TRACE when no response came back
 ## - With `decompress` (on by default), a request without `Accept-Encoding`
-##   is sent with `Accept-Encoding: gzip, zstd`, and a response with
-##   `Content-Encoding: gzip` or `zstd` comes back decompressed, without
-##   those two headers and `Content-Length`, whoever asked for it (as
-##   reqwest does). `maximum_body_bytes` applies to the body decompressed
-##   too. Other codings, such as `br`, come back as they are
+##   is sent with `Accept-Encoding: gzip, zstd`. The client decodes gzip
+##   and Zstandard in reverse application order and removes
+##   `Content-Encoding` and `Content-Length` after decoding. Each step
+##   must fit `maximum_body_bytes`. If any coding is unsupported, the
+##   client keeps the original body and headers
 HttpClient := [].{
 
 	## The CA certificates trusted for https: the system's, or those in a PEM
@@ -170,7 +170,7 @@ HttpClient := [].{
 					$hop = next_hop(hop, message.status, target)?
 					$redirects = $redirects + 1
 				}
-				_ => return Ok(response_of(decoded!(client, message)?))
+				_ => return Ok(response_of(decoded!(client, message, started, timeout)?))
 			}
 		}
 	}
@@ -207,34 +207,53 @@ next_hop = |hop, status, location| {
 	}
 }
 
-## The message with its body decompressed, when the client decompresses and
-## the body is in gzip or Zstandard.
-decoded! = |client, message| {
-	coding = match HttpWire.header(message.headers, "content-encoding") {
-		Ok(value) => {
-			named = value.trim()
-			if named.caseless_ascii_equals("gzip") or named.caseless_ascii_equals("x-gzip") {
-				Ok(Compression.Coding.Gzip)
-			} else if named.caseless_ascii_equals("zstd") {
-				Ok(Compression.Coding.Zstd)
-			} else {
-				Err(Kept)
+## Repeated field lines form one list in application order. Check the
+## entire list before decoding so an unknown coding keeps the body intact.
+content_codings : List((Str, Str)) -> List(Compression.Coding)
+content_codings = |headers| {
+	var $codings = []
+	for (name, value) in headers {
+		if name.caseless_ascii_equals("content-encoding") {
+			for item in value.split_on(",") {
+				named = item.trim()
+				if named.caseless_ascii_equals("gzip") or named.caseless_ascii_equals("x-gzip") {
+					$codings = $codings.append(Compression.Coding.Gzip)
+				} else if named.caseless_ascii_equals("zstd") {
+					$codings = $codings.append(Compression.Coding.Zstd)
+				} else if named != "" {
+					return []
+				}
 			}
 		}
-		Err(NotFound) => Err(Kept)
 	}
-	match coding {
-		Ok(known) if client.decompress and !message.body.is_empty() =>
-			match Compression.decompress!(message.body, known, client.maximum_body_bytes) {
-				Ok(body) => {
-					framing = ["content-encoding", "content-length"]
-					Ok({ ..message, body, headers: message.headers.drop_if(|(name, _)| framing.any(|dropped| name.caseless_ascii_equals(dropped))) })
-				}
-				Err(DecompressedTooLarge) => Err(HttpClientBodyTooLarge)
-				Err(DecompressFailed) => Err(HttpClientInvalidResponse("the body does not decompress as its content-encoding says"))
-			}
-		_ => Ok(message)
+	$codings
+}
+
+decoded! = |client, message, started, timeout| {
+	if !client.decompress or message.body.is_empty() {
+		return Ok(message)
 	}
+	codings = content_codings(message.headers)
+	if codings.is_empty() {
+		return Ok(message)
+	}
+	var $body = message.body
+	for coding in codings.rev() {
+		_ = remaining_milliseconds!(started, timeout)?
+		# A decoded body may be empty, but every remaining coding needs a frame.
+		if $body.is_empty() {
+			return Err(HttpClientInvalidResponse("missing compressed data for the next content coding"))
+		}
+		$body = match Compression.decompress!($body, coding, client.maximum_body_bytes) {
+			Ok(body) => body
+			Err(DecompressedTooLarge) => return Err(HttpClientBodyTooLarge)
+			Err(DecompressFailed) => return Err(HttpClientInvalidResponse("the body does not decompress as its content-encoding says"))
+		}
+	}
+	framing = ["content-encoding", "content-length"]
+	headers = message.headers.drop_if(|(name, _)| framing.any(|dropped| name.caseless_ascii_equals(dropped)))
+	_ = remaining_milliseconds!(started, timeout)?
+	Ok({ ..message, body: $body, headers })
 }
 
 response_of : HttpWire.Message -> Response

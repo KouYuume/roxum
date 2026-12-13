@@ -78,13 +78,17 @@ A response is already complete once the client receives the declared
 
 ## Compressed responses
 
-With `decompress` on (the default), a request without `Accept-Encoding` is sent with `Accept-Encoding: gzip, zstd`,
-and a response with `Content-Encoding: gzip` or `zstd` comes back decompressed, without `Content-Encoding` and
-`Content-Length`. That holds when you set `Accept-Encoding` yourself too, as reqwest does; another coding you ask for,
-such as `br`, comes back as it came, with its `Content-Encoding`. `maximum_body_bytes` applies to the body
-decompressed as well, so a small body that would expand to gigabytes is `HttpClientBodyTooLarge` once it passes the
-limit, and one that does not decompress is `HttpClientInvalidResponse`. The host decompresses off the request
-threads. With `decompress: Bool.False`, nothing is added or decompressed.
+With `decompress` on (the default), the client adds `Accept-Encoding: gzip, zstd` unless you set it yourself.
+Either way, the client reads all `Content-Encoding` lines as one ordered list. For example,
+`Content-Encoding: zstd, gzip` means the client removes gzip first and then Zstandard.
+After decoding it removes `Content-Encoding` and `Content-Length`. If any coding is unsupported, such as
+`br`, the client returns the original body and headers without decoding any layer.
+
+`maximum_body_bytes` applies to the received body and to the output of each decoding step. Exceeding it
+returns `HttpClientBodyTooLarge`. An invalid compressed body returns `HttpClientInvalidResponse`.
+The host decompresses off the request threads. The client checks the deadline before each step and before
+returning the decoded body. A step already in progress can finish after the deadline. With
+`decompress: Bool.False`, nothing is added or decompressed.
 
 For a gzip response made of several concatenated members, the client joins their decompressed bytes in order.
 The size limit applies to the combined result. If any member is truncated or its trailer CRC32 or size (ISIZE) is wrong,
@@ -150,7 +154,7 @@ nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. A
 | `HttpClientTimedOut` | the deadline passed | 503 or 504 |
 | `HttpClientBusy` | the origin pool stayed full until the deadline, or the worker could not register a lease | 503 |
 | `HttpClientClosed` | the server closed the connection before the response ended | 502 |
-| `HttpClientInvalidResponse(Str)` | the answer was not HTTP/1.x | 502 |
+| `HttpClientInvalidResponse(Str)` | invalid HTTP/1.x response or invalid compressed body | 502 |
 | `HttpClientBodyTooLarge` | the body is over `maximum_body_bytes` | 502 |
 | `HttpClientOverloaded` | the process's requests hold more memory than `Server.Limits.request_memory`, so the response was not read | 503 |
 | `HttpClientTooManyRedirects`, `HttpClientInsecureRedirect` | as named | 502 |

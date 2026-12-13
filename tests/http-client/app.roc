@@ -90,8 +90,9 @@ call! = |model, context| {
 		_ => "ftp://example.com/"
 	}
 	get = Request.from_method(Method.GET).with_uri(uri)
-	answer = match param(context, "call") {
-		"get" => HttpClient.send!(model.client, get)
+	call = param(context, "call")
+	answer = match call {
+		"get" | "inspect" => HttpClient.send!(model.client, get)
 		"head" => HttpClient.send!(model.client, get.with_method(Method.HEAD))
 		"post" => HttpClient.send!(model.client, get.with_method(Method.POST).with_body("payload".to_utf8()).add_header("Content-Type", "text/plain"))
 		"post-no-retry" => HttpClient.send!(model.no_retry, get.with_method(Method.POST))
@@ -108,7 +109,7 @@ call! = |model, context| {
 			],
 		})
 		"bad-header" => HttpClient.send!(model.client, get.add_header("X-Bad", "a\r\nInjected: 1"))
-		"raw" => HttpClient.send!(model.raw, get)
+		"raw" | "inspect-raw" => HttpClient.send!(model.raw, get)
 		"own-accept" => HttpClient.send!(model.client, get.add_header("Accept-Encoding", "gzip"))
 		"configure-late" =>
 			match HttpClient.configure!(HttpClient.Limits.{}) {
@@ -118,6 +119,16 @@ call! = |model, context| {
 		_ => HttpClient.send!(model.client, get.with_method(Method.Unknown("BAD METHOD")))
 	}
 	text = match answer {
+		Ok(response) if call == "inspect" or call == "inspect-raw" => {
+			fields = response.headers().keep_if(|header| header.name.caseless_ascii_equals("content-encoding") or header.name.caseless_ascii_equals("content-length"))
+			values = Str.join_with(fields.map(|header| "${header.name}=${header.value}"), "|")
+			body = if call == "inspect-raw" {
+				Str.join_with(response.body().map(|byte| byte.to_str()), ",")
+			} else {
+				Str.from_utf8_lossy(response.body())
+			}
+			"${response.status().to_str()} ${body} [${values}]"
+		}
 		Ok(response) => {
 			encoding = match List.find_first(response.headers(), |header| header.name.caseless_ascii_equals("content-encoding")) {
 				Ok(header) => " (${header.value})"
