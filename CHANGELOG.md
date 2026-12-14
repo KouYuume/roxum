@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Reply.bytes` media type literals and `MediaType.from_str` now reject malformed parameters, including unquoted spaces and unterminated quotes. Double-quoted values can contain semicolons and escaped quotes.
 - `Files.serve` and `Reply.file` include subsecond modification and status change times in weak ETags. Use `If-None-Match` for revalidation. A whole-second `If-Modified-Since` can precede the file's fractional modification time. Requests with `If-Range` now ignore the range because file validators are weak.
 - roxum-http-client now rejects malformed IPv6 addresses, unbracketed IPv6 addresses, and bracketed host names or IPv4 addresses in request and redirect URLs. Use `[::1]`, `localhost`, or `127.0.0.1` for loopback.
 - roxum-http-client rejects signs, separators, and base prefixes in request and redirect URL ports with `HttpClientInvalidUrl`. Use decimal digits, for example `80` instead of `+80` or `0x50`.

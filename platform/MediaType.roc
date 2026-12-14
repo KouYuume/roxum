@@ -1,4 +1,4 @@
-import HeaderValue
+import MediaSyntax
 
 ## A media type for a `Content-Type` field, such as `application/pdf`.
 ##
@@ -19,17 +19,19 @@ MediaType :: Str.{
 	## Converts a string computed at run time, such as a type stored with an upload.
 	from_str : Str -> Try(MediaType, [InvalidMediaType])
 	from_str = |raw| {
-		if HeaderValue.has_crlf(raw) { return Err(InvalidMediaType) }
-		pieces = Str.split_on(raw, ";")
-		essence = Str.split_on(List.first(pieces) ?? "", "/")
-		valid = match essence {
-			[type_name, subtype] => is_token(type_name) and is_token(subtype)
-			_ => Bool.False
-		}
-		if valid and List.all(List.drop_first(pieces, 1), is_parameter) {
-			Ok(MediaType.(raw))
-		} else {
-			Err(InvalidMediaType)
+		kind = MediaSyntax.take_token(raw.to_utf8())
+		if List.is_empty(kind.token) { return Err(InvalidMediaType) }
+		match kind.rest {
+			['/', .. as tail] => {
+				subtype = MediaSyntax.take_token(tail)
+				if List.is_empty(subtype.token) { return Err(InvalidMediaType) }
+				if !List.is_empty(subtype.rest) {
+					params = MediaSyntax.skip_ows(subtype.rest)
+					if List.is_empty(params) or !MediaSyntax.parameters(params) { return Err(InvalidMediaType) }
+				}
+				Ok(MediaType.(raw))
+			}
+			_ => Err(InvalidMediaType)
 		}
 	}
 
@@ -37,29 +39,10 @@ MediaType :: Str.{
 	inner = |MediaType.(value)| value
 }
 
-is_token = |text| {
-	bytes = text.to_utf8()
-	!List.is_empty(bytes) and List.all(bytes, is_token_byte)
-}
-
-is_token_byte = |byte|
-	(byte >= 'a' and byte <= 'z')
-		or (byte >= 'A' and byte <= 'Z')
-		or (byte >= '0' and byte <= '9')
-		or List.contains("!#$%&'*+-.^_`|~".to_utf8(), byte)
-
-## A parameter's value may be quoted; control bytes are refused either way.
-is_parameter = |text|
-	match Str.split_first(Str.trim(text), "=") {
-		Ok({ before, after }) =>
-			is_token(before)
-				and !Str.is_empty(after)
-				and List.all(after.to_utf8(), |byte| byte >= 32 and byte != 127)
-		Err(NotFound) => Bool.False
-	}
-
 expect MediaType.from_str("application/pdf") == Ok(MediaType.("application/pdf"))
 expect MediaType.from_str("text/csv; charset=utf-8") == Ok(MediaType.("text/csv; charset=utf-8"))
+expect MediaType.from_str("text/csv; profile=\"a;b\"") == Ok(MediaType.("text/csv; profile=\"a;b\""))
+expect MediaType.from_str("text/csv; profile=a b") == Err(InvalidMediaType)
 expect MediaType.from_str("application/vnd.api+json") == Ok(MediaType.("application/vnd.api+json"))
 expect MediaType.from_str("") == Err(InvalidMediaType)
 expect MediaType.from_str("pdf") == Err(InvalidMediaType)
@@ -67,9 +50,29 @@ expect MediaType.from_str("application/") == Err(InvalidMediaType)
 expect MediaType.from_str("/pdf") == Err(InvalidMediaType)
 expect MediaType.from_str("a/b/c") == Err(InvalidMediaType)
 expect MediaType.from_str("a b/c") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv ") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; charset") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; charset=") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv\r\nx: y") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv;\tcharset=utf-8") == Ok(MediaType.("text/csv;\tcharset=utf-8"))
 expect MediaType.from_str("text/csv;\rcharset=utf-8") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; charset=utf-8\n") == Err(InvalidMediaType)
+
+# Only semicolons outside a quoted string separate parameters.
+expect {
+	raw = "text/csv \t; profile=\"a; b\\\"c\\\\\"; charset=utf-8"
+	MediaType.from_str(raw) == Ok(MediaType.(raw))
+}
+expect MediaType.from_str("text/csv; p=\"\"") == Ok(MediaType.("text/csv; p=\"\""))
+expect MediaType.from_str("text/csv; p=\"unfinished") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=\"dangling\\") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=\"a\"b") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=a=b") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p =a") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p= a") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; =a") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=a;") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=a;;q=b") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=a,b") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=\"a\\\rb\"") == Err(InvalidMediaType)
+expect MediaType.from_str("text/csv; p=\"a\nb\"") == Err(InvalidMediaType)
