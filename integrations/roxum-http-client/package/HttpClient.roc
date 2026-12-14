@@ -28,6 +28,7 @@ import pf.Tcp
 ##   connections: at most 64 in use at once per origin, idle ones close
 ##   after 90 seconds, and at most 100 stay idle
 ## - A 4xx or 5xx response is `Ok`; look at its status
+## - A malformed status code or one outside 100..599 returns `HttpClientInvalidResponse`
 ## - Redirects are followed up to `maximum_redirects`. Switching to GET
 ##   drops Content-Type, Content-Encoding, and Content-Language from
 ##   both regular and secret headers. Moving to another

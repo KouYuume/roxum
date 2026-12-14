@@ -66,6 +66,10 @@ if response.status() == 200 {
 
 - A 4xx or 5xx response is `Ok`. Look at `response.status()`: a 404 from the API may mean "no such item" rather than
   a failure
+- Status codes must be exactly three ASCII digits in the range 100 to 599. For example, the client accepts
+  `599` and returns `HttpClientInvalidResponse` for `600` or `0200`. This lets callers distinguish an invalid
+  upstream response from a valid 5xx response. [RFC 9110 §15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15)
+  recommends treating invalid codes as server errors. A gateway can map this error to 502 Bad Gateway.
 - Header names must be tokens. Values may contain horizontal tabs but no other control characters
   (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`, and `Transfer-Encoding`
   and rejects requests that set them
