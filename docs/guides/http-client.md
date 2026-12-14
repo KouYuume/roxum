@@ -138,6 +138,9 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 - At most 64 connections for each thread to one origin are in use at once. A request that finds them all in use
   waits for one, and gets `HttpClientBusy` if none comes back before its deadline
 - Idle connections are reused, close after 90 seconds, and at most 100 for each thread stay idle across all origins
+- A regular `Connection` header containing `close` prevents reuse after the response. A `Connection` header
+  sent through `secret_headers` always prevents reuse because the client cannot inspect its value.
+  Other secret headers, such as `Authorization`, do not affect reuse.
 - These limits belong to the process, not to a client, and its threads share the connections. Change them in `init!`,
   before the first request; `Fixed` sets the process's own number:
 

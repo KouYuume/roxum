@@ -38,6 +38,7 @@ Model := {
 	no_retry : HttpClient.Client,
 	raw : HttpClient.Client,
 	secret : Secret,
+	close_option : Secret,
 	invalid_secret : Secret,
 }
 
@@ -57,6 +58,7 @@ init! = |{}| {
 		no_retry: client!(HttpClient.Config.{ ca: HttpClient.Ca.File(settings.ca_file), retry_on_stale_connection: Bool.False })?,
 		raw: client!(HttpClient.Config.{ ca: HttpClient.Ca.File(settings.ca_file), decompress: Bool.False })?,
 		secret: Secret.from_env!("ROXUM_TEST_SECRET").map_err(|_| StartupErr("secret"))?,
+		close_option: Secret.from_env!("ROXUM_TEST_CLOSE").map_err(|_| StartupErr("close option"))?,
 		invalid_secret: Secret.from_env!("ROXUM_TEST_INVALID_SECRET").map_err(|_| StartupErr("invalid secret fixture"))?,
 	}
 	Ok({
@@ -114,6 +116,19 @@ call! = |model, context| {
 		"timeout" => HttpClient.send!(model.client, get.with_timeout(TimeoutMilliseconds(300)))
 		"auth" => HttpClient.send!(model.client, get.add_header("Authorization", "Basic dXNlcjpwYXNz").add_header("X-Kept", "kept"))
 		"secret" => HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{ secret_headers: [{ name: "Authorization", prefix: "Bearer ", secret: model.secret }] })
+		"close" => HttpClient.send!(model.client, get.add_header("Connection", "close"))
+		"keep-alive" => HttpClient.send!(model.client, get.add_header("Connection", "keep-alive"))
+		"secret-close" => HttpClient.send_with!(
+			model.client,
+			get,
+			HttpClient.SendOptions.{
+				secret_headers: [
+					{ name: "Authorization", prefix: "Bearer ", secret: model.secret },
+					{ name: "cOnNeCtIoN", prefix: "", secret: model.close_option },
+				],
+			},
+		)
+		"secret-option" => HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{ secret_headers: [{ name: "Connection", prefix: "", secret: model.secret }] })
 		"bad-secret" => HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{
 			secret_headers: [
 				{ name: "Authorization", prefix: "Bearer ", secret: model.secret },
