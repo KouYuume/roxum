@@ -248,6 +248,9 @@ class Upstream:
             send(200, b"not gzip at all", [("Content-Encoding", "gzip")])
         elif segment.startswith("gzip-big-"):
             send(200, gzip.compress(b"x" * int(segment[len("gzip-big-"):])), [("Content-Encoding", "gzip")])
+        elif segment.startswith("status-"):
+            code = segment.removeprefix("status-").encode("ascii")
+            handler.wfile.write(b"HTTP/1.1 " + code + b" Test\r\nContent-Length: 1\r\n\r\nx")
         elif segment == "garbage":
             handler.wfile.write(b"NOT HTTP\r\n\r\n")
             handler.close_connection = True
@@ -336,6 +339,8 @@ def main(executable, certificates, contract_alloc):
                     ("/head/plain/hello", "200 "),
                     ("/get/plain/missing", "404 no such instruction"),
                     ("/get/plain/garbage", "HttpClientInvalidResponse"),
+                    # The highest valid status is still a response.
+                    ("/get/plain/status-599", "599 x"),
                     # The body limit of 1,000 bytes: just under, at, and over.
                     ("/small/plain/big-999", "200 " + "x" * 999),
                     ("/small/plain/big-1000", "200 " + "x" * 1000),
@@ -429,6 +434,16 @@ def main(executable, certificates, contract_alloc):
                 for path, expected in cases:
                     check(path, get(port, path), expected)
                 requests += len(cases)
+                # The upstream leaves the socket open. Both an out-of-range code
+                # and a wrong-width code must make the client discard it.
+                for code in ("600", "0200"):
+                    path = f"/get/plain/status-{code}"
+                    check(path, get(port, path), "HttpClientInvalidResponse")
+                    before = plain.counts()
+                    check(f"recovery after {code}", get(port, "/get/plain/hello"), "200 hello")
+                    check(f"fresh connection after {code}", plain.counts(), before + 1)
+                    requests += 2
+
                 # A client that does not decompress gets the gzip bytes and
                 # their Content-Encoding.
                 raw = get(port, "/raw/plain/gzip-body")

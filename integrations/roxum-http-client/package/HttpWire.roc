@@ -239,10 +239,11 @@ parse_head = |bytes| {
 	).drop_if(List.is_empty)
 	status_line = Str.from_utf8(lines.first() ?? []) ?? return Err(Invalid("the status line is not text"))
 	(version, status) = match status_line.split_on(" ") {
-		[version_text, code, ..] => (version_text, U16.from_str(code) ?? 0)
+		[version_text, code, ..] if code.to_utf8().len() == 3 and code.to_utf8().all(|byte| byte >= '0' and byte <= '9') =>
+			(version_text, U16.from_str(code) ?? 0)
 		_ => ("", 0)
 	}
-	if (version != "HTTP/1.1" and version != "HTTP/1.0") or status < 100 or status > 999 {
+	if (version != "HTTP/1.1" and version != "HTTP/1.0") or status < 100 or status > 599 {
 		return Err(Invalid("the status line is not HTTP/1.x"))
 	}
 	var $headers = []
@@ -496,6 +497,24 @@ expect feed_all(HttpWire.reader(Bool.False, 100), [bytes_of("HTTP/1.1 101 Switch
 expect body_of(feed_all(HttpWire.reader(Bool.False, 100), [bytes_of("HTTP/1.1 200 OK\r\nConnection: keep-alive, Close\r\nContent-Length: 1\r\n\r\nx")], Bool.False)) == Ok((200, "x", Bool.False))
 expect body_of(feed_all(HttpWire.reader(Bool.False, 100), [bytes_of("HTTP/1.0 200 OK\r\nContent-Length: 1\r\n\r\nx")], Bool.False)) == Ok((200, "x", Bool.False))
 expect body_of(feed_all(HttpWire.reader(Bool.False, 100), [bytes_of("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n")], Bool.False)) == Ok((200, "x", Bool.False))
+
+# The status code must be three decimal digits in 100..599, including
+# informational codes that the reader handles before the final response.
+expect List.all(
+	[100.U16, 101, 598, 599],
+	|status| parse_head(bytes_of("HTTP/1.1 ${status.to_str()} Test\r\n\r\n")).map_ok(|head| head.status) == Ok(status),
+)
+expect List.all(
+	["099", "600", "999"],
+	|code| parse_head(bytes_of("HTTP/1.1 ${code} Test\r\n\r\n")).is_err(),
+)
+
+# A leading zero must not turn a four-digit token into a valid response.
+expect parse_head(bytes_of("HTTP/1.0 0200 OK\r\n\r\n")).is_err()
+expect List.all(
+	["20", "2a0", "+200"],
+	|code| parse_head(bytes_of("HTTP/1.1 ${code} Test\r\n\r\n")).is_err(),
+)
 
 # Broken heads.
 expect feed_all(HttpWire.reader(Bool.False, 100), [bytes_of("HTTP/2 200 OK\r\n\r\n")], Bool.False) == Invalid("the status line is not HTTP/1.x")
