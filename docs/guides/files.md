@@ -49,11 +49,16 @@ Either way:
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
 - The response has an `ETag` and includes `Last-Modified` for file dates in years 1900 through 9999.
-  Matching `If-None-Match` or `If-Modified-Since` conditions return 304. A malformed or repeated `If-Modified-Since` is ignored. `If-None-Match` accepts a standalone `*` or a list of quoted entity tags
-  across one or more field lines. A comma inside a quoted tag is part of the tag. File ETags include the
-  modification time in whole seconds, including dates before 1970
+  Prefer `If-None-Match` for revalidation. A match returns 304. The field accepts a standalone `*` or a list of quoted entity tags
+  across one or more field lines. A comma inside a quoted tag is part of the tag. The weak ETag includes
+  the size, modification and status change times at filesystem precision, and precompressed coding.
+  Same-size updates can still share a tag if the filesystem reports identical timestamps.
+  Without `If-None-Match`, a single valid `If-Modified-Since` returns 304 if the file was last modified
+  at or before that instant. A fractional modification time is later than the whole second shown in
+  `Last-Modified`, so sending that date alone can return 200 even for an unchanged file
 - The `bytes` range unit is case-insensitive. A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
-  When either `Range` or `If-Range` is repeated, the server ignores `Range`.
+  The server ignores repeated `Range` fields and any range accompanied by `If-Range`.
+  Neither the weak ETag nor the whole-second date can establish that two partial responses belong to the same version.
   A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200
 - The host reads the file in 64 KiB parts on threads of its own, so a slow disk does not hold other requests, and
   sends it with `Content-Length`. A file being sent counts as a stream in `Server.Limits.maximum_streams`

@@ -128,6 +128,8 @@ def main(executable):
     public = pathlib.Path(directory) / "public"
     public.mkdir()
     (public / "page.html").write_bytes(b"<p>a page that compresses well</p>\n" * 2000)
+    # HEAD revalidates with Last-Modified, which represents whole seconds.
+    os.utime(public / "page.html", (1_700_000_000, 1_700_000_000))
     (public / "photo.png").write_bytes(b"\x89PNG" + b"\x00" * 4000)
     (public / "tiny.txt").write_bytes(b"tiny")
     server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,

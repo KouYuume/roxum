@@ -785,10 +785,13 @@ pub const RocEnv = struct {
     roc_io: RocIo,
 };
 
-/// Element type for __AnonStruct_ffafd7a563bb9a6a
-pub const __AnonStruct_ffafd7a563bb9a6a = if (@sizeOf(usize) == 4) extern struct {
+/// Element type for __AnonStruct_ed4a6e3914a2d83a
+pub const __AnonStruct_ed4a6e3914a2d83a = if (@sizeOf(usize) == 4) extern struct {
+    @"changed_seconds": i64,
     @"modified_seconds": i64,
     @"size": u64,
+    @"changed_nanoseconds": u32,
+    @"modified_nanoseconds": u32,
     @"directory": bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -804,8 +807,11 @@ pub const __AnonStruct_ffafd7a563bb9a6a = if (@sizeOf(usize) == 4) extern struct
         _ = amount;
     }
 } else extern struct {
+    @"changed_seconds": i64,
     @"modified_seconds": i64,
     @"size": u64,
+    @"changed_nanoseconds": u32,
+    @"modified_nanoseconds": u32,
     @"directory": bool,
     /// Recursively decrement Roc-owned fields.
     pub fn decref(self: @This(), roc_host: *RocHost) void {
@@ -824,12 +830,12 @@ pub const __AnonStruct_ffafd7a563bb9a6a = if (@sizeOf(usize) == 4) extern struct
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_ffafd7a563bb9a6a) != 24) @compileError("__AnonStruct_ffafd7a563bb9a6a size mismatch");
-        if (@alignOf(__AnonStruct_ffafd7a563bb9a6a) != 8) @compileError("__AnonStruct_ffafd7a563bb9a6a alignment mismatch");
+        if (@sizeOf(__AnonStruct_ed4a6e3914a2d83a) != 40) @compileError("__AnonStruct_ed4a6e3914a2d83a size mismatch");
+        if (@alignOf(__AnonStruct_ed4a6e3914a2d83a) != 8) @compileError("__AnonStruct_ed4a6e3914a2d83a alignment mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_ffafd7a563bb9a6a) != 24) @compileError("__AnonStruct_ffafd7a563bb9a6a size mismatch");
-        if (@alignOf(__AnonStruct_ffafd7a563bb9a6a) != 8) @compileError("__AnonStruct_ffafd7a563bb9a6a alignment mismatch");
+        if (@sizeOf(__AnonStruct_ed4a6e3914a2d83a) != 40) @compileError("__AnonStruct_ed4a6e3914a2d83a size mismatch");
+        if (@alignOf(__AnonStruct_ed4a6e3914a2d83a) != 8) @compileError("__AnonStruct_ed4a6e3914a2d83a alignment mismatch");
     }
 }
 
@@ -2283,15 +2289,15 @@ pub const HostFilesFileOpenedTag = enum(u8) {
 pub const HostFilesFileOpenedPayload = extern union {
         @"failed": [0]u8,
         @"not_found": [0]u8,
-        @"opened": __AnonStruct_ffafd7a563bb9a6a,
+        @"opened": __AnonStruct_ed4a6e3914a2d83a,
 };
 
 /// Tag union: HostFiles.FileOpened
 pub const HostFilesFileOpened = if (@sizeOf(usize) == 4) extern struct {
-    payload: [24]u8 align(8),
+    payload: [40]u8 align(8),
     tag: HostFilesFileOpenedTag,
-    pub fn payload_opened(self: *const @This()) __AnonStruct_ffafd7a563bb9a6a {
-        const ptr: *const __AnonStruct_ffafd7a563bb9a6a = @ptrCast(@alignCast(&self.payload));
+    pub fn payload_opened(self: *const @This()) __AnonStruct_ed4a6e3914a2d83a {
+        const ptr: *const __AnonStruct_ed4a6e3914a2d83a = @ptrCast(@alignCast(&self.payload));
         return ptr.*;
     }
     /// Recursively decrement Roc-owned payloads.
@@ -2306,7 +2312,7 @@ pub const HostFilesFileOpened = if (@sizeOf(usize) == 4) extern struct {
 } else extern struct {
     payload: HostFilesFileOpenedPayload,
     tag: HostFilesFileOpenedTag,
-    pub fn payload_opened(self: *const @This()) __AnonStruct_ffafd7a563bb9a6a {
+    pub fn payload_opened(self: *const @This()) __AnonStruct_ed4a6e3914a2d83a {
         return self.payload.@"opened";
     }
     /// Recursively decrement Roc-owned payloads.
@@ -2322,14 +2328,14 @@ pub const HostFilesFileOpened = if (@sizeOf(usize) == 4) extern struct {
 
 comptime {
     if (@sizeOf(usize) == 8) {
-        if (@sizeOf(HostFilesFileOpened) != 32) @compileError("HostFilesFileOpened size mismatch");
+        if (@sizeOf(HostFilesFileOpened) != 48) @compileError("HostFilesFileOpened size mismatch");
         if (@alignOf(HostFilesFileOpened) != 8) @compileError("HostFilesFileOpened alignment mismatch");
-        if (@offsetOf(HostFilesFileOpened, "tag") != 24) @compileError("HostFilesFileOpened tag offset mismatch");
+        if (@offsetOf(HostFilesFileOpened, "tag") != 40) @compileError("HostFilesFileOpened tag offset mismatch");
     }
     if (@sizeOf(usize) == 4) {
-        if (@sizeOf(HostFilesFileOpened) != 32) @compileError("HostFilesFileOpened size mismatch");
+        if (@sizeOf(HostFilesFileOpened) != 48) @compileError("HostFilesFileOpened size mismatch");
         if (@alignOf(HostFilesFileOpened) != 8) @compileError("HostFilesFileOpened alignment mismatch");
-        if (@offsetOf(HostFilesFileOpened, "tag") != 24) @compileError("HostFilesFileOpened tag offset mismatch");
+        if (@offsetOf(HostFilesFileOpened, "tag") != 40) @compileError("HostFilesFileOpened tag offset mismatch");
     }
 }
 
@@ -4401,7 +4407,7 @@ pub const HostTcpWrite_derivedArgs = extern struct {
 
 // Platform Type Aliases
 
-pub const HostFilesFileOpenedOpened = __AnonStruct_ffafd7a563bb9a6a;
+pub const HostFilesFileOpenedOpened = __AnonStruct_ed4a6e3914a2d83a;
 pub const HostRateCounterCountedCounted = __AnonStruct_8fa85c66081ab890;
 pub const HostRequestExecutionDecodeFallbackFinite = HttpResponse;
 pub const HostRequestExecutionDecodeFallbackStream = __AnonStruct_ea28a62ffdf96dc4;
@@ -4601,8 +4607,8 @@ pub const HostFilesFileOpenedRelease = struct {
     }
 };
 
-pub const __AnonStruct_ffafd7a563bb9a6aRelease = struct {
-    pub fn release(value: __AnonStruct_ffafd7a563bb9a6a, roc_host: *RocHost) void {
+pub const __AnonStruct_ed4a6e3914a2d83aRelease = struct {
+    pub fn release(value: __AnonStruct_ed4a6e3914a2d83a, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };

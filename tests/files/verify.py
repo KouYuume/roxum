@@ -64,6 +64,7 @@ def prepare(directory):
     (public / "sub").mkdir(parents=True)
     (public / "empty").mkdir()
     (public / "a.txt").write_text("hello")
+    os.utime(public / "a.txt", (1_700_000_000, 1_700_000_000))
     for size in TRANSFER_SIZES:
         (public / f"boundary-{size}.bin").write_bytes(bytes(index % 251 for index in range(size)))
     (public / "sub" / "b.css").write_text("body{}")
@@ -171,7 +172,7 @@ def check_http_features(port, request=request):
         for first in ("bytes=0-0", "bytes=5-"):
             status, headers, body = request(port, f"{prefix}/a.txt", {"Range": first, "range": "bytes=2-2"})
             check(f"{prefix}: repeated Range after {first}", (status, headers.get("content-range"), body), (200, None, b"hello"))
-        check(f"{prefix}: If-Range with the time", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": modified})[::2], (206, b"h"))
+        check(f"{prefix}: If-Range with a weak date", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": modified})[::2], (200, b"hello"))
         repeated_if_range = {"Range": "bytes=0-0", "If-Range": modified, "if-range": modified}
         status, headers, body = request(port, f"{prefix}/a.txt", repeated_if_range)
         check(f"{prefix}: repeated If-Range", (status, headers.get("content-range"), body), (200, None, b"hello"))
@@ -275,6 +276,45 @@ def check_no_open_files(port, worker):
         time.sleep(0.1)
 
 
+def check_same_second_update(port, public):
+    path = "/files/update.txt"
+    file = public / "update.txt"
+    second = 1_700_000_000_000_000_000
+    file.write_bytes(b"AAAAAA")
+    os.utime(file, ns=(second, second))
+    original = file.stat()
+    status, old, body = request(port, path, {})
+    check("before update", (status, body), (200, b"AAAAAA"))
+
+    file.write_bytes(b"BBBBBB")
+    os.utime(file, ns=(second, second + 1))
+    date = old["last-modified"]
+    status, current, body = request(port, path, {"If-None-Match": old["etag"]})
+    partial, headers, part = request(port, path, {"Range": "bytes=0-0", "If-Range": date})
+    check("same second, same size", (current["last-modified"], current["etag"] != old["etag"],
+          status, body, partial, headers.get("content-range"), part),
+          (date, True, 200, b"BBBBBB", 200, None, b"BBBBBB"))
+    check("current tag", request(port, path, {"If-None-Match": current["etag"]})[::2], (304, b""))
+    check("modified after the whole second", request(port, path, {"If-Modified-Since": date})[::2],
+          (200, b"BBBBBB"))
+
+    # Restore the original mtime so only ctime distinguishes the two versions.
+    # A filesystem clock tick can span several writes.
+    deadline = time.monotonic() + 2
+    while True:
+        os.utime(file, ns=(second, second))
+        restored = file.stat()
+        if restored.st_ctime_ns != original.st_ctime_ns:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("filesystem ctime did not advance after restoring mtime")
+        time.sleep(0.01)
+    check("restored mtime", restored.st_mtime_ns, original.st_mtime_ns)
+    status, headers, body = request(port, path, {"If-None-Match": old["etag"]})
+    check("changed file with restored mtime", (status, headers["etag"] != old["etag"], body),
+          (200, True, b"BBBBBB"))
+
+
 def check_historical_validators(port, public):
     file = public / "historical.txt"
     tag = None
@@ -301,6 +341,7 @@ def run_checks(server, port, public):
     workers = children(server.pid)
     check_answers(port, public)
     print("files, HEAD, links, and paths out of the root: PASS")
+    check_same_second_update(port, public)
     check_http_features(port)
     check_historical_validators(port, public)
     for prefix in ("/serve", "/files"):
