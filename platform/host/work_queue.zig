@@ -111,21 +111,37 @@ pub const JobQueue = struct {
 
     /// Takes out the requests `expired` says waited too long, keeping the
     /// order of the rest, and appends their identities to `into`. Returns how
-    /// many it took.
+    /// many it took. On allocation failure, earlier removals stay in
+    /// `into` and the unprocessed suffix stays in the queue.
     pub fn takeExpired(
         self: *JobQueue,
         context: anytype,
         comptime expired: fn (@TypeOf(context), Request) bool,
         into: *std.ArrayList(Request),
+        allocator: std.mem.Allocator,
     ) error{OutOfMemory}!usize {
         self.mutex.lock();
         defer self.mutex.unlock();
         const before = into.items.len;
         var kept = self.head;
-        for (self.items.items[self.head..]) |job| {
+        defer {
+            self.items.shrinkRetainingCapacity(kept);
+            if (self.head == kept) {
+                self.items.clearRetainingCapacity();
+                self.head = 0;
+            }
+            self.recount();
+        }
+        for (self.items.items[self.head..], self.head..) |job, index| {
             switch (job) {
                 Job.request => |request| if (expired(context, request)) {
-                    try into.append(std.heap.smp_allocator, request);
+                    into.append(allocator, request) catch |err| {
+                        // Close the gap left by earlier removals before unlocking.
+                        const remaining = self.items.items[index..];
+                        std.mem.copyForwards(Job, self.items.items[kept..], remaining);
+                        kept += remaining.len;
+                        return err;
+                    };
                     continue;
                 },
                 Job.resumed => {},
@@ -133,12 +149,6 @@ pub const JobQueue = struct {
             self.items.items[kept] = job;
             kept += 1;
         }
-        self.items.shrinkRetainingCapacity(kept);
-        if (self.head == kept) {
-            self.items.clearRetainingCapacity();
-            self.head = 0;
-        }
-        self.recount();
         return into.items.len - before;
     }
 };
@@ -299,10 +309,12 @@ pub const Jobs = struct {
         context: anytype,
         comptime expired: fn (@TypeOf(context), Request) bool,
         into: *std.ArrayList(Request),
+        allocator: std.mem.Allocator,
     ) error{OutOfMemory}!void {
-        var taken = try self.injector.takeExpired(context, expired, into);
-        for (self.queues) |*queue| taken += try queue.takeExpired(context, expired, into);
-        _ = self.queued_requests.fetchSub(taken, std.builtin.AtomicOrder.monotonic);
+        const before = into.items.len;
+        defer _ = self.queued_requests.fetchSub(into.items.len - before, std.builtin.AtomicOrder.monotonic);
+        _ = try self.injector.takeExpired(context, expired, into, allocator);
+        for (self.queues) |*queue| _ = try queue.takeExpired(context, expired, into, allocator);
     }
 
     pub fn queuedRequests(self: *const Jobs) usize {
@@ -345,7 +357,7 @@ test "expired requests leave the queue, the rest keep their order" {
     };
     var slots: std.ArrayList(Request) = .empty;
     defer slots.deinit(std.heap.smp_allocator);
-    try std.testing.expectEqual(@as(usize, 2), try queue.takeExpired({}, Even.expired, &slots));
+    try std.testing.expectEqual(@as(usize, 2), try queue.takeExpired({}, Even.expired, &slots, std.heap.smp_allocator));
     try std.testing.expectEqualSlices(Request, &.{ testRequest(2), testRequest(4) }, slots.items);
     try std.testing.expectEqual(@as(u32, 3), queue.pop().?.request.slot);
     try std.testing.expectEqual(&resumed, queue.pop().?.resumed);
@@ -506,8 +518,52 @@ test "stealing and expiry preserve complete request identities and timestamp bou
     };
     var expired: std.ArrayList(Request) = .empty;
     defer expired.deinit(std.heap.smp_allocator);
-    try std.testing.expectEqual(@as(usize, 1), try thief.takeExpired(@as(u64, 10), Before.expired, &expired));
+    try std.testing.expectEqual(@as(usize, 1), try thief.takeExpired(@as(u64, 10), Before.expired, &expired, std.heap.smp_allocator));
     try std.testing.expectEqualDeep(requests[0], expired.items[0]);
     try std.testing.expectEqualDeep(requests[1], thief.pop().?.request);
     try std.testing.expectEqualDeep(requests[2], queue.pop().?.request);
+}
+
+test "expiry preserves unique jobs and request counts across allocation failure and retry" {
+    const Expiry = struct {
+        fn expired(_: void, request: Request) bool {
+            return request.slot < 3;
+        }
+    };
+    // Fail before any removal, between queues, or after moving a resumed
+    // fiber. Three slots suffice for the full batch, four leave one spare.
+    for (0..5) |capacity| {
+        var queues = [_]JobQueue{.{}};
+        var jobs = Jobs{ .queues = &queues };
+        defer jobs.injector.deinit();
+        defer queues[0].deinit();
+        var resumed: fiber.Fiber = undefined;
+        try jobs.push(Job{ .request = testRequest(0) });
+        try jobs.pushOwn(0, Job{ .request = testRequest(1) });
+        try jobs.pushOwn(0, Job{ .resumed = &resumed });
+        try jobs.pushOwn(0, Job{ .request = testRequest(2) });
+        try jobs.pushOwn(0, Job{ .request = testRequest(3) });
+
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
+        const allocator = failing.allocator();
+        var removed = try std.ArrayList(Request).initCapacity(allocator, capacity);
+        defer removed.deinit(allocator);
+        failing.fail_index = failing.alloc_index;
+        const result = jobs.takeExpired({}, Expiry.expired, &removed, allocator);
+        if (capacity < 3) {
+            try std.testing.expectError(error.OutOfMemory, result);
+            try std.testing.expectEqual(capacity, removed.items.len);
+            try std.testing.expectEqual(5 - capacity, jobs.injector.len() + queues[0].len());
+            try std.testing.expectEqual(4 - capacity, jobs.queuedRequests());
+            failing.fail_index = std.math.maxInt(usize);
+            try jobs.takeExpired({}, Expiry.expired, &removed, allocator);
+        } else try result;
+
+        try std.testing.expectEqualSlices(Request, &.{ testRequest(0), testRequest(1), testRequest(2) }, removed.items);
+        try std.testing.expectEqual(@as(usize, 1), jobs.queuedRequests());
+        try std.testing.expectEqual(&resumed, jobs.next(0).?.resumed);
+        try std.testing.expectEqualDeep(testRequest(3), jobs.next(0).?.request);
+        try std.testing.expectEqual(@as(?Job, null), jobs.next(0));
+        try std.testing.expectEqual(@as(usize, 0), jobs.queuedRequests());
+    }
 }
