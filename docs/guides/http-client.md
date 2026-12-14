@@ -50,6 +50,10 @@ startup rather than at the first call. On Debian and Alpine images, install `ca-
 
 ## Sending a request
 
+Enclose IPv6 addresses in brackets, as in `http://[::1]:8080/`. The client accepts compressed IPv6
+and embedded IPv4 addresses such as `[::ffff:192.0.2.1]`. Use host names and IPv4 addresses without
+brackets. Invalid literals and unbracketed IPv6 addresses return `HttpClientInvalidUrl` before connection.
+
 Use decimal digits for ports in request URLs and redirect targets. The client accepts ports from 1 to 65535.
 An omitted or empty port selects the scheme's default. A port such as `+80`, `8_0`, or `0x50` returns
 `HttpClientInvalidUrl` before the client connects to that target.
