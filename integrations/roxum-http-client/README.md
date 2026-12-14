@@ -50,7 +50,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   but no other control characters (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`,
   and `Transfer-Encoding`
 - The host checks the secret bytes and writes the header, so the token never passes through Roc.
-  An invalid secret value returns `HttpClientInvalidHeader(name)`
+  An invalid secret value returns `HttpClientInvalidHeader(name)`. If `secret_headers` includes `Connection`,
+  the client closes the connection after the response because the secret may contain `close`
 - When an idle connection turns out closed by the server, the request is sent again on a new connection: any request
   of which nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. Other methods return
   `HttpClientClosed`

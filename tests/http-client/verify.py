@@ -108,6 +108,12 @@ class Upstream:
 
         if segment == "hello":
             send(200, b"hello")
+        elif segment == "connection-option":
+            # Leave the socket open so only the client's reuse decision is tested.
+            handler.close_connection = False
+            options = handler.headers.get_all("Connection", [])
+            result = {("close",): b"close", ("keep-alive",): b"keep-alive", (SECRET,): b"other"}
+            send(200, result.get(tuple(options), b"unexpected"))
         elif segment == "method":
             send(200, f"{handler.command} {body.decode()} {handler.headers.get('Content-Type')}".encode())
         elif segment in ("chunked", "complete-chunks"):
@@ -299,7 +305,8 @@ def main(executable, certificates, contract_alloc):
         (config / "local.toml").write_text(
             f"plain_port = {plain.port}\nec_port = {ec.port}\nrsa_port = {rsa.port}\nclosed_port = {closed_port}\n"
             f"ca_file = \"{certificates / 'ca.pem'}\"\n")
-        environment = {**os.environ, "ROXUM_TEST_SECRET": SECRET, "ROXUM_TEST_INVALID_SECRET": INVALID_SECRET}
+        environment = {**os.environ, "ROXUM_TEST_SECRET": SECRET, "ROXUM_TEST_INVALID_SECRET": INVALID_SECRET,
+                       "ROXUM_TEST_CLOSE": "close"}
         requests = 0
         with tempfile.TemporaryFile() as stderr:
             server = subprocess.Popen([executable], cwd=directory, env=environment, stdout=subprocess.PIPE,
@@ -440,6 +447,23 @@ def main(executable, certificates, contract_alloc):
                 for _ in range(10):
                     check("reuse", get(port, "/get/plain/hello"), "200 hello")
                 check("connections after reuse", plain.counts(), accepts)
+                # An unrelated secret permits reuse. A secret Connection field
+                # can contain close, so the next request needs a fresh socket.
+                check("unrelated secret", get(port, "/secret/plain/hello"), "200 hello")
+                check("reuse after unrelated secret", get(port, "/get/plain/hello"), "200 hello")
+                check("unrelated secret connections", plain.counts(), accepts)
+                requests += 2
+                for call, option, fresh in (
+                    ("keep-alive", "keep-alive", 0),
+                    ("close", "close", 1),
+                    ("secret-close", "close", 1),
+                    ("secret-option", "other", 1),
+                ):
+                    check(call, get(port, f"/{call}/plain/connection-option"), f"200 {option}")
+                    before = plain.counts()
+                    check("next request", get(port, "/get/plain/hello"), "200 hello")
+                    check(f"connections after {call}", plain.counts(), before + fresh)
+                    requests += 2
                 accepts = ec.counts()
                 for _ in range(3):
                     check("tls reuse", get(port, "/get/ec/hello"), "200 hello")

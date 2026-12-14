@@ -62,6 +62,7 @@ HttpClient := [].{
 
 	## A header whose value the host writes: `prefix`, then the secret
 	## (D14). The host checks the secret before connecting. Its bytes never pass through Roc.
+	## A secret `Connection` field prevents reuse after this request, regardless of its value.
 	SecretHeader : { name : Str, prefix : Str, secret : Secret }
 
 	SendOptions := {
@@ -314,6 +315,11 @@ without_stale = |result|
 		Err(HttpClientOverloaded) => Err(HttpClientOverloaded)
 	}
 
+## A secret Connection field may contain close. Only the host sees its value.
+request_closes_connection : Hop -> Bool
+request_closes_connection = |hop|
+	HttpWire.asks_to_close(hop.headers) or hop.secrets.any(|header| header.name.caseless_ascii_equals("connection"))
+
 attempt! = |client, hop, started, timeout, reuse_idle| {
 	tls = match hop.url.scheme {
 		Http => Tcp.Tls.Off
@@ -378,7 +384,7 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 				}
 				match outcome {
 					Done(message) => {
-						if !message.reusable or HttpWire.asks_to_close(hop.headers) {
+						if !message.reusable or request_closes_connection(hop) {
 							Tcp.discard!(connection)
 						}
 						return Ok(message)
