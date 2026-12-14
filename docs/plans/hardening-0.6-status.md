@@ -786,3 +786,62 @@ the applicable checks on that revision. Collect any confirmed minor fixes
 in one PR. A new reachable security violation, memory corruption or
 unbounded resource loss reopens the relevant row. The separate
 [performance gate](performance-0.6.md) remains pending for January 2027.
+
+## Follow-up review on December 14, 2026
+
+Codex reviewed the changes from `856ce20` through develop commit
+`6b7c4ad938224143fd2ed5e85464014742c23e84` and the paths they call.
+The earlier inventory remains the basis for unchanged subsystems.
+All eight findings reported against `3831b31` have merged fixes.
+
+| Finding | Verified contract | Regression coverage |
+|---|---|---|
+| P1 · Outbound TLS (#229) | A close-delimited response requires a clean TLS shutdown. A truncated stream reports a read failure. | `tests/tcp` and `tests/http-client` cover shutdown with and without a close notification. |
+| P1 · Secret headers (#230) | The host validates the stored bytes before connection and returns only the validation status to Roc. | `platform/host/effect/secret.zig` and `tests/http-client` |
+| P1 · Concatenated gzip (#231) | Each member has its own history and checksum. All members share the output limit. | `platform/host/gzip.zig` and `tests/input` cover complete output and the cumulative size boundary. |
+| P2 · Content codings (#232) | Repeated fields and comma lists decode in reverse order. An unknown coding preserves the original body and headers. | `tests/http-client` checks stacked codings, size limits and framing metadata. |
+| P2 · File revalidation (#240) | Weak tags include subsecond modification and change times. The server ignores `Range` when `If-Range` is present. | `platform/FileReply.roc` and `tests/files` cover same-second replacement, stale tags and ranges. |
+| P2 · Media parameters (#241) | MediaType and Extract share the byte parser. Quoted semicolons are valid and unquoted spaces inside values are invalid. | Roc module tests, negative literals and `tests/replies` |
+| P3 · Startup cleanup (#242) | A failed route copy frees the initialized prefix and the table. | The allocation-failure test in `platform/host/bridge/model.zig` exercises each allocation. |
+| P3 · ASCII conversion (#243) | Compression, ContentCoding, FileReply, Extract, MultipartBody and Respond use Roc's ASCII operations. | Module tests and the compression, files, input and replies groups |
+
+### Other changes reviewed
+
+- For #216–218, checked typed model teardown, the HTTP/2 writer's held
+  input on cancellation and file lookup relative to the open macOS root.
+  The config, ABI, writer cancellation and file tests passed.
+- For #219–226, checked Vary on 304, range units, pre-epoch timestamps,
+  media type line breaks, single Content-Type selection and response body
+  construction against the file, compression, input and reply tests.
+- For #227–228, all four scheduler tests passed, including rejection of
+  empty step names and nonpositive worker counts.
+- For #233–239, checked redirect header removal, Accept-Encoding selection,
+  connection reuse, relative references, status codes, decimal ports and
+  IPv6 authorities against the HTTP client package and wire tests.
+
+### Verification and remaining scope
+
+Both runs used tree `d9b77cb2d11107fe75cea899c08e7f419f60921d`,
+Roc 0.1.0-RC2, Zig 0.17.1 and Python 3.13 with `ROC_SRC` set.
+Both passed toolchain and glue checks and exercised speed, dev and
+interpreter with arena and tracking where configured.
+
+| Target | Release checks | Additional evidence |
+|---|---|---|
+| arm64mac | `python3 tools/check.py` passed all 672 jobs | Hosted U8 ABI, execution-model contracts, pinned httparse fixtures, axum comparison and Caddy passed separately. All seven differences in 70 axum requests were expected. |
+| arm64musl | `python3 tools/check.py --jobs 3` passed all 671 jobs in an isolated Docker checkout | Includes ThreadSanitizer. The runner omits the Roc router and Protobuf fuzz jobs on this target. Both ran on arm64mac. |
+
+[CI](https://github.com/KouYuume/roxum/actions/runs/49259058900) and
+[dependency checks](https://github.com/KouYuume/roxum/actions/runs/49259059018)
+passed on the same commit. The repository reported zero open Dependabot
+alerts at review time.
+
+The follow-up found no additional blocker in the reviewed changes. File
+tags remain weak because equal sizes and identical modification and change
+timestamps can collide. Revisit the validator design if applications need
+content identity under those conditions.
+
+The release maintainer still needs to confirm x64musl through
+[Full checks](../../.github/workflows/full-checks.yml) on this revision.
+The earlier workflow result applies only to `856ce20`. Performance remains
+a separate decision.
