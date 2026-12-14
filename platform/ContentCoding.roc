@@ -22,7 +22,7 @@ ContentCoding := [].{
 		var $wildcard_accepted = Bool.False
 		for item in Str.split_on(header, ",") {
 			parts = Str.split_on(Str.trim(item), ";")
-			name = lower(Str.trim(List.first(parts) ?? ""))
+			name = Str.trim(List.first(parts) ?? "").with_ascii_lowercased()
 			if name == coding or name == "*" {
 				accepted = !List.any(List.drop_first(parts, 1), is_zero_quality)
 				if name == coding {
@@ -40,7 +40,7 @@ ContentCoding := [].{
 ## Whether a parameter is `q=0`, `q=0.0`, or the like: not accepted.
 is_zero_quality : Str -> Bool
 is_zero_quality = |parameter| {
-	compact = lower(Str.replace_each(Str.trim(parameter), " ", ""))
+	compact = Str.replace_each(Str.trim(parameter), " ", "").with_ascii_lowercased()
 	if Str.starts_with(compact, "q=") {
 		match Str.to_utf8(Str.drop_prefix(compact, "q=")) {
 			['0'] => Bool.True
@@ -51,18 +51,6 @@ is_zero_quality = |parameter| {
 		Bool.False
 	}
 }
-
-lower : Str -> Str
-lower = |text| Str.from_utf8_lossy(
-	List.map(
-		Str.to_utf8(text),
-		|byte| if byte >= 'A' and byte <= 'Z' {
-			byte + 32
-		} else {
-			byte
-		},
-	),
-)
 
 expect ContentCoding.accepts("gzip, deflate, br", "br")
 expect ContentCoding.accepts("gzip;q=0.5", "gzip")

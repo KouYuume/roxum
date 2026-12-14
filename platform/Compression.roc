@@ -147,8 +147,8 @@ Compression := [].{
 		if status == 204 or status == 304 or has_header(headers, "content-encoding") {
 			Bool.False
 		} else {
-			media = match List.find_first(headers, |header| lower(Http.HeaderName.inner(header.name)) == "content-type") {
-				Ok(header) => lower(HeaderValue.inner(header.value))
+			media = match List.find_first(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-type")) {
+				Ok(header) => HeaderValue.inner(header.value).with_ascii_lowercased()
 				Err(_) => ""
 			}
 			image = Str.starts_with(media, "image/") and !Str.starts_with(media, "image/svg+xml")
@@ -160,7 +160,7 @@ accepts_gzip : Http.Request -> Bool
 accepts_gzip = |request| ContentCoding.accepts(ContentCoding.field_value(request.headers), "gzip")
 
 has_header : List(Http.ResponseHeader), Str -> Bool
-has_header = |headers, name| List.any(headers, |header| lower(Http.HeaderName.inner(header.name)) == name)
+has_header = |headers, name| List.any(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals(name))
 
 with_header : List(Http.ResponseHeader), Str, Str -> List(Http.ResponseHeader)
 with_header = |headers, name, text|
@@ -169,24 +169,12 @@ with_header = |headers, name, text|
 		Err(CrlfInjection) => headers
 	}
 
-lower : Str -> Str
-lower = |text| Str.from_utf8_lossy(
-	List.map(
-		Str.to_utf8(text),
-		|byte| if byte >= 'A' and byte <= 'Z' {
-			byte + 32
-		} else {
-			byte
-		},
-	),
-)
-
 ## The coding a request body arrived in. More than one is not supported.
 request_coding = |headers|
 	match List.keep_if(headers, |header| header.name == Http.HeaderName.("content-encoding")) {
 		[] => Ok(None)
 		[header] =>
-			match lower(Str.trim(Str.from_utf8_lossy(header.value))) {
+			match Str.trim(Str.from_utf8_lossy(header.value)).with_ascii_lowercased() {
 				"identity" => Ok(None)
 				"gzip" | "x-gzip" => Ok(Some(Compression.Coding.Gzip))
 				"zstd" => Ok(Some(Compression.Coding.Zstd))
@@ -200,6 +188,7 @@ expect !Compression.eligible(200, [], 32, 32)
 expect !Compression.eligible(304, [], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("Content-Encoding"), value: "br" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/png" }], 1000, 32)
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("Content-Type"), value: "ImAgE/PNG" }])
 expect Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/svg+xml" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "text/event-stream" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc+proto" }], 1000, 32)
@@ -231,7 +220,7 @@ expect {
 							planned = Compression.plan(request, { above_bytes: 32 }, { status: 200, headers, body: Http.ResponseBody.Empty }, length)
 							planned.gzip == (accepted == "gzip") and
 								List.all(headers, |header| List.contains(planned.headers, header)) and
-									List.any(planned.headers, |header| lower(Http.HeaderName.inner(header.name)) == "vary" and HeaderValue.inner(header.value) == "accept-encoding")
+									List.any(planned.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("vary") and HeaderValue.inner(header.value) == "accept-encoding")
 						},
 					)
 				},

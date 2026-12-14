@@ -61,8 +61,8 @@ MultipartBody :: [].{
 	boundary = |value| {
 		text = Str.from_utf8_lossy(value)
 		pieces = Str.split_on(text, ";")
-		media = ascii_lower(Str.trim(List.first(pieces) ?? ""))
-		if media != "multipart/form-data" {
+		media = Str.trim(List.first(pieces) ?? "")
+		if !media.caseless_ascii_equals("multipart/form-data") {
 			return Err(NotMultipart)
 		}
 		for (name, parameter) in parameters(value) {
@@ -413,7 +413,7 @@ parse_head = |bytes| {
 	for line in Str.split_on(Str.from_utf8_lossy(bytes), "\r\n") {
 		match Str.split_first(line, ":") {
 			Ok({ before, after }) => {
-				name = ascii_lower(Str.trim(before))
+				name = Str.trim(before).with_ascii_lowercased()
 				if name == "content-disposition" {
 					$disposition = Ok(Str.trim(after))
 				} else if name == "content-type" {
@@ -427,7 +427,7 @@ parse_head = |bytes| {
 		Ok(value) => value
 		Err(Missing) => return Err(Invalid)
 	}
-	if ascii_lower(Str.trim(List.first(Str.split_on(disposition, ";")) ?? "")) != "form-data" {
+	if !Str.trim(List.first(Str.split_on(disposition, ";")) ?? "").caseless_ascii_equals("form-data") {
 		return Err(Invalid)
 	}
 	found = parameters(disposition.to_utf8())
@@ -450,7 +450,7 @@ parameters = |value| {
 		after_name = take_name(List.drop_first($rest, 1))
 		parsed = take_value(after_name.rest)
 		if !List.is_empty(after_name.name) {
-			$found = List.append($found, (ascii_lower(Str.from_utf8_lossy(after_name.name)), parsed.value))
+			$found = List.append($found, (Str.from_utf8_lossy(after_name.name).with_ascii_lowercased(), parsed.value))
 		}
 		$rest = skip_to_semicolon(parsed.rest)
 	}
@@ -516,8 +516,6 @@ find = |haystack, needle| {
 	}
 	NotFound
 }
-
-ascii_lower = |text| Str.from_utf8_lossy(List.map(text.to_utf8(), |byte| if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }))
 
 ## A body with a text field, an empty field, a file, and a value that holds the
 ## start of the delimiter.
@@ -632,6 +630,13 @@ expect MultipartBody.boundary("multipart/form-data; boundary=abc".to_utf8()) == 
 expect MultipartBody.boundary("Multipart/Form-Data; charset=utf-8; boundary=\"a b\"".to_utf8()) == Ok("a b".to_utf8())
 expect MultipartBody.boundary("multipart/form-data".to_utf8()) == Err(NotMultipart)
 expect MultipartBody.boundary("application/json; boundary=abc".to_utf8()) == Err(NotMultipart)
+
+# Boundary values, field names, filenames and part content types retain their case.
+expect MultipartBody.boundary("MULTIPART/FORM-DATA; BOUNDARY=AaZz".to_utf8()) == Ok("AaZz".to_utf8())
+expect {
+	head = "CONTENT-DISPOSITION: FORM-DATA; NAME=\"Photo\"; FILENAME=\"CAFÉ.JPG\"\r\nContent-Type: Image/JPEG"
+	parse_head(head.to_utf8()) == Ok(MultipartBody.FieldHead.{ name: "Photo", filename: Ok("CAFÉ.JPG"), content_type: Ok("Image/JPEG") })
+}
 
 Profile : { title : Str, count : Try(U64, [Missing]), icon : MultipartBody.Upload, tags : Try(List(Str), [Missing]) }
 

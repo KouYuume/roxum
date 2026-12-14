@@ -475,7 +475,7 @@ headers_to_str = |header_list| {
 # Content-Type is a singleton, including when field names differ only in case.
 single_content_type : List(Http.RequestHeader) -> [One(List(U8)), MissingOrRepeated]
 single_content_type = |headers|
-	match List.keep_if(headers, |field| ascii_lower(Http.HeaderName.inner(field.name)) == "content-type") {
+	match List.keep_if(headers, |field| Http.HeaderName.inner(field.name).caseless_ascii_equals("content-type")) {
 		[field] => One(field.value)
 		_ => MissingOrRepeated
 	}
@@ -494,13 +494,13 @@ form_content_type = |headers|
 
 form_media_type = |bytes| {
 	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
-	if ascii_lower(Str.from_utf8_lossy(type_part.token)) != "application" {
+	if !Str.from_utf8_lossy(type_part.token).caseless_ascii_equals("application") {
 		return Bool.False
 	}
 	match type_part.rest {
 		['/', .. as rest] => {
 			sub = MediaSyntax.take_token(rest)
-			ascii_lower(Str.from_utf8_lossy(sub.token)) == "x-www-form-urlencoded" and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
+			Str.from_utf8_lossy(sub.token).caseless_ascii_equals("x-www-form-urlencoded") and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
 		}
 		_ => Bool.False
 	}
@@ -528,26 +528,15 @@ expect {
 		and single_content_type([field, other, repeated]) == MissingOrRepeated
 }
 
-ascii_lower = |value| Str.from_utf8_lossy(
-	List.map(
-		value.to_utf8(),
-		|b| if b >= 'A' and b <= 'Z' {
-			b + 32
-		} else {
-			b
-		},
-	),
-)
-
 json_media_type = |bytes| {
 	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
-	if ascii_lower(Str.from_utf8_lossy(type_part.token)) != "application" {
+	if !Str.from_utf8_lossy(type_part.token).caseless_ascii_equals("application") {
 		return Bool.False
 	}
 	match type_part.rest {
 		['/', .. as rest] => {
 			sub = MediaSyntax.take_token(rest)
-			name = ascii_lower(Str.from_utf8_lossy(sub.token))
+			name = Str.from_utf8_lossy(sub.token).with_ascii_lowercased()
 			json = name == "json" or (Str.ends_with(name, "+json") and List.len(sub.token) > 5 and !List.contains(sub.token, '*'))
 			json and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
 		}
