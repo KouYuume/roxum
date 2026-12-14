@@ -50,6 +50,10 @@ startup rather than at the first call. On Debian and Alpine images, install `ca-
 
 ## Sending a request
 
+Use decimal digits for ports in request URLs and redirect targets. The client accepts ports from 1 to 65535.
+An omitted or empty port selects the scheme's default. A port such as `+80`, `8_0`, or `0x50` returns
+`HttpClientInvalidUrl` before the client connects to that target.
+
 ```roc
 request = Request.from_method(Method.GET)
 	.with_uri("https://tax.example.com/rates/JP")

@@ -12,6 +12,7 @@ every request frees its memory.
 import gzip
 import os
 import pathlib
+import select
 import socket
 import ssl
 import subprocess
@@ -162,6 +163,9 @@ class Upstream:
         elif segment == "hang":
             time.sleep(2)
             handler.close_connection = True
+        elif segment.startswith("hex-port-"):
+            port = int(segment.removeprefix("hex-port-"))
+            send(302, b"", [("Location", f"//127.0.0.1:{port:#x}/hello")])
         elif segment == "relative-query":
             send(302, b"", [("Location", "next?at=12:30#part:1")])
         elif segment == "next?at=12:30":
@@ -323,6 +327,17 @@ def main(executable, certificates, contract_alloc):
                           "HttpClientInvalidHeader X-Token")
                     requests += 1
                 check("no connection for an invalid secret", plain.counts(), 0)
+                check("signed port", get(port, "/get/signed-port/hello"), "HttpClientInvalidUrl")
+                check("no connection for a signed port", plain.counts(), 0)
+                requests += 1
+
+                # A separate listener cannot reuse the redirecting connection.
+                # Leave any attempted connection queued until the request returns.
+                with socket.create_server(("127.0.0.1", 0)) as target:
+                    path = f"/get/plain/hex-port-{target.getsockname()[1]}"
+                    check(path, get(port, path), "HttpClientInvalidUrl")
+                    check("no connection to a hex port", select.select([target], [], [], 0)[0], [])
+                    requests += 1
 
                 cases = [
                     # Framing.

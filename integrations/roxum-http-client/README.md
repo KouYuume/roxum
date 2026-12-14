@@ -41,6 +41,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   `HttpClientBusy`), idle ones close after 90 seconds, and at most 100 for each thread stay idle across origins.
   `HttpClient.configure!` in `init!` changes them
 - A 4xx or 5xx response is `Ok`; look at `response.status()`
+- Ports in request and redirect URLs must use decimal digits and be in the range 1 to 65535.
+  An omitted or empty port selects the scheme's default
 - The client returns `HttpClientInvalidResponse` for status codes outside 100..599 or codes that do not consist
   of exactly three ASCII digits
 - Redirects (301, 302, 303, 307, 308) are followed. Relative locations preserve the query, including colons,
