@@ -153,7 +153,7 @@ pub const Application = struct {
         else
             null;
         errdefer if (tls) |options| options.deinit();
-        const routes = try copyRoutes(value.routes);
+        const routes = try copyRoutes(std.heap.smp_allocator, value.routes.items());
         return .{
             .model_root = ModelRoot.initOwned(value.model),
             .listen_options = .{
@@ -211,11 +211,46 @@ pub const Application = struct {
 
 /// Copies the route patterns into host memory, which lives as long as the
 /// worker.
-fn copyRoutes(routes: abi.RocList(abi.RocStr)) error{OutOfMemory}![]const []const u8 {
-    const items = routes.items();
-    const copies = try std.heap.smp_allocator.alloc([]const u8, items.len);
-    for (items, copies) |*route, *copy| copy.* = try std.heap.smp_allocator.dupe(u8, route.asSlice());
+fn copyRoutes(allocator: std.mem.Allocator, items: []const abi.RocStr) error{OutOfMemory}![]const []const u8 {
+    const copies = try allocator.alloc([]const u8, items.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (copies[0..initialized]) |copy| allocator.free(copy);
+        allocator.free(copies);
+    }
+    for (items, copies) |*route, *copy| {
+        copy.* = try allocator.dupe(u8, route.asSlice());
+        initialized += 1;
+    }
     return copies;
+}
+
+test "copyRoutes releases every initialized prefix on allocation failure" {
+    var env = abi.RocEnv{ .allocator = std.testing.allocator, .roc_io = abi.RocIo.default() };
+    var host = abi.makeRocHost(&env);
+    const routes = [_]abi.RocStr{
+        abi.RocStr.fromSlice("/first", &host),
+        abi.RocStr.fromSlice("/articles/{id}/comments/{comment}", &host),
+        abi.RocStr.fromSlice("/last", &host),
+    };
+    defer for (routes) |route| route.decref(&host);
+
+    // Cover an empty table and failures before any, one, or multiple copies.
+    for (0..routes.len + 1) |count| {
+        try std.testing.checkAllAllocationFailures(std.testing.allocator, checkRouteCopies, .{routes[0..count]});
+    }
+}
+
+fn checkRouteCopies(allocator: std.mem.Allocator, routes: []const abi.RocStr) !void {
+    const copies = try copyRoutes(allocator, routes);
+    defer allocator.free(copies);
+    defer for (copies) |copy| allocator.free(copy);
+
+    try std.testing.expectEqual(routes.len, copies.len);
+    for (routes, copies) |*route, copy| {
+        try std.testing.expectEqualStrings(route.asSlice(), copy);
+        try std.testing.expect(route.asSlice().ptr != copy.ptr);
+    }
 }
 
 pub const ModelRoot = struct {
