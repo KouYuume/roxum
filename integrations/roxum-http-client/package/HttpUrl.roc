@@ -148,6 +148,9 @@ split_host_port = |authority| {
 	}
 	port = match port_text {
 		Ok("") => Err(Missing)
+		# U16.from_str also accepts signs, separators, and base prefixes.
+		Ok(text) if !text.to_utf8().all(|byte| byte >= '0' and byte <= '9') =>
+			return Err(InvalidUrl("the port must contain only decimal digits"))
 		Ok(text) =>
 			match U16.from_str(text) {
 				Ok(0) => return Err(InvalidUrl("port 0 is not valid"))
@@ -192,9 +195,25 @@ expect HttpUrl.parse("https://example.com:443/").map_ok(|parts| parts.authority)
 expect HttpUrl.parse("ftp://example.com/").is_err()
 expect HttpUrl.parse("https://user:secret@example.com/").is_err()
 expect HttpUrl.parse("https://example.com/a b").is_err()
-expect HttpUrl.parse("https://example.com:0/").is_err()
-expect HttpUrl.parse("https://example.com:65536/").is_err()
 expect HttpUrl.parse("https:///path").is_err()
+
+# An empty port selects the default. Leading zeros keep the value decimal.
+expect HttpUrl.parse("https://example.com:/").map_ok(|parts| parts.port) == Ok(443)
+expect HttpUrl.parse("http://example.com:010/").map_ok(|parts| parts.port) == Ok(10)
+
+# The port range includes both endpoints.
+expect HttpUrl.parse("https://example.com:0/").is_err()
+expect List.all(
+	[1.U16, 2, 65534, 65535],
+	|number| HttpUrl.parse("https://example.com:${number.to_str()}/").map_ok(|parts| parts.port) == Ok(number),
+)
+expect HttpUrl.parse("https://example.com:65536/").is_err()
+
+# Numeric literal syntax is invalid for both host names and bracketed IPv6.
+expect List.all(
+	["+80", "-1", "8_0", "0x50", "0o120", "0b1010000"],
+	|text| HttpUrl.parse("http://example.com:${text}/").is_err() and HttpUrl.parse("http://[::1]:${text}/").is_err(),
+)
 
 expect {
 	base = HttpUrl.parse("https://example.com/v1/rates?country=JP") ?? crash "base"

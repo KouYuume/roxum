@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-http-client rejects signs, separators, and base prefixes in request and redirect URL ports with `HttpClientInvalidUrl`. Use decimal digits, for example `80` instead of `+80` or `0x50`.
 - roxum-http-client now returns `HttpClientInvalidResponse` for malformed status codes such as `0200` and for codes above 599.
 - roxum-http-client closes the connection after a request with a secret `Connection` header, even if its value does not include `close`. Use a regular header for non-secret connection options that allow reuse.
 - roxum-http-client now follows relative redirects with colons in the query or fragment that previously returned `HttpClientInvalidUrl`.
