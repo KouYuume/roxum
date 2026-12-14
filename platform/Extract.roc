@@ -1,6 +1,7 @@
 import Extractor
 import Http
 import HttpError
+import MediaSyntax
 import Middleware
 import MultipartBody
 import Reply
@@ -492,14 +493,14 @@ form_content_type = |headers|
 	}
 
 form_media_type = |bytes| {
-	type_part = take_token(skip_ows(bytes))
+	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
 	if ascii_lower(Str.from_utf8_lossy(type_part.token)) != "application" {
 		return Bool.False
 	}
 	match type_part.rest {
 		['/', .. as rest] => {
-			sub = take_token(rest)
-			ascii_lower(Str.from_utf8_lossy(sub.token)) == "x-www-form-urlencoded" and media_parameters(sub.rest)
+			sub = MediaSyntax.take_token(rest)
+			ascii_lower(Str.from_utf8_lossy(sub.token)) == "x-www-form-urlencoded" and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
 		}
 		_ => Bool.False
 	}
@@ -538,65 +539,20 @@ ascii_lower = |value| Str.from_utf8_lossy(
 	),
 )
 
-media_token = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or List.contains("!#$%&'*+-.^_`|~".to_utf8(), b)
-
-skip_ows = |bytes| match bytes {
-	[' ', .. as rest] | ['\t', .. as rest] => skip_ows(rest)
-	_ => bytes
-}
-
-take_token = |bytes| {
-	var $count = 0
-	for b in bytes {
-		if !media_token(b) {
-			break
-		}
-		$count = $count + 1
-	}
-	{ token: List.take_first(bytes, $count), rest: List.drop_first(bytes, $count) }
-}
-
 json_media_type = |bytes| {
-	type_part = take_token(skip_ows(bytes))
+	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
 	if ascii_lower(Str.from_utf8_lossy(type_part.token)) != "application" {
 		return Bool.False
 	}
 	match type_part.rest {
 		['/', .. as rest] => {
-			sub = take_token(rest)
+			sub = MediaSyntax.take_token(rest)
 			name = ascii_lower(Str.from_utf8_lossy(sub.token))
 			json = name == "json" or (Str.ends_with(name, "+json") and List.len(sub.token) > 5 and !List.contains(sub.token, '*'))
-			json and media_parameters(sub.rest)
+			json and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
 		}
 		_ => Bool.False
 	}
-}
-
-# RFC 9110 parameters: token=value or token="quoted value", with OWS at separators.
-media_parameters = |bytes| match skip_ows(bytes) {
-	[] => Bool.True
-	[';', .. as rest] => {
-		parameter = take_token(skip_ows(rest))
-		if List.is_empty(parameter.token) {
-			return Bool.False
-		}
-		match parameter.rest {
-			['=', '"', .. as quoted] => quoted_parameter(quoted)
-			['=', .. as value] => {
-				parsed = take_token(value)
-				!List.is_empty(parsed.token) and media_parameters(parsed.rest)
-			}
-			_ => Bool.False
-		}
-	}
-	_ => Bool.False
-}
-
-quoted_parameter = |bytes| match bytes {
-	['"', .. as rest] => media_parameters(rest)
-	['\\', b, .. as rest] => (b == 9 or (b >= 32 and b != 127)) and quoted_parameter(rest)
-	[b, .. as rest] => (b == 9 or b == 32 or b == 33 or (b >= 35 and b != 92 and b != 127)) and quoted_parameter(rest)
-	_ => Bool.False
 }
 
 # Media-type equivalence classes: plain, suffix, case, parameters, and non-JSON.

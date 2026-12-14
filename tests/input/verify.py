@@ -82,6 +82,8 @@ CASES = [
     ("POST", "/attempt-mixed/x?q=x", FORM, b"name=n", 400, None),
     ("POST", "/form", FORM, b"q=a+b&page=3", 200, b"a b|3|-|-"),
     ("POST", "/form", {"content-type": "Application/X-WWW-Form-Urlencoded; charset=utf-8"}, b"q=a", 200, b"a|-|-|-"),
+    ("POST", "/form", {"content-type": 'application/x-www-form-urlencoded; p="a;b"'}, b"q=a", 200, b"a|-|-|-"),
+    ("POST", "/form", {"content-type": "application/x-www-form-urlencoded; p=a b"}, b"q=a", 415, None),
     ("POST", "/form", {"content-type": "application/json"}, b"q=a", 415, None),
     ("POST", "/form", {}, b"q=a", 415, None),
     ("POST", "/form", FORM, b"page=3", 422, None),

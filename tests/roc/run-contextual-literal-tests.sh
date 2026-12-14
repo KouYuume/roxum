@@ -38,6 +38,7 @@ run_negative() {
 
 run_negative json-reply-f64.roc "type mismatch" "encode_f64"
 run_negative bad-status.roc "invalid number" "HTTP status must be in 200..599"
+run_negative bad-media-type.roc "invalid string" "a media type is type/subtype"
 run_negative bad-header-value.roc "invalid string" "header value must not contain CR or LF"
 run_negative unsafe-status-constructor.roc "cannot use opaque nominal type" "Status"
 run_negative unsafe-header-constructor.roc "cannot use opaque nominal type" "HeaderValue"

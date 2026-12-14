@@ -17,6 +17,8 @@ CASES = [
     ("/stream-trailers", 500, None, {}),
     ("/pdf", 200, b"%PDF", {"content-type": "application/pdf"}),
     ("/typed", 200, b"\x01", {"content-type": "text/csv; charset=utf-8"}),
+    ("/quoted", 200, b"\x01", {"content-type": 'text/csv; profile="a;b"; charset=utf-8'}),
+    ("/unquoted", 500, None, {}),
     ("/computed", 200, b"\x01", {"content-type": "image/png"}),
     ("/computed-bad", 500, None, {}),
     # The status says what the client does next; the body is empty.

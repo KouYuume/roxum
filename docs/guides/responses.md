@@ -54,10 +54,15 @@ encode it with `Json.to_str_try` and decide what a failure answers.
 
 `Reply.bytes` takes the media type, so a browser never has to guess one from the content. A string literal is checked at
 compile time; a value computed at run time goes through `MediaType.from_str`. Both forms reject carriage returns and
-line feeds anywhere in the media type.
+line feeds anywhere in the media type. Each parameter needs a token name and a token or double-quoted
+value, with no spaces around `=`. Quote values containing spaces or semicolons. Inside quotes, escape a
+double quote or backslash with a backslash. An empty quoted value such as `p=""` is valid. Outside quotes,
+roxum requires a parameter after each semicolon, so it rejects trailing or consecutive semicolons.
+Invalid computed values return `Err(InvalidMediaType)`.
 
 ```roc
 Reply.bytes(pdf, "application/pdf")
+Reply.bytes(csv, "text/csv; profile=\"a;b\"; charset=utf-8")
 Reply.bytes(data, "application/octet-stream")   # bytes of no known type
 ```
 
