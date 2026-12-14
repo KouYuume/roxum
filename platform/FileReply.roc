@@ -151,26 +151,35 @@ FileReply := [].{
 		Ok(days * 86_400 + hour * 3600 + minute * 60 + second)
 	}
 
-	## A weak validator from a file's size and time, and the content coding of
+	## A weak validator from a file's size and timestamps, and the content coding of
 	## a precompressed one.
-	etag : { size : U64, modified_seconds : I64, directory : Bool }, Str -> Str
+	etag : HostFiles.Entry, Str -> Str
 	etag = |entry, coding| {
-		suffix = if coding == "" { "" } else { "-${coding}" }
-		"W/\"${hex(entry.size)}-${hex(entry.modified_seconds.to_u64_wrap())}${suffix}\""
+		suffix = if coding == "" {
+			""
+		} else {
+			"-${coding}"
+		}
+		modified = "${hex(entry.modified_seconds.to_u64_wrap())}-${hex(entry.modified_nanoseconds.to_u64())}"
+		changed = "${hex(entry.changed_seconds.to_u64_wrap())}-${hex(entry.changed_nanoseconds.to_u64())}"
+		"W/\"${hex(entry.size)}-${modified}-${changed}${suffix}\""
 	}
 
 	## Whether a request with these validators already has the file: an
 	## `If-None-Match` that names its ETag (compared weakly) or is `*`, or,
 	## without one, an `If-Modified-Since` at or after its time.
-	not_modified : { if_none_match : Try(Str, [Missing]), if_modified_since : Try(Str, [Missing]) }, Str, I64 -> Bool
-	not_modified = |conditions, tag, modified_seconds|
+	not_modified : { if_none_match : Try(Str, [Missing]), if_modified_since : Try(Str, [Missing]) }, Str, I64, U32 -> Bool
+	not_modified = |conditions, tag, modified_seconds, modified_nanoseconds|
 		match conditions.if_none_match {
 			Ok(list) => matches_etag(list, tag)
 			Err(Missing) =>
 				match conditions.if_modified_since {
 					Ok(date) =>
 						match FileReply.parse_http_date(date) {
-							Ok(since) => representable_http_time(modified_seconds) and modified_seconds <= since
+							Ok(since) => {
+								at_boundary = modified_seconds == since and modified_nanoseconds == 0
+								representable_http_time(modified_seconds) and (modified_seconds < since or at_boundary)
+							}
 							Err(Invalid) => Bool.False
 						}
 					Err(Missing) => Bool.False
@@ -264,7 +273,7 @@ range_value = |digits| {
 
 ## A file opened under the root, or the precompressed one the client takes:
 ## its response, sent or to send.
-file_answer! : Http.Request, Http.Response, FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
+file_answer! : Http.Request, Http.Response, FileRoot, Str, HostFiles.Entry, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
 file_answer! = |request, response, root, path, entry, compression, route| {
 	variants = FileRoot.precompressed(root)
 	(chosen, coding) = if List.is_empty(variants) {
@@ -299,7 +308,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		if_none_match: if_none_match_value(request),
 		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
 	}
-	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds) {
+	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds, chosen.modified_nanoseconds) {
 		varied = match dynamic {
 			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
 				with_header(headers, "vary", "accept-encoding")
@@ -307,7 +316,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		}
 		return { ..response, status: 304, headers: varied, body: Http.ResponseBody.Empty }
 	}
-	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request, last_modified) {
+	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request) {
 		match range_field {
 			Ok(value) => FileReply.range(value, chosen.size)
 			Err(_) => Whole
@@ -338,7 +347,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 
 ## Opens the first precompressed file beside `path` the client accepts; the
 ## original, opened again, when there is none.
-choose_variant! : FileRoot, Str, { size : U64, modified_seconds : I64, directory : Bool }, List({ suffix : Str, coding : Str }), Str => Try(({ size : U64, modified_seconds : I64, directory : Bool }, Str), U16)
+choose_variant! : FileRoot, Str, HostFiles.Entry, List({ suffix : Str, coding : Str }), Str => Try((HostFiles.Entry, Str), U16)
 choose_variant! = |root, path, entry, variants, accepted| {
 	var $tried = Bool.False
 	for variant in variants {
@@ -378,7 +387,7 @@ expect {
 	})
 }
 
-reopened_original : HostFiles.FileOpened -> Try(({ size : U64, modified_seconds : I64, directory : Bool }, Str), U16)
+reopened_original : HostFiles.FileOpened -> Try((HostFiles.Entry, Str), U16)
 reopened_original = |opened|
 	match opened {
 		HostFiles.FileOpened.Opened(entry) => if entry.directory { Err(404) } else { Ok((entry, "")) }
@@ -388,9 +397,9 @@ reopened_original = |opened|
 
 expect reopened_original(HostFiles.FileOpened.NotFound) == Err(404)
 expect reopened_original(HostFiles.FileOpened.Failed) == Err(500)
-expect reopened_original(HostFiles.FileOpened.Opened({ size: 0, modified_seconds: 1, directory: Bool.True })) == Err(404)
+expect reopened_original(HostFiles.FileOpened.Opened({ size: 0, modified_seconds: 1, modified_nanoseconds: 0, changed_seconds: 0, changed_nanoseconds: 0, directory: Bool.True })) == Err(404)
 expect {
-	entry = { size: 0, modified_seconds: 1, directory: Bool.False }
+	entry = { size: 0, modified_seconds: 1, modified_nanoseconds: 0, changed_seconds: 0, changed_nanoseconds: 0, directory: Bool.False }
 	reopened_original(HostFiles.FileOpened.Opened(entry)) == Ok((entry, ""))
 }
 
@@ -408,16 +417,11 @@ stream! = |request, response, start, length, gzip, route| {
 	head
 }
 
-## Whether `Range` applies: without `If-Range`, or with one equal to the
-## file's `Last-Modified`. The ETag is weak, so an entity tag in `If-Range`
-## never matches it (RFC 9110 §13.1.5) and the file is sent whole.
-range_applies : Http.Request, Try(Str, [OutOfRange]) -> Bool
-range_applies = |request, last_modified|
-	match single_header_value(request, "if-range") {
-		Ok(value) => Ok(Str.trim(value)) == last_modified
-		Err(Repeated) => Bool.False
-		Err(Missing) => Bool.True
-	}
+## Neither a weak ETag nor a whole-second file date can prove that
+## partial responses belong to the same representation (RFC 9110 §13.1.5).
+range_applies : Http.Request -> Bool
+range_applies = |request|
+	!List.any(request.headers, |header| Http.HeaderName.inner(header.name) == "if-range")
 
 single_header_value : Http.Request, Str -> Try(Str, [Missing, Repeated])
 single_header_value = |request, name|
@@ -621,34 +625,40 @@ expect FileReply.parse_http_date("Sat, 31 Dec 2016 23:59:61 GMT") == Err(Invalid
 expect FileReply.parse_http_date("Wed, 31 Dec 1969 23:59:59 GMT") == Ok(-1)
 expect FileReply.parse_http_date(FileReply.http_date(1_798_765_432) ?? "") == Ok(1_798_765_432)
 
-expect FileReply.etag({ size: 255, modified_seconds: 16, directory: Bool.False }, "") == "W/\"ff-10\""
-expect FileReply.etag({ size: 0, modified_seconds: 0, directory: Bool.False }, "br") == "W/\"0-0-br\""
+expect FileReply.etag({ size: 255, modified_seconds: 16, modified_nanoseconds: 1, changed_seconds: 17, changed_nanoseconds: 2, directory: Bool.False }, "") == "W/\"ff-10-1-11-2\""
+expect FileReply.etag({ size: 0, modified_seconds: 0, modified_nanoseconds: 0, changed_seconds: 0, changed_nanoseconds: 0, directory: Bool.False }, "br") == "W/\"0-0-0-0-0-br\""
 
 expect {
 	conditions = { if_none_match: Ok("\"x\", W/\"ff-10\""), if_modified_since: Err(Missing) }
-	FileReply.not_modified(conditions, "W/\"ff-10\"", 16)
+	FileReply.not_modified(conditions, "W/\"ff-10\"", 16, 0)
 }
-expect FileReply.not_modified({ if_none_match: Ok("*"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
-expect !FileReply.not_modified({ if_none_match: Ok("\"x,*,y\""), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
-expect !FileReply.not_modified({ if_none_match: Ok("\"a\", *"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
-expect !FileReply.not_modified({ if_none_match: Ok("\"a\", broken"), if_modified_since: Err(Missing) }, "W/\"a\"", 0)
+expect FileReply.not_modified({ if_none_match: Ok("*"), if_modified_since: Err(Missing) }, "W/\"a\"", 0, 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"x,*,y\""), if_modified_since: Err(Missing) }, "W/\"a\"", 0, 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"a\", *"), if_modified_since: Err(Missing) }, "W/\"a\"", 0, 0)
+expect !FileReply.not_modified({ if_none_match: Ok("\"a\", broken"), if_modified_since: Err(Missing) }, "W/\"a\"", 0, 0)
 expect matches_etag(" , W/\"a,b\",\t", "\"a,b\"")
 expect matches_etag(" \t* ", "W/\"a\"")
 expect !matches_etag("\"a\"\"b\"", "W/\"a\"")
 expect !matches_etag("\"a", "W/\"a\"")
 # If-None-Match wins over If-Modified-Since.
-expect !FileReply.not_modified({ if_none_match: Ok("\"other\""), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 0)
-expect FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 784_111_777)
-expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 784_111_778)
+expect !FileReply.not_modified({ if_none_match: Ok("\"other\""), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }, "W/\"a\"", 0, 0)
+# One nanosecond before, at, and after the whole-second HTTP date.
+expect {
+	conditions = { if_none_match: Err(Missing), if_modified_since: Ok("Sun, 06 Nov 1994 08:49:37 GMT") }
+	FileReply.not_modified(conditions, "W/\"a\"", 784_111_776, 999_999_999)
+	and FileReply.not_modified(conditions, "W/\"a\"", 784_111_777, 0)
+	and !FileReply.not_modified(conditions, "W/\"a\"", 784_111_777, 1)
+	and !FileReply.not_modified(conditions, "W/\"a\"", 784_111_778, 0)
+}
 expect {
 	conditions = { if_none_match: Err(Missing), if_modified_since: Ok("Mon, 01 Jan 1900 00:00:00 GMT") }
-	!FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801)
+	!FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801, 0)
 }
 expect {
 	conditions = { if_none_match: Ok("\"a\""), if_modified_since: Ok("Mon, 01 Jan 1900 00:00:00 GMT") }
-	FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801)
+	FileReply.not_modified(conditions, "W/\"a\"", -2_208_988_801, 0)
 }
-expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("yesterday") }, "W/\"a\"", 0)
+expect !FileReply.not_modified({ if_none_match: Err(Missing), if_modified_since: Ok("yesterday") }, "W/\"a\"", 0, 0)
 
 expect FileReply.range("bytes=0-9", 100) == Part({ start: 0, length: 10 })
 expect FileReply.range("ByTeS=0-9", 100) == Part({ start: 0, length: 10 })

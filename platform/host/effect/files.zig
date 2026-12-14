@@ -159,6 +159,9 @@ fn fileResult(tag: abi.HostFilesFileOpenedTag, entry: ?files.Entry) abi.HostFile
         payload.* = std.mem.zeroes(@TypeOf(payload.*));
         payload.size = opened.size;
         payload.modified_seconds = opened.modified_seconds;
+        payload.modified_nanoseconds = opened.modified_nanoseconds;
+        payload.changed_seconds = opened.changed_seconds;
+        payload.changed_nanoseconds = opened.changed_nanoseconds;
         payload.directory = opened.directory;
     }
     return result;

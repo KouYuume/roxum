@@ -56,6 +56,9 @@ pub const Entry = struct {
     size: u64,
     /// Seconds since the Unix epoch.
     modified_seconds: i64,
+    modified_nanoseconds: u32,
+    changed_seconds: i64,
+    changed_nanoseconds: u32,
     directory: bool,
 };
 
@@ -79,11 +82,21 @@ pub fn openBeneath(handle: u64, relative: []const u8) OpenError!Entry {
         .descriptor = descriptor,
         .size = status.size,
         .modified_seconds = status.modified_seconds,
+        .modified_nanoseconds = status.modified_nanoseconds,
+        .changed_seconds = status.changed_seconds,
+        .changed_nanoseconds = status.changed_nanoseconds,
         .directory = directory,
     };
 }
 
-const Status = struct { mode: u32, size: u64, modified_seconds: i64 };
+const Status = struct {
+    mode: u32,
+    size: u64,
+    modified_seconds: i64,
+    modified_nanoseconds: u32,
+    changed_seconds: i64,
+    changed_nanoseconds: u32,
+};
 
 /// Zig's libc bindings have no `fstat` on Linux; `statx` gives the same.
 fn statusOf(descriptor: c_int) OpenError!Status {
@@ -91,14 +104,28 @@ fn statusOf(descriptor: c_int) OpenError!Status {
         std.Target.Os.Tag.linux => {
             const linux = std.os.linux;
             var buffer: linux.Statx = undefined;
-            const result = linux.statx(descriptor, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .MODE = true, .SIZE = true, .MTIME = true }, &buffer);
+            const result = linux.statx(descriptor, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .MODE = true, .SIZE = true, .MTIME = true, .CTIME = true }, &buffer);
             if (linux.errno(result) != std.os.linux.E.SUCCESS) return error.Failed;
-            return .{ .mode = buffer.mode, .size = buffer.size, .modified_seconds = buffer.mtime.sec };
+            return .{
+                .mode = buffer.mode,
+                .size = buffer.size,
+                .modified_seconds = buffer.mtime.sec,
+                .modified_nanoseconds = buffer.mtime.nsec,
+                .changed_seconds = buffer.ctime.sec,
+                .changed_nanoseconds = buffer.ctime.nsec,
+            };
         },
         else => {
             var stat: std.c.Stat = undefined;
             if (std.c.fstat(descriptor, &stat) != 0) return error.Failed;
-            return .{ .mode = @intCast(stat.mode), .size = @intCast(stat.size), .modified_seconds = @intCast(stat.mtime().sec) };
+            return .{
+                .mode = @intCast(stat.mode),
+                .size = @intCast(stat.size),
+                .modified_seconds = @intCast(stat.mtime().sec),
+                .modified_nanoseconds = @intCast(stat.mtime().nsec),
+                .changed_seconds = @intCast(stat.ctime().sec),
+                .changed_nanoseconds = @intCast(stat.ctime().nsec),
+            };
         },
     }
 }
