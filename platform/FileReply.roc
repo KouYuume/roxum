@@ -61,7 +61,7 @@ FileReply := [].{
 			Err(NotFound) => path
 		}
 		extension = match Str.split_last(filename, ".") {
-			Ok(split) => lower(split.after)
+			Ok(split) => split.after.with_ascii_lowercased()
 			Err(_) => ""
 		}
 		match extension {
@@ -193,7 +193,7 @@ FileReply := [].{
 	range : Str, U64 -> [Whole, Part({ start : U64, length : U64 }), Unsatisfiable]
 	range = |header, size| {
 		spec = match Str.split_first(Str.trim(header), "=") {
-			Ok(parts) if lower(parts.before) == "bytes" => parts.after
+			Ok(parts) if parts.before.caseless_ascii_equals("bytes") => parts.after
 			_ => return Whole
 		}
 		match Str.split_on(spec, "-") {
@@ -569,13 +569,10 @@ relative = |path| {
 	$rest
 }
 
-lower : Str -> Str
-lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |byte| if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }))
-
 ## Keeps a `content-type` the app set; otherwise adds the file's.
 with_content_type : List(Http.ResponseHeader), Str -> List(Http.ResponseHeader)
 with_content_type = |headers, path|
-	if List.any(headers, |header| lower(Http.HeaderName.inner(header.name)) == "content-type") {
+	if List.any(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-type")) {
 		headers
 	} else {
 		with_header(headers, "content-type", FileReply.content_type(path))

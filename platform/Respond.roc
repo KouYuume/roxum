@@ -69,10 +69,10 @@ error_response = |error| {
 
 ## Header names compare without regard to ASCII case.
 same_name : Http.ResponseHeader, Http.ResponseHeader -> Bool
-same_name = |left, right| ascii_lower(Http.HeaderName.inner(left.name)) == ascii_lower(Http.HeaderName.inner(right.name))
+same_name = |left, right| Http.HeaderName.inner(left.name).caseless_ascii_equals(Http.HeaderName.inner(right.name))
 
-ascii_lower : Str -> List(U8)
-ascii_lower = |text| List.map(Str.to_utf8(text), |byte| if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte })
+# These two token characters differ by the ASCII case bit but are not letters.
+expect !same_name(Http.ResponseHeader.{ name: Http.HeaderName.("X-^"), value: "a" }, Http.ResponseHeader.{ name: Http.HeaderName.("x-~"), value: "a" })
 
 expect {
 	response = Respond.to_response(Reply.text("hello"))
