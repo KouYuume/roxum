@@ -84,6 +84,7 @@ call! = |model, context| {
 	uri = match param(context, "target") {
 		"plain" => "http://127.0.0.1:${settings.plain_port.to_str()}/${path}"
 		"signed-port" => "http://127.0.0.1:+${settings.plain_port.to_str()}/${path}"
+		"bracketed-ipv4" => "http://[127.0.0.1]:${settings.plain_port.to_str()}/${path}"
 		"other" => "http://localhost:${settings.plain_port.to_str()}/${path}"
 		"ec" => "https://localhost:${settings.ec_port.to_str()}/${path}"
 		"rsa" => "https://localhost:${settings.rsa_port.to_str()}/${path}"

@@ -126,9 +126,13 @@ authority_of = |scheme, host, port| {
 split_host_port : Str -> Try((Str, Try(U16, [Missing])), [InvalidUrl(Str)])
 split_host_port = |authority| {
 	bytes = authority.to_utf8()
-	(host, port_text) = if authority.starts_with("[") {
+	bracketed = authority.starts_with("[")
+	(host, port_text) = if bracketed {
 		close = bytes.find_first_index(|byte| byte == ']') ?? return Err(InvalidUrl("an IPv6 address without a closing bracket"))
 		inside = Str.from_utf8_lossy(bytes.sublist({ start: 1, len: close - 1 }))
+		if !valid_ipv6(inside) {
+			return Err(InvalidUrl("expected an IPv6 address inside brackets"))
+		}
 		after = bytes.drop_first(close + 1)
 		if after.is_empty() {
 			(inside, Err(Missing))
@@ -143,7 +147,7 @@ split_host_port = |authority| {
 			Err(_) => (authority, Err(Missing))
 		}
 	}
-	if host == "" or !(host.to_utf8().all(host_byte)) {
+	if !bracketed and (host == "" or !host.to_utf8().all(host_byte)) {
 		return Err(InvalidUrl("the URL has no valid host"))
 	}
 	port = match port_text {
@@ -162,11 +166,62 @@ split_host_port = |authority| {
 	Ok((host, port))
 }
 
-## Letters, digits, and what host names and IP addresses use. Percent
+# RFC 3986 §3.2.2. The longest form has six hex groups and an IPv4 tail.
+valid_ipv6 : Str -> Bool
+valid_ipv6 = |text| {
+	if text.to_utf8().len() > 45 {
+		return Bool.False
+	}
+	match text.split_on("::") {
+		[whole] => ipv6_group_count(whole, Bool.True) == Ok(8)
+		[left, right] => {
+			# Compression must replace at least one group.
+			before = ipv6_group_count(left, Bool.False) ?? return Bool.False
+			after = ipv6_group_count(right, Bool.True) ?? return Bool.False
+			before + after < 8
+		}
+		_ => Bool.False
+	}
+}
+
+ipv6_group_count : Str, Bool -> Try(U64, [InvalidAddress])
+ipv6_group_count = |side, allow_ipv4| {
+	if side == "" {
+		return Ok(0)
+	}
+	parts = side.split_on(":")
+	var $count = 0.U64
+	for part in parts {
+		$count = $count + 1
+		if allow_ipv4 and $count == parts.len() and part.contains(".") {
+			octets = part.split_on(".")
+			if octets.len() != 4 or !octets.all(valid_octet) {
+				return Err(InvalidAddress)
+			}
+			return Ok($count + 1)
+		}
+		bytes = part.to_utf8()
+		if bytes.is_empty() or bytes.len() > 4 or !bytes.all(|byte| "0123456789abcdefABCDEF".to_utf8().contains(byte)) {
+			return Err(InvalidAddress)
+		}
+	}
+	Ok($count)
+}
+
+valid_octet : Str -> Bool
+valid_octet = |part| {
+	bytes = part.to_utf8()
+	if bytes.is_empty() or bytes.len() > 3 or (bytes.len() > 1 and part.starts_with("0")) {
+		return Bool.False
+	}
+	bytes.all(|byte| byte >= '0' and byte <= '9') and U8.from_str(part).is_ok()
+}
+
+## Letters, digits, and what host names and IPv4 addresses use. Percent
 ## escapes and international names are not supported.
 host_byte : U8 -> Bool
 host_byte = |byte|
-	(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '.' or byte == '-' or byte == ':' or byte == '_'
+	(byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') or byte == '.' or byte == '-' or byte == '_'
 
 all_visible : Str -> Bool
 all_visible = |text| text.to_utf8().all(|byte| byte > 32 and byte != 127)
@@ -196,6 +251,34 @@ expect HttpUrl.parse("ftp://example.com/").is_err()
 expect HttpUrl.parse("https://user:secret@example.com/").is_err()
 expect HttpUrl.parse("https://example.com/a b").is_err()
 expect HttpUrl.parse("https:///path").is_err()
+
+# Only bracketed IPv6 literals may contain host colons.
+expect List.all(
+	["[localhost]", "[127.0.0.1]", "[]", "[::1", "[::1]suffix", "::1", "2001:db8::1:80", "example.com:80:90"],
+	|authority| HttpUrl.parse("http://${authority}/").is_err(),
+)
+
+# A full address needs eight groups. One compression marker can replace one or more.
+expect List.all(
+	["::", "::1", "2001:DB8::", "1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:abc", "1:2:3:4:5:6:7:abcd"],
+	|host| HttpUrl.parse("https://[${host}]:8443/").map_ok(|parts| (parts.host, parts.authority)) == Ok((host, "[${host}]:8443")),
+)
+expect List.all(
+	["1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7::8", "1::2::3", ":::1", "1:::", ":1:2:3:4:5:6:7:8", "::abcde", "::g"],
+	|host| HttpUrl.parse("http://[${host}]/").is_err(),
+)
+
+# Six full hex groups and a dotted tail span 44, 45, and 46 bytes.
+expect valid_ipv6("ffff:ffff:ffff:ffff:ffff:ffff:99.254.255.255")
+expect valid_ipv6("ffff:ffff:ffff:ffff:ffff:ffff:100.254.255.255")
+expect !valid_ipv6("ffff:ffff:ffff:ffff:ffff:ffff:1000.254.255.255")
+
+# A final dotted IPv4 address occupies two groups.
+expect List.all(["::ffff:192.0.2.1", "1:2:3:4:5:6:0.9.10.99"], valid_ipv6)
+expect List.all(
+	["::1.2.3", "::1.2.3.4.5", "::1.2.3.256", "::1.2.3.01", "::1.2.3.+1", "1.2.3.4::", "::1.2.3.4:5", "1:2:3:4:5:6:7:1.2.3.4"],
+	|host| !valid_ipv6(host),
+)
 
 # An empty port selects the default. Leading zeros keep the value decimal.
 expect HttpUrl.parse("https://example.com:/").map_ok(|parts| parts.port) == Ok(443)

@@ -41,6 +41,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   `HttpClientBusy`), idle ones close after 90 seconds, and at most 100 for each thread stay idle across origins.
   `HttpClient.configure!` in `init!` changes them
 - A 4xx or 5xx response is `Ok`; look at `response.status()`
+- In request and redirect URLs, use brackets only for IPv6 addresses, for example `http://[::1]:8080/`.
+  The client rejects malformed IPv6 literals and unbracketed IPv6 addresses with `HttpClientInvalidUrl`
 - Ports in request and redirect URLs must use decimal digits and be in the range 1 to 65535.
   An omitted or empty port selects the scheme's default
 - The client returns `HttpClientInvalidResponse` for status codes outside 100..599 or codes that do not consist
