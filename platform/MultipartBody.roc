@@ -66,7 +66,11 @@ MultipartBody :: [].{
 		if !media.caseless_ascii_equals("multipart/form-data") {
 			return Err(NotMultipart)
 		}
-		for (name, parameter) in parameters(value) {
+		found = match parameters(value) {
+			Ok(params) => params
+			Err(Invalid) => return Err(NotMultipart)
+		}
+		for (name, parameter) in found {
 			if name == "boundary" and !List.is_empty(parameter) and List.len(parameter) <= 70 {
 				return Ok(parameter)
 			}
@@ -427,7 +431,8 @@ parse_head = |bytes| {
 			Ok({ before, after }) => {
 				name = Str.trim(before).with_ascii_lowercased()
 				if name == "content-disposition" {
-					$disposition = Ok(Str.trim(after))
+					value = Str.trim(after)
+					$disposition = Ok((value, parameters(value.to_utf8())?))
 				} else if name == "content-type" {
 					$content_type = Ok(Str.trim(after))
 				}
@@ -435,14 +440,13 @@ parse_head = |bytes| {
 			Err(NotFound) => return Err(Invalid)
 		}
 	}
-	disposition = match $disposition {
-		Ok(value) => value
+	(disposition, found) = match $disposition {
+		Ok(parsed) => parsed
 		Err(Missing) => return Err(Invalid)
 	}
 	if !Str.trim(List.first(Str.split_on(disposition, ";")) ?? "").caseless_ascii_equals("form-data") {
 		return Err(Invalid)
 	}
-	found = parameters(disposition.to_utf8())
 	name = match List.find_first(found, |(key, _)| key == "name") {
 		Ok((_, value)) => Str.from_utf8_lossy(value)
 		Err(_) => return Err(Invalid)
@@ -460,13 +464,13 @@ parameters = |value| {
 	var $found = []
 	while !List.is_empty($rest) {
 		after_name = take_name(List.drop_first($rest, 1))
-		parsed = take_value(after_name.rest)
+		parsed = take_value(after_name.rest)?
 		if !List.is_empty(after_name.name) {
 			$found = List.append($found, (Str.from_utf8_lossy(after_name.name).with_ascii_lowercased(), parsed.value))
 		}
 		$rest = skip_to_semicolon(parsed.rest)
 	}
-	$found
+	Ok($found)
 }
 
 skip_to_semicolon = |bytes| {
@@ -500,17 +504,17 @@ take_value = |bytes|
 						if byte == ';' or byte == ' ' or byte == '\t' { break }
 						$index = $index + 1
 					}
-					{ value: List.take_first(trimmed, $index), rest: List.drop_first(trimmed, $index) }
+					Ok({ value: List.take_first(trimmed, $index), rest: List.drop_first(trimmed, $index) })
 				}
 			}
 		}
-		other => { value: [], rest: other }
+		other => Ok({ value: [], rest: other })
 	}
 
 take_quoted = |bytes, value|
 	match bytes {
-		[] => { value, rest: [] }
-		['"', .. as rest] => { value, rest }
+		[] => Err(Invalid)
+		['"', .. as rest] => Ok({ value, rest })
 		['\\', escaped, .. as rest] => take_quoted(rest, List.append(value, escaped))
 		[byte, .. as rest] => take_quoted(rest, List.append(value, byte))
 	}
@@ -686,6 +690,27 @@ expect MultipartBody.boundary("multipart/form-data; boundary=abc".to_utf8()) == 
 expect MultipartBody.boundary("Multipart/Form-Data; charset=utf-8; boundary=\"a b\"".to_utf8()) == Ok("a b".to_utf8())
 expect MultipartBody.boundary("multipart/form-data".to_utf8()) == Err(NotMultipart)
 expect MultipartBody.boundary("application/json; boundary=abc".to_utf8()) == Err(NotMultipart)
+
+# A closing quote must be present and unescaped, even on a later parameter.
+expect MultipartBody.boundary("multipart/form-data; boundary=\"B".to_utf8()) == Err(NotMultipart)
+expect MultipartBody.boundary("multipart/form-data; boundary=B; extra=\"".to_utf8()) == Err(NotMultipart)
+expect MultipartBody.boundary("multipart/form-data; boundary=\"B\"".to_utf8()) == Ok("B".to_utf8())
+expect parse_head("Content-Disposition: form-data; name=\"title".to_utf8()) == Err(Invalid)
+expect parse_head("Content-Disposition: form-data; name=a; filename=\"x\\".to_utf8()) == Err(Invalid)
+expect parse_head("Content-Disposition: form-data; name=a; filename=\"x\\\"".to_utf8()) == Err(Invalid)
+expect {
+	head = "Content-Disposition: form-data; name=\"a;b\"; filename=\"x\\\"\""
+	parse_head(head.to_utf8()) == Ok(MultipartBody.FieldHead.{ name: "a;b", filename: Ok("x\""), content_type: Err(NoContentType) })
+}
+
+# Every disposition must close its quotes, even when a later one supplies the field name.
+expect {
+	open = "Content-Disposition: form-data; name=\"first"
+	last = "Content-Disposition: form-data; name=\"last\""
+	parse_head("${open}\r\n${last}".to_utf8()) == Err(Invalid)
+		and parse_head("${last}\r\n${open}".to_utf8()) == Err(Invalid)
+		and parse_head("${open}\"\r\n${last}".to_utf8()) == Ok(MultipartBody.FieldHead.{ name: "last", filename: Err(NoFilename), content_type: Err(NoContentType) })
+}
 
 # Boundary values, field names, filenames and part content types retain their case.
 expect MultipartBody.boundary("MULTIPART/FORM-DATA; BOUNDARY=AaZz".to_utf8()) == Ok("AaZz".to_utf8())

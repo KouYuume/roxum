@@ -22,6 +22,7 @@ ZSTD_HELLO = bytes.fromhex("28b52ffd2005290000") + b"hello"
 
 
 MULTIPART = {"content-type": "multipart/form-data; boundary=B"}
+OPEN_BOUNDARY_QUOTE = {"content-type": 'multipart/form-data; boundary="B'}
 
 
 def part(name, value, head=""):
@@ -30,6 +31,9 @@ def part(name, value, head=""):
 
 FORM_BODY = (part("title", b"t") + part("icon", b"\x89\r\n", '; filename="a.png"\r\nContent-Type: image/png')
              + part("tags", b"x") + part("tags", b"y") + b"--B--\r\n")
+
+OPEN_NAME_QUOTE = FORM_BODY.replace(b'name="title"', b'name="title')
+OPEN_FILENAME_QUOTE = FORM_BODY.replace(b'filename="a.png"', b'filename="a.png')
 
 
 def fields(total):
@@ -144,6 +148,9 @@ CASES = [
     ("POST", "/decompress", {"content-encoding": "gzip, zstd"}, b"x", 415, None),
     # Multipart read whole.
     ("POST", "/profile", MULTIPART, FORM_BODY, 200, b"t|a.png|image/png|3|x,y"),
+    ("POST", "/profile", OPEN_BOUNDARY_QUOTE, FORM_BODY, 415, None),
+    ("POST", "/profile", MULTIPART, OPEN_NAME_QUOTE, 400, None),
+    ("POST", "/profile", MULTIPART, OPEN_FILENAME_QUOTE, 400, None),
     ("POST", "/profile", {"content-type": "multipart/form-data"}, FORM_BODY, 415, None),
     ("POST", "/profile", JSON, FORM_BODY, 415, None),
     ("POST", "/profile", MULTIPART, b"no delimiter", 400, None),
@@ -161,6 +168,9 @@ CASES = [
     ("POST", "/profile-large", MULTIPART, big_form(3 * 1024 * 1024), 200, b"t|-|-|3145728|-"),
     # Multipart field by field.
     ("POST", "/upload", MULTIPART, FORM_BODY, 200, b"title=1;icon=3;tags=1;tags=1;"),
+    ("POST", "/upload", OPEN_BOUNDARY_QUOTE, FORM_BODY, 415, None),
+    ("POST", "/upload", MULTIPART, OPEN_NAME_QUOTE, 400, None),
+    ("POST", "/upload", MULTIPART, OPEN_FILENAME_QUOTE, 400, None),
     # The default header limit excludes the blank line, even when split across chunks.
     ("POST", "/upload", MULTIPART, split_header(8191, 2), 200, b"title=1;icon=1;"),
     ("POST", "/upload", MULTIPART, split_header(8192, 3), 200, b"title=1;icon=1;"),
