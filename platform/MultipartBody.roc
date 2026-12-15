@@ -3,7 +3,8 @@
 ## whole body into a record. `Multipart` and `Extract.Multipart` connect these to
 ## requests. A field's `filename` is what the client wrote: never use it as a path.
 MultipartBody :: [].{
-	## Limits on one body. Equality is allowed.
+	## Limits on one body. Equality is allowed. Each field's header size
+	## includes line breaks between headers and excludes the final CRLFCRLF.
 	Limits := {
 		max_fields : U64 ?? 128,
 		max_header_bytes : U64 ?? 8192,
@@ -382,6 +383,17 @@ count_padding = |bytes| {
 	$count
 }
 
+## Until the blank line arrives, exclude only the longest suffix that
+## could still be the start of CRLFCRLF. A later mismatch counts it again.
+confirmed_header_bytes : List(U8) -> U64
+confirmed_header_bytes = |buffer|
+	match buffer {
+		[.. as head, '\r', '\n', '\r'] => List.len(head)
+		[.. as head, '\r', '\n'] => List.len(head)
+		[.. as head, '\r'] => List.len(head)
+		_ => List.len(buffer)
+	}
+
 ## A field's headers end at a blank line.
 advance_headers = |parser, events| {
 	if parser.fields >= parser.limits.max_fields and !List.is_empty(parser.buffer) {
@@ -389,7 +401,7 @@ advance_headers = |parser, events| {
 	}
 	match find(parser.buffer, "\r\n\r\n".to_utf8()) {
 		NotFound =>
-			if List.len(parser.buffer) > parser.limits.max_header_bytes {
+			if confirmed_header_bytes(parser.buffer) > parser.limits.max_header_bytes {
 				Err(TooLarge)
 			} else {
 				Ok({ parser, events })
@@ -526,8 +538,8 @@ sample =
 limits = MultipartBody.Limits.{}
 
 ## The fields a body gives when fed cut at `at`.
-fields_cut_at = |body, at, boundary_bytes| {
-	one = MultipartBody.feed(MultipartBody.new(boundary_bytes, limits), List.take_first(body, at))?
+fields_cut_at = |body, at, bounds| {
+	one = MultipartBody.feed(MultipartBody.new("B".to_utf8(), bounds), List.take_first(body, at))?
 	two = MultipartBody.feed(one.parser, List.drop_first(body, at))?
 	MultipartBody.finish(two.parser)?
 	Ok(gather(List.concat(one.events, two.events)))
@@ -551,7 +563,7 @@ expect {
 	var $at = 0
 	var $all = Bool.True
 	while $at <= List.len(sample) {
-		$all = $all and fields_cut_at(sample, $at, "B".to_utf8()) == Ok(sample_fields)
+		$all = $all and fields_cut_at(sample, $at, limits) == Ok(sample_fields)
 		$at = $at + 1
 	}
 	$all
@@ -618,6 +630,50 @@ head_size = Str.count_utf8_bytes("Content-Disposition: form-data; name=\"a\"")
 expect is_ok(MultipartBody.parts(value_body("x"), "B".to_utf8(), MultipartBody.Limits.{ max_header_bytes: head_size + 1 }))
 expect is_ok(MultipartBody.parts(value_body("x"), "B".to_utf8(), MultipartBody.Limits.{ max_header_bytes: head_size }))
 expect MultipartBody.parts(value_body("x"), "B".to_utf8(), MultipartBody.Limits.{ max_header_bytes: head_size - 1 }) == Err(TooLarge)
+
+# Splitting at any byte, including each prefix of CRLFCRLF, must agree
+# with the whole body at the limit, with spare capacity, and one byte over.
+expect {
+	body = value_body("x")
+	List.all(
+		[head_size - 1, head_size, head_size + 1, head_size + 2, head_size + 3],
+		|bound| {
+			bounds = MultipartBody.Limits.{ max_header_bytes: bound }
+			expected = if bound < head_size {
+				Err(TooLarge)
+			} else {
+				Ok("[a]x")
+			}
+			var $at = 0
+			while $at <= List.len(body) {
+				if fields_cut_at(body, $at, bounds) != expected {
+					return Bool.False
+				}
+				$at = $at + 1
+			}
+			Bool.True
+		},
+	)
+}
+
+# An incomplete terminator is provisional only while its bytes still match.
+expect {
+	List.all(
+		["", "\r", "\r\n", "\r\n\r"],
+		|suffix| {
+			start = "--B\r\nContent-Disposition: form-data; name=\"a\"${suffix}".to_utf8()
+			parser = MultipartBody.new("B".to_utf8(), MultipartBody.Limits.{ max_header_bytes: head_size })
+			match MultipartBody.feed(parser, start) {
+				Err(_) => Bool.False
+				Ok(fed) =>
+					match MultipartBody.feed(fed.parser, ['x']) {
+						Err(TooLarge) => List.is_empty(fed.events) and MultipartBody.finish(fed.parser) == Err(Invalid)
+						_ => Bool.False
+					}
+			}
+		},
+	)
+}
 
 is_ok = |result|
 	match result {
