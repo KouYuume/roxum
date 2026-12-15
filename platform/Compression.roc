@@ -15,12 +15,13 @@ import Reply
 ## ```
 ##
 ## A response is compressed when the client accepts gzip, its body has more
-## than `above_bytes` bytes (a body written as it goes, `Reply.stream`, or
-## a file is compressed as it is sent), it has no `content-encoding`
-## yet, and its
+## than `above_bytes` bytes, it has no `content-encoding` yet, and its
 ## `content-type` is not an image (but SVG), gRPC, or server-sent events
 ## (the same as tower-http's `CompressionLayer`). Such a response gets
 ## `vary: accept-encoding` whether or not this client gets it compressed.
+## HTTP/1 also compresses streams and files as they are sent. HTTP/2
+## sends these bodies without dynamic gzip and returns 406 if the client
+## excludes identity for a response eligible for dynamic compression.
 ## The host compresses off the request threads.
 ##
 ## Do not compress responses that put a secret and text from the request
@@ -115,25 +116,33 @@ Compression := [].{
 
 	## The head of a body sent as it goes, written or a file: with
 	## `content-encoding: gzip` and `gzip: Bool.True` when the host is to
-	## compress it. `length` is the body's, when it is known. Platform code
-	## only.
-	plan : Http.Request, { above_bytes : U64 }, Http.Response, Try(U64, [Unknown]) -> { headers : List(Http.ResponseHeader), gzip : Bool }
+	## compress it. HTTP/2 writers cannot apply dynamic gzip. Reject an
+	## unacceptable fallback before starting the writer. Platform code only.
+	plan : Http.Request, { above_bytes : U64 }, Http.Response, Try(U64, [Unknown]) -> Try({ headers : List(Http.ResponseHeader), gzip : Bool }, [NotAcceptable])
 	plan = |request, options, response, length| {
 		can_compress = match length {
 			Ok(known) => Compression.eligible(response.status, response.headers, known, options.above_bytes)
 			Err(Unknown) => Compression.eligible_type(response.status, response.headers)
 		}
 		if !can_compress {
-			{ headers: response.headers, gzip: Bool.False }
-		} else {
-			varied = with_header(response.headers, "vary", "accept-encoding")
-			if accepts_gzip(request) {
-				{ headers: with_header(varied, "content-encoding", "gzip"), gzip: Bool.True }
-			} else {
-				{ headers: varied, gzip: Bool.False }
-			}
+			return Ok({ headers: response.headers, gzip: Bool.False })
 		}
+		varied = with_header(response.headers, "vary", "accept-encoding")
+		accepted = ContentCoding.field_value(request.headers)
+		if request.version == Http.Version.Http20 {
+			if !ContentCoding.accepts(accepted, "identity") {
+				return Err(NotAcceptable)
+			}
+		} else if ContentCoding.accepts(accepted, "gzip") {
+			return Ok({ headers: with_header(varied, "content-encoding", "gzip"), gzip: Bool.True })
+		}
+		Ok({ headers: varied, gzip: Bool.False })
 	}
+
+	## A failed negotiation retains application headers but no file metadata.
+	not_acceptable : Http.Response -> Http.Response
+	not_acceptable = |response|
+		{ ..response, status: 406, headers: with_header(response.headers, "vary", "accept-encoding"), body: Http.ResponseBody.Empty }
 
 	## Whether a response of this status, headers, and body length may be
 	## compressed.
@@ -217,7 +226,10 @@ expect {
 					List.all(
 						[Ok(33), Err(Unknown)],
 						|length| {
-							planned = Compression.plan(request, { above_bytes: 32 }, { status: 200, headers, body: Http.ResponseBody.Empty }, length)
+							planned = match Compression.plan(request, { above_bytes: 32 }, { status: 200, headers, body: Http.ResponseBody.Empty }, length) {
+								Ok(plan) => plan
+								Err(NotAcceptable) => return Bool.False
+							}
 							planned.gzip == (accepted == "gzip") and
 								List.all(headers, |header| List.contains(planned.headers, header)) and
 									List.any(planned.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("vary") and HeaderValue.inner(header.value) == "accept-encoding")

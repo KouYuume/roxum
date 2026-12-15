@@ -95,14 +95,20 @@ routes =
 		.layer(Compression.layer(Compression.Options.{}))
 ```
 
-A response is compressed with gzip when the client accepts gzip, its body is over `above_bytes` (32 by default), it
+A response is eligible for dynamic gzip when its body is over `above_bytes` (32 by default), it
 has no `content-encoding` yet, and it is not an image (but SVG), gRPC, or server-sent events, as tower-http's
 `CompressionLayer` does. Each such response gets `vary: accept-encoding`, whether or not this client accepts gzip; a
 body at or under `above_bytes` is sent as it is, without `vary`. The host compresses off the request threads.
 
-- A body written as it goes (`Reply.stream`) is compressed part by part: each write reaches the client at once. The
+Both protocols compress eligible in-memory bodies when the client accepts gzip. Only HTTP/1 applies dynamic
+gzip to streams and files. On HTTP/2, the layer sends these eligible bodies uncompressed. If the client rules
+out uncompressed output (for example, `Accept-Encoding: gzip, identity;q=0`), the layer returns 406 before
+evaluating file validators or ranges. A 206 response carries the same `Vary: Accept-Encoding` as the
+corresponding 200 response on HTTP/2. [Precompressed files](#precompressed-files) remain available on both protocols.
+
+- On HTTP/1, the host compresses each `Reply.stream` write separately and sends it immediately. The
   keep-alive bytes are compressed with it, and a body that ends on a drain still ends its gzip stream
-- A file is compressed whole, sent chunked as its length is not known then. A request for a range is not
+- On HTTP/1, a dynamically compressed file uses chunked transfer because its encoded length is unknown. A range is not
   compressed, and neither is a precompressed file again. A conditional GET or HEAD that returns 304 carries the
   same `Vary: Accept-Encoding` as the corresponding 200 response when the file is eligible for gzip
 - Do not compress responses that hold a secret and text from the request in one body on TLS: their compressed length

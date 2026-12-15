@@ -13,6 +13,7 @@ import os
 import pathlib
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,9 @@ import time
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "files"))
+from http2_files import FileClient  # noqa: E402
+from roxum_process import read_port, ready_workers, stop  # noqa: E402
 
 
 def check(label, actual, expected):
@@ -104,6 +107,60 @@ def check_files(port, public):
     check("file: 32 bytes or less", request(port, "/file/tiny.txt", GZIP)[1].get("content-encoding"), None)
 
 
+def check_http2(executable, public):
+    """Only finite bodies can use dynamic gzip on HTTP/2."""
+    directory = public.parent
+    (directory / "config" / "local.toml").write_text("http2 = true\n")
+    server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        port = read_port(server)
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            request_h2 = FileClient(sock).request
+            page = (public / "page.html").read_bytes()
+            parts = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
+
+            def check_fallback(path, expected):
+                for accept in ("gzip, identity;q=0", "gzip, *;q=0"):
+                    status, headers, body = request_h2(port, path, {"accept-encoding": accept})
+                    check(f"HTTP/2 {path} refuses identity via {accept}",
+                          (status, headers.get("vary"), headers.get("content-encoding"), body),
+                          (406, "accept-encoding", None, b""))
+                status, headers, body = request_h2(port, path, GZIP)
+                check(f"HTTP/2 {path} falls back to identity",
+                      (status, headers.get("vary"), headers.get("content-encoding"), body),
+                      (200, "accept-encoding", None, expected))
+                return headers
+
+            check_fallback("/stream", parts)
+            file_headers = check_fallback("/file/page.html", page)
+            check("HTTP/2 file length", file_headers.get("content-length"), str(len(page)))
+            etag = file_headers["etag"]
+            status, headers, body = request_h2(port, "/file/page.html", GZIP, "HEAD")
+            check("HTTP/2 HEAD", (status, headers.get("content-length"), headers.get("content-encoding"), body),
+                  (200, str(len(page)), None, b""))
+            status, headers, body = request_h2(port, "/file/page.html", {**GZIP, "if-none-match": etag})
+            check("HTTP/2 revalidation", (status, headers.get("vary"), headers.get("etag"), body),
+                  (304, "accept-encoding", etag, b""))
+            # Negotiate before evaluating validators or applying even a valid range.
+            partial = {"range": "bytes=0-2"}
+            for extra in ({"if-none-match": etag}, partial, {**partial, "if-none-match": etag},
+                          {"range": "bytes=invalid"}, {"range": f"bytes={len(page)}-"}):
+                refused = {"accept-encoding": "gzip, identity;q=0", **extra}
+                status, headers, body = request_h2(port, "/file/page.html", refused)
+                check(f"HTTP/2 refuses identity before processing {extra}",
+                      (status, headers.get("vary"), headers.get("etag"), headers.get("content-range"), body),
+                      (406, "accept-encoding", None, None, b""))
+            status, headers, body = request_h2(port, "/file/page.html", {**GZIP, **partial})
+            check("HTTP/2 range of the identity representation",
+                  (status, headers.get("vary"), headers.get("content-encoding"), headers.get("content-range"), body),
+                  (206, "accept-encoding", None, f"bytes 0-2/{len(page)}", page[:3]))
+            status, headers, body = request_h2(port, "/large", GZIP)
+            check("HTTP/2 finite gzip", (status, headers.get("content-encoding"), gzip.decompress(body)),
+                  (200, "gzip", b"roxum compresses this line. " * 16))
+    finally:
+        check("HTTP/2 server exit", stop(server), 0)
+
+
 def check_drained(server, port):
     """A compressed stream that ends on a drain ends its gzip stream, with
     the keep-alive bytes compressed in it."""
@@ -127,6 +184,8 @@ def main(executable):
     directory = tempfile.mkdtemp()
     public = pathlib.Path(directory) / "public"
     public.mkdir()
+    (public.parent / "config").mkdir()
+    (public.parent / "config" / "local.toml").write_text("")
     (public / "page.html").write_bytes(b"<p>a page that compresses well</p>\n" * 2000)
     # HEAD revalidates with Last-Modified, which represents whole seconds.
     os.utime(public / "page.html", (1_700_000_000, 1_700_000_000))
@@ -183,6 +242,8 @@ def main(executable):
         print("files: PASS")
         check_drained(server, port)
         print("a stream that ends on a drain: PASS")
+        check_http2(executable, public)
+        print("HTTP/2 compression: PASS")
     finally:
         if server.poll() is None:
             server.kill()

@@ -14,8 +14,8 @@ FileReply := [].{
 	## Opens the file and sends it with `response`'s status and headers;
 	## returns the response for the host to send, or the head of the one
 	## already sent.
-	## With `compression` from `Compression.layer`, a file sent whole is
-	## gzip-compressed as it goes unless a precompressed one is.
+	## HTTP/1 can gzip a whole file dynamically. Both protocols can
+	## serve a precompressed file.
 	send! : Http.Request, Http.Response, { root : FileRoot, path : Str }, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
 	send! = |request, response, target, compression, route| {
 		root = target.root
@@ -297,11 +297,21 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	}
 	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
 	range_field = single_header_value(request, "range")
-	# Ranges use the file's own bytes, and precompressed files already have a coding.
-	dynamic = if coding == "" and range_field == Err(Missing) {
+	# HTTP/1 skips dynamic gzip for ranges. HTTP/2 must negotiate identity
+	# before a range can select bytes from the uncompressed file.
+	dynamic = if coding == "" and (request.version == Http.Version.Http20 or range_field == Err(Missing)) {
 		compression
 	} else {
 		Err(NotCompressible)
+	}
+	# Evaluate the representation before allowing a client to reuse its cached copy.
+	planned = match dynamic {
+		Ok(options) =>
+			match Compression.plan(request, options, { ..response, headers }, Ok(chosen.size)) {
+				Ok(plan) => plan
+				Err(NotAcceptable) => return Compression.not_acceptable(response)
+			}
+		Err(NotCompressible) => { headers, gzip: Bool.False }
 	}
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
@@ -331,15 +341,9 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 			headers: with_header(base_headers, "content-range", "bytes */${chosen.size.to_str()}"),
 			body: Http.ResponseBody.Empty,
 		}
-		Whole => {
-			planned = match dynamic {
-				Ok(options) => Compression.plan(request, options, { ..response, headers }, Ok(chosen.size))
-				Err(NotCompressible) => { headers, gzip: Bool.False }
-			}
-			stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)
-		}
+		Whole => stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)
 		Part({ start, length }) => {
-			partial = with_header(headers, "content-range", "bytes ${start.to_str()}-${(start + length - 1).to_str()}/${chosen.size.to_str()}")
+			partial = with_header(planned.headers, "content-range", "bytes ${start.to_str()}-${(start + length - 1).to_str()}/${chosen.size.to_str()}")
 			stream!(request, { ..response, status: 206, headers: partial }, start, length, Bool.False, route)
 		}
 	}
