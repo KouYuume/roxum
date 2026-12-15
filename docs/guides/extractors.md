@@ -149,6 +149,10 @@ upload = Handler.streaming(Multipart.streaming(Multipart.Callbacks.{
 `abort!` may be added as for `Handler.streaming`, and `limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
 fields, a field's headers, and a field's bytes. The body's own limit is `Server.Limits` or `BodyLimit.streamed`.
 
+Both readers allow up to 8192 header bytes per field by default. `max_header_bytes` includes the line breaks
+between headers and excludes the final `\r\n\r\n`, even when it spans multiple chunks. Exceeding the limit
+returns 413.
+
 ## Compressed request bodies
 
 `Compression.decompress_requests(maximum_bytes)` is a layer that decompresses a body sent with `Content-Encoding: gzip` or

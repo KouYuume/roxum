@@ -41,6 +41,15 @@ def big_form(size):
     return part("title", b"t") + part("icon", b"\xab" * size) + b"--B--"
 
 
+def split_header(size, cut):
+    """Place the first 'cut' bytes of the blank line in the first 16 KiB pipeline chunk."""
+    header = b'Content-Disposition: form-data; name="title"\r\nX-Pad: '
+    header += b'x' * (size - len(header))
+    delimiter = b'\r\n--B\r\n'
+    preamble = b'p' * (16 * 1024 - len(delimiter) - len(header) - cut)
+    return preamble + delimiter + header + b"\r\n\r\nt\r\n" + part("icon", b"x") + b"--B--"
+
+
 def pairs(count):
     return "&".join(f"k{i}=1" for i in range(count))
 
@@ -144,10 +153,18 @@ CASES = [
     ("POST", "/profile", MULTIPART, fields(127), 200, b"t|-|-|1|-"),
     ("POST", "/profile", MULTIPART, fields(128), 200, b"t|-|-|1|-"),
     ("POST", "/profile", MULTIPART, fields(129), 413, None),
+    # Whole and streamed forms use the same inclusive header limit.
+    ("POST", "/profile", MULTIPART, split_header(8191, 2), 200, b"t|-|-|1|-"),
+    ("POST", "/profile", MULTIPART, split_header(8192, 3), 200, b"t|-|-|1|-"),
+    ("POST", "/profile", MULTIPART, split_header(8193, 1), 413, None),
     # Within a route's larger whole-body limit; past the default one is below.
     ("POST", "/profile-large", MULTIPART, big_form(3 * 1024 * 1024), 200, b"t|-|-|3145728|-"),
     # Multipart field by field.
     ("POST", "/upload", MULTIPART, FORM_BODY, 200, b"title=1;icon=3;tags=1;tags=1;"),
+    # The default header limit excludes the blank line, even when split across chunks.
+    ("POST", "/upload", MULTIPART, split_header(8191, 2), 200, b"title=1;icon=1;"),
+    ("POST", "/upload", MULTIPART, split_header(8192, 3), 200, b"title=1;icon=1;"),
+    ("POST", "/upload", MULTIPART, split_header(8193, 1), 413, None),
     # Past the 64 KiB the loop receives itself, so the handler reads as it arrives.
     ("POST", "/upload", MULTIPART, big_form(256 * 1024), 200, b"title=1;icon=262144;"),
     ("POST", "/upload", JSON, FORM_BODY, 415, None),
