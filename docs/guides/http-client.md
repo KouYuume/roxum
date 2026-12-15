@@ -100,6 +100,9 @@ After decoding it removes `Content-Encoding` and `Content-Length`. If any coding
 
 `maximum_body_bytes` applies to the received body and to the output of each decoding step. Exceeding it
 returns `HttpClientBodyTooLarge`. An invalid compressed body returns `HttpClientInvalidResponse`.
+Each supported decoding step requires a compressed frame, including the first. A zero-byte gzip or
+Zstandard payload is invalid, but a complete frame can decode to an empty body. Responses to HEAD
+and empty 204, 205 and 304 responses keep their original headers without decoding.
 The host decompresses off the request threads. The client checks the deadline before each step and before
 returning the decoded body. A step already in progress can finish after the deadline. With
 `decompress: Bool.False`, nothing is added or decompressed.

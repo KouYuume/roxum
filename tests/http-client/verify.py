@@ -219,6 +219,27 @@ class Upstream:
             send(302, b"", [("Location", f"http://localhost:{self.port}/x/accept")])
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
+        elif segment in MISSING_FRAMES:
+            send(200, b"", [("Content-Encoding", MISSING_FRAMES[segment])])
+        elif segment in ("gzip-no-chunks", "gzip-until-close"):
+            handler.send_response(200)
+            handler.send_header("Content-Encoding", "gzip")
+            if segment == "gzip-no-chunks":
+                handler.send_header("Transfer-Encoding", "chunked")
+                handler.end_headers()
+                handler.wfile.write(b"0\r\n\r\n")
+            else:
+                handler.send_header("Connection", "close")
+                handler.end_headers()
+                handler.close_connection = True
+        elif segment == "one-byte-gzip":
+            send(200, b"x", [("Content-Encoding", "gzip")])
+        elif segment == "empty-gzip":
+            send(200, gzip.compress(b""), [("Content-Encoding", "gzip")])
+        elif segment == "empty-zstd":
+            send(200, ZSTD_EMPTY, [("Content-Encoding", "zstd")])
+        elif segment in ("encoded-204", "encoded-205", "encoded-304"):
+            send(int(segment.removeprefix("encoded-")), b"", [("Content-Encoding", "gzip")])
         elif segment in ("stack-list", "stack-lines"):
             fields = [("Content-Encoding", "zstd,\tX-GZip")] if segment == "stack-list" else [
                 ("Content-Encoding", "Zstd"), ("content-encoding", "gzip")]
@@ -269,6 +290,12 @@ class Upstream:
 ZSTD_HELLO = bytes.fromhex("28b52ffd04585100007a7374642068656c6c6f05dcba63")
 ZSTD_EMPTY = bytes.fromhex("28b52ffd2000010000")
 STACKED_HELLO = gzip.compress(ZSTD_HELLO, mtime=0)
+MISSING_FRAMES = {
+    "missing-gzip": "gzip",
+    "missing-zstd": "zstd",
+    "missing-stack": "zstd, gzip",
+    "missing-unknown": "br, gzip",
+}
 
 
 def get(port, path):
@@ -358,6 +385,7 @@ def main(executable, certificates, contract_alloc):
                     ("/get/ec/until-close", "HttpClientClosed"),
                     ("/get/plain/dribble", "200 dribble"),
                     ("/get/plain/no-content", "204 "),
+                    ("/inspect/plain/big-0", "200  [Content-Length=0]"),
                     ("/head/plain/hello", "200 "),
                     ("/get/plain/missing", "404 no such instruction"),
                     ("/get/plain/garbage", "HttpClientInvalidResponse"),
@@ -385,6 +413,22 @@ def main(executable, certificates, contract_alloc):
                     ("/raw-secret-accept/plain/accept", "200 accept=secret"),
                     ("/raw-secret-accept/plain/accept-other", "200 accept=None"),
                     ("/get/plain/gzip-body", "200 compressed hello"),
+                    # A missing outer frame and a truncated frame both fail. A complete frame can decode to zero bytes.
+                    ("/get/plain/missing-gzip", "HttpClientInvalidResponse"),
+                    ("/get/plain/missing-zstd", "HttpClientInvalidResponse"),
+                    ("/get/plain/missing-stack", "HttpClientInvalidResponse"),
+                    ("/get/plain/gzip-no-chunks", "HttpClientInvalidResponse"),
+                    ("/get/plain/gzip-until-close", "HttpClientInvalidResponse"),
+                    ("/get/plain/one-byte-gzip", "HttpClientInvalidResponse"),
+                    ("/inspect/plain/empty-gzip", "200  []"),
+                    ("/inspect/plain/empty-zstd", "200  []"),
+                    # No decoding for bodyless responses, unsupported coding lists or raw clients.
+                    ("/head/plain/gzip-body", "200  (gzip)"),
+                    ("/inspect/plain/encoded-204", "204  [Content-Encoding=gzip]"),
+                    ("/inspect/plain/encoded-205", "205  [Content-Encoding=gzip|Content-Length=0]"),
+                    ("/inspect/plain/encoded-304", "304  [Content-Encoding=gzip]"),
+                    ("/inspect/plain/missing-unknown", "200  [Content-Encoding=br, gzip|Content-Length=0]"),
+                    ("/inspect-raw/plain/missing-gzip", "200  [Content-Encoding=gzip|Content-Length=0]"),
                     # One ordered list, whether sent as one field line or several.
                     ("/inspect/plain/stack-lines", "200 zstd hello []"),
                     ("/inspect/plain/stack-list", "200 zstd hello []"),

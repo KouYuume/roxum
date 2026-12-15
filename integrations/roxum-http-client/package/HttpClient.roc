@@ -43,7 +43,9 @@ import pf.Tcp
 ##   and Zstandard in reverse application order and removes
 ##   `Content-Encoding` and `Content-Length` after decoding. Each step
 ##   must fit `maximum_body_bytes`. If any coding is unsupported, the
-##   client keeps the original body and headers
+##   client keeps the original body and headers. A missing compressed
+##   frame returns `HttpClientInvalidResponse`, even for the first layer.
+##   HEAD and empty 204, 205 and 304 responses keep their headers
 HttpClient := [].{
 
 	## The CA certificates trusted for https: the system's, or those in a PEM
@@ -169,7 +171,7 @@ HttpClient := [].{
 					$hop = next_hop(hop, message.status, target)?
 					$redirects = $redirects + 1
 				}
-				_ => return Ok(response_of(decoded!(client, message, started, timeout)?))
+				_ => return Ok(response_of(decoded!(client, hop.method, message, started, timeout)?))
 			}
 		}
 	}
@@ -254,8 +256,12 @@ decode_step = |pending, started, timeout, now| {
 	}
 }
 
-decoded! = |client, message, started, timeout| {
-	if !client.decompress or message.body.is_empty() {
+decoded! = |client, method, message, started, timeout| {
+	if !client.decompress {
+		return Ok(message)
+	}
+	# A bodyless response can describe an encoding without carrying a frame.
+	if message.body.is_empty() and (method == "HEAD" or [204, 205, 304].contains(message.status)) {
 		return Ok(message)
 	}
 	codings = content_codings(message.headers)
