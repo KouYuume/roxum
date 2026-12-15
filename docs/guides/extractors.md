@@ -163,6 +163,8 @@ returns 413.
 `zstd` before the handler reads it. Past `maximum_bytes` it answers `413`, for an invalid body `400`, and for another
 coding `415` before the body is received. A `Handler.streaming` handler gets the parts as they were sent.
 
+For Zstandard, a zero-byte request body has no frame and returns `400`. A complete frame that decodes to zero bytes is valid.
+
 For gzip, the handler receives the decompressed bytes of all members in order. The layer returns `413` if their
 combined output exceeds the limit and `400` if a member is truncated or its trailer CRC32 or size is incorrect.
 

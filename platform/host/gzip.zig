@@ -102,6 +102,7 @@ pub fn decompressBounded(allocator: std.mem.Allocator, coding: Coding, compresse
             }
         },
         Coding.zstd => {
+            if (compressed.len == 0) return error.Invalid;
             const zstd = std.compress.zstd;
             // HTTP's Zstandard (RFC 8878 §3.1.1.1.2) has windows up to 8 MiB.
             const window = try std.heap.smp_allocator.alloc(u8, zstd.default_window_len + zstd.block_size_max);
@@ -218,6 +219,15 @@ test "gzip members share a limit and every footer must match its own output" {
             try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.gzip, joined, 5));
         }
     }
+}
+
+test "Zstandard requires a frame even when the decoded body is empty" {
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(error.Invalid, decompressBounded(allocator, Coding.zstd, "", 16));
+    const empty_frame = "\x28\xb5\x2f\xfd\x20\x00\x01\x00\x00";
+    const restored = try decompressBounded(allocator, Coding.zstd, empty_frame, 16);
+    defer allocator.free(restored);
+    try std.testing.expectEqual(0, restored.len);
 }
 
 test "a Zstandard body is decompressed" {
