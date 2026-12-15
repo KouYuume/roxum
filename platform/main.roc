@@ -252,9 +252,13 @@ handle_for_host! = |model, request| {
 				ResponseWriter.KeepAlive.None => (0, [])
 				ResponseWriter.KeepAlive.Every({ milliseconds, bytes }) => (milliseconds, bytes)
 			}
-			# Compressed as it goes for `Compression.layer`.
+			# Negotiate before starting the writer or invoking the callback.
 			planned = match Reply.compression(answered.reply) {
-				Ok(options) => Compression.plan(request, options, answered.response, Err(Unknown))
+				Ok(options) =>
+					match Compression.plan(request, options, answered.response, Err(Unknown)) {
+						Ok(plan) => plan
+						Err(NotAcceptable) => return HostResponse.{ response: Compression.not_acceptable(answered.response), route }
+					}
 				Err(NotCompressible) => { headers: answered.response.headers, gzip: Bool.False }
 			}
 			head = { ..answered.response, headers: planned.headers }

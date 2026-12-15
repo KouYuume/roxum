@@ -15,11 +15,13 @@ ContentCoding := [].{
 	}
 
 	## The content codings a client accepts, from `Accept-Encoding`: those
-	## listed without `q=0`.
+	## listed without `q=0`. Identity is allowed unless explicitly excluded
+	## or covered by a refusing wildcard.
 	accepts : Str, Str -> Bool
 	accepts = |header, coding| {
 		var $explicit_refusal = Bool.False
 		var $wildcard_accepted = Bool.False
+		var $wildcard_refused = Bool.False
 		for item in Str.split_on(header, ",") {
 			parts = Str.split_on(Str.trim(item), ";")
 			name = Str.trim(List.first(parts) ?? "").with_ascii_lowercased()
@@ -30,10 +32,12 @@ ContentCoding := [].{
 					$explicit_refusal = Bool.True
 				} else if accepted {
 					$wildcard_accepted = Bool.True
+				} else {
+					$wildcard_refused = Bool.True
 				}
 			}
 		}
-		!$explicit_refusal and $wildcard_accepted
+		!$explicit_refusal and ($wildcard_accepted or (coding == "identity" and !$wildcard_refused))
 	}
 }
 
@@ -74,3 +78,11 @@ expect ContentCoding.accepts("gzip;q=0, gzip", "gzip")
 expect ContentCoding.accepts("gzip, gzip;q=0", "gzip")
 expect ContentCoding.accepts("*, *;q=0", "br")
 expect ContentCoding.accepts("*;q=0, *", "br")
+
+# Identity is implicit unless refused. An explicit quality overrides the wildcard.
+expect ContentCoding.accepts("", "identity")
+expect ContentCoding.accepts("gzip", "identity")
+expect !ContentCoding.accepts("gzip, identity;q=0", "identity")
+expect !ContentCoding.accepts("gzip, *;q=0", "identity")
+expect !ContentCoding.accepts("*, IDENTITY;q=0.000", "identity")
+expect ContentCoding.accepts("*;q=0, identity;q=0.001", "identity")
