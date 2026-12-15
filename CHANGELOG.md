@@ -7,7 +7,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 ### Breaking changes
 
 - On HTTP/2, `Compression.layer` now sends streams and files eligible for dynamic gzip without compression. If the client excludes identity, the server returns 406 before evaluating file validators or ranges. HTTP/2 still supports gzip for in-memory bodies and precompressed files.
-- `Reply.bytes` media type literals and `MediaType.from_str` now reject malformed parameters, including unquoted spaces and unterminated quotes. Double-quoted values can contain semicolons and escaped quotes.
+- `Reply.bytes` media type literals and `MediaType.from_str` now reject malformed parameters, including unquoted spaces and unterminated quotes. They also reject a trailing space or horizontal tab after the last parameter. Double-quoted values can contain semicolons and escaped quotes.
 - `Files.serve` and `Reply.file` include subsecond modification and status change times in weak ETags. Use `If-None-Match` for revalidation. A whole-second `If-Modified-Since` can precede the file's fractional modification time. Requests with `If-Range` now ignore the range because file validators are weak.
 - roxum-http-client now rejects malformed IPv6 addresses, unbracketed IPv6 addresses, and bracketed host names or IPv4 addresses in request and redirect URLs. Use `[::1]`, `localhost`, or `127.0.0.1` for loopback.
 - roxum-http-client rejects signs, separators, and base prefixes in request and redirect URL ports with `HttpClientInvalidUrl`. Use decimal digits, for example `80` instead of `+80` or `0x50`.

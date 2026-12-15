@@ -45,6 +45,7 @@ routes =
 		.route("/typed", route({}, |_| Reply.bytes([1], "text/csv; charset=utf-8")))
 		.route("/quoted", route({}, |_| Reply.bytes([1], "text/csv; profile=\"a;b\"; charset=utf-8")))
 		.route("/unquoted", route("text/csv; profile=a b", |text| or_500(typed(text))))
+		.route("/trailing-tab", route("text/csv; profile=\"a\"\t", |text| or_500(typed(text))))
 		.route("/computed", route("image/png", |text| or_500(typed(text))))
 		.route("/computed-bad", route("not a type", |text| or_500(typed(text))))
 		.route("/see-other", route("/done", |to| or_500(Redirect.see_other(to))))
