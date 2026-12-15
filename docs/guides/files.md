@@ -85,6 +85,8 @@ or become a directory before it can be reopened, the server returns 404. Other r
 
 Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
 For example, a request with two field values, `*` and `gzip;q=0`, excludes gzip.
+Both steps preserve existing `Vary` values and add `Accept-Encoding` only if it is absent from all
+`Vary` lines. This also applies when a missing precompressed file triggers a fallback to the original.
 
 ## Compressing responses
 

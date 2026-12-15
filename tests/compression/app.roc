@@ -20,7 +20,7 @@ import pf.Sleep
 ## Responses with and without `Compression.layer`: bodies in memory
 ##, bodies written as they go, and files. The test prepares
 ## `public/` in the working directory.
-Model := { public : FileRoot }
+Model := { public : FileRoot, precompressed : FileRoot }
 
 program = { init!, routes: Router.build(routes, {}) }
 
@@ -32,8 +32,12 @@ init! = |{}| {
 		Ok(root) => root
 		Err(_) => return Err(StartupErr("public cannot be opened"))
 	}
+	precompressed = match Files.open_root_with!("public", Files.RootOptions.{ precompressed: [Files.Precompressed.Gzip] }) {
+		Ok(root) => root
+		Err(_) => return Err(StartupErr("public cannot be opened"))
+	}
 	Ok({
-		model: { public },
+		model: { public, precompressed },
 		listen: {
 			endpoint: Server.Endpoint.Tcp({ address: IpAddr.V4((127, 0, 0, 1)), port: 0 }),
 			protocol: if settings.http2 {
@@ -70,6 +74,7 @@ routes =
 		.route("/events", compressed(Handler.static(|{}| Reply.stream(|writer| write_parts!(writer, 1)) |> typed("text/event-stream"))))
 		.route("/beats", compressed(Handler.static(|{}| Reply.stream_with(beating, |writer| write_and_wait!(writer)) |> typed("text/plain"))))
 		.route("/file/{*path}", compressed(Files.serve(|model| model.public)))
+		.route("/pre/{*path}", compressed(Files.serve(|model| model.precompressed)))
 
 ## Three parts 300 ms apart.
 write_parts! : ResponseWriter, U64 => Try({}, [StreamClosed])

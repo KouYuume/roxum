@@ -36,7 +36,10 @@ def request(port, path, headers=None, method="GET"):
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
-        return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+        fields = {k.lower(): v for k, v in response.getheaders()}
+        if "vary" in fields:
+            fields["vary"] = response.getheader("vary")
+        return response.status, fields, response.read()
     finally:
         connection.close()
 
@@ -72,8 +75,19 @@ def check_streams(port):
     check("SSE", (status, headers.get("content-encoding"), body.count(b"part ")), (200, None, 3))
 
 
+def check_variant_fallback(port, request, page, dynamic_gzip):
+    # No .gz sibling exists. File selection and the compression layer both negotiate.
+    for accepted in ("identity", "gzip"):
+        status, headers, body = request(port, "/pre/page.html", {"accept-encoding": accepted})
+        encoding = "gzip" if dynamic_gzip and accepted == "gzip" else None
+        check(f"variant fallback for {accepted}", (status, headers.get("vary"), headers.get("content-encoding")),
+              (200, "accept-encoding", encoding))
+        check("fallback body", gzip.decompress(body) if encoding else body, page)
+
+
 def check_files(port, public):
     page = (public / "page.html").read_bytes()
+    check_variant_fallback(port, request, page, dynamic_gzip=True)
     status, headers, body = request(port, "/file/page.html", GZIP)
     check("file: compressed", (status, headers.get("content-encoding"), headers.get("content-length"), headers.get("vary")),
           (200, "gzip", None, "accept-encoding"))
@@ -117,6 +131,7 @@ def check_http2(executable, public):
         with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
             request_h2 = FileClient(sock).request
             page = (public / "page.html").read_bytes()
+            check_variant_fallback(port, request_h2, page, dynamic_gzip=False)
             parts = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
 
             def check_fallback(path, expected):
