@@ -40,6 +40,10 @@ class FileClient:
                 if getattr(event, "stream_id", None) != stream:
                     continue
                 if isinstance(event, ResponseReceived):
+                    for name in ("etag", "last-modified"):
+                        values = [v for k, v in event.headers if k == name]
+                        if len(values) > 1:
+                            raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
                     fields = dict(event.headers)
                 elif isinstance(event, DataReceived):
                     body.extend(event.data)

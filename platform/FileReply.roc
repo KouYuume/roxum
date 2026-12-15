@@ -286,7 +286,19 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	}
 	tag = FileReply.etag(chosen, coding)
 	last_modified = FileReply.http_date(chosen.modified_seconds)
-	base_headers = if List.is_empty(variants) { response.headers } else { with_header(response.headers, "vary", "accept-encoding") }
+	# Revalidation uses the selected file's metadata, including for precompressed files.
+	kept = List.drop_if(
+		response.headers,
+		|header| {
+			name = Http.HeaderName.inner(header.name)
+			name.caseless_ascii_equals("etag") or name.caseless_ascii_equals("last-modified")
+		},
+	)
+	base_headers = if List.is_empty(variants) {
+		kept
+	} else {
+		with_header(kept, "vary", "accept-encoding")
+	}
 	file_headers =
 		with_content_type(base_headers, path)
 		|> with_header("etag", tag)

@@ -67,8 +67,9 @@ Reply := [
 	## The file at `path` under `root`, opened by the platform after the
 	## middleware: 200 with its bytes and a `content-type` from its extension,
 	## or 404 when there is no such file under the root. A path out of the
-	## root, through `..` or a symbolic link, is 404 too. Headers added with
-	## `with_headers` are sent with it, and a `content-type` added there wins.
+	## root, through `..` or a symbolic link, is 404 too. An app-supplied
+	## `content-type` wins. The selected file supplies `etag` and `last-modified`,
+	## overriding values set with `with_headers` or `replace_headers`.
 	file : FileRoot, Str -> Reply
 	file = |root, path| Reply.(File(root, path))
 

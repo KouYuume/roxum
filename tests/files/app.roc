@@ -72,12 +72,19 @@ routes =
 serve : Model, RouteContext({}) -> Try(Reply, Reply)
 serve = |model, context| Ok(Reply.file(model.public, path_of(context)))
 
-## A `content-type` the app sets wins over the extension's.
+## The app controls the content type, but the selected file supplies both validators.
 serve_typed : Model, RouteContext({}) -> Try(Reply, Reply)
 serve_typed = |model, context| {
 	value : HeaderValue
 	value = "application/x-test"
-	Ok(Reply.file(model.public, path_of(context)).with_headers([ResponseHeader.{ name: HeaderName.("content-type"), value }]))
+	Ok(
+		Reply.file(model.public, path_of(context))
+			.with_headers([ResponseHeader.{ name: HeaderName.("content-type"), value }])
+			.replace_headers([
+				ResponseHeader.{ name: HeaderName.("ETag"), value: "\"app\"" },
+				ResponseHeader.{ name: HeaderName.("Last-Modified"), value: "Thu, 01 Jan 1970 00:00:00 GMT" },
+			]),
+	)
 }
 
 path_of : RouteContext({}) -> Str

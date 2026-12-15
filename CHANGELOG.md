@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Reply.file` and `Files.serve` now use only the selected file's validators for both the response and conditional requests. App-supplied `ETag` and `Last-Modified` values no longer produce duplicate headers.
 - `Extract.Multipart` and `Multipart.streaming` now reject unterminated quoted parameters with 415 in the request's multipart `Content-Type` and 400 in a field's `Content-Disposition`. `Extract.require_multipart` performs the same `Content-Type` check before receiving the body.
 - `Multipart.streaming` now accepts field headers up to and including `max_header_bytes` even when the final blank line spans chunks. If a header is exactly at the limit and the body ends partway through the terminating `\r\n\r\n`, both `Multipart.streaming` and `Extract.Multipart` now return 400 instead of 413.
 - On HTTP/2, `Compression.layer` now sends streams and files eligible for dynamic gzip without compression. If the client excludes identity, the server returns 406 before evaluating file validators or ranges. HTTP/2 still supports gzip for in-memory bodies and precompressed files.

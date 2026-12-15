@@ -49,6 +49,8 @@ Either way:
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
 - The response has an `ETag` and includes `Last-Modified` for file dates in years 1900 through 9999.
+  The selected file supplies both validators, including when serving a precompressed variant.
+  Values set with `Reply.with_headers` or `Reply.replace_headers` are ignored for these two fields.
   Prefer `If-None-Match` for revalidation. A match returns 304. The field accepts a standalone `*` or a list of quoted entity tags
   across one or more field lines. A comma inside a quoted tag is part of the tag. The weak ETag includes
   the size, modification and status change times at filesystem precision, and precompressed coding.

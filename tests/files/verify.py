@@ -119,6 +119,10 @@ def request(port, path, headers=None, method="GET"):
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
+        for name in ("etag", "last-modified"):
+            values = response.headers.get_all(name, [])
+            if len(values) > 1:
+                raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
         return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
     finally:
         connection.close()
@@ -186,6 +190,27 @@ def check_http_features(port, request=request):
         status, headers, body = request(port, f"{prefix}/sub/")
         check(f"{prefix}: a directory's index", (status, headers.get("content-type"), body), (200, "text/html; charset=utf-8", b"<p>index</p>"))
         check(f"{prefix}: a directory without an index", request(port, f"{prefix}/empty/")[0], 404)
+
+    # The same file must send and evaluate the same validators despite app headers.
+    _, original, _ = request(port, "/files/a.txt")
+    tag, modified = original["etag"], original["last-modified"]
+    for method, conditions, expected, content in (
+        ("GET", {}, 200, b"hello"),
+        ("HEAD", {}, 200, b""),
+        ("GET", {"Range": "bytes=1-3"}, 206, b"ell"),
+        ("GET", {"If-None-Match": tag}, 304, b""),
+        ("GET", {"If-Modified-Since": modified}, 304, b""),
+        ("GET", {"If-None-Match": '"app"'}, 200, b"hello"),
+        ("GET", {"If-Modified-Since": "Thu, 01 Jan 1970 00:00:00 GMT"}, 200, b"hello"),
+    ):
+        status, headers, body = request(port, "/typed/a.txt", conditions, method)
+        check(f"file validators for {method} {conditions}",
+              (status, body, headers.get("etag"), headers.get("last-modified"), headers.get("content-type")),
+              (expected, content, tag, modified, "application/x-test"))
+
+    status, headers, _ = request(port, "/typed/a.txt", {"Range": "bytes=5-"})
+    check("unsatisfiable range omits app validators",
+          (status, headers.get("etag"), headers.get("last-modified")), (416, None, None))
 
     for accept, body, coding in (("br, gzip", b"brotli-bytes", "br"), ("gzip", b"gzip-bytes", "gzip"),
                                  ("br;q=0, gzip", b"gzip-bytes", "gzip"), ("identity", b"console.log(1)", None),
