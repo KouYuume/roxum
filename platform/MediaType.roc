@@ -13,21 +13,30 @@ MediaType :: Str.{
 	from_quote = |raw|
 		match MediaType.from_str(raw) {
 			Ok(value) => Ok(value)
-			Err(InvalidMediaType) => Err(BadQuotedBytes("a media type is type/subtype, with optional ; parameters"))
+			Err(InvalidMediaType) => Err(BadQuotedBytes("a media type is type/subtype, with optional ; parameters and no trailing spaces or tabs"))
 		}
 
 	## Converts a string computed at run time, such as a type stored with an upload.
 	from_str : Str -> Try(MediaType, [InvalidMediaType])
 	from_str = |raw| {
-		kind = MediaSyntax.take_token(raw.to_utf8())
-		if List.is_empty(kind.token) { return Err(InvalidMediaType) }
+		# Unlike request extractors, we emit the original bytes as a field value.
+		bytes = raw.to_utf8()
+		match List.last(bytes) {
+			Ok(' ') | Ok('\t') => return Err(InvalidMediaType)
+			_ => {}
+		}
+		kind = MediaSyntax.take_token(bytes)
+		if List.is_empty(kind.token) {
+			return Err(InvalidMediaType)
+		}
 		match kind.rest {
 			['/', .. as tail] => {
 				subtype = MediaSyntax.take_token(tail)
-				if List.is_empty(subtype.token) { return Err(InvalidMediaType) }
-				if !List.is_empty(subtype.rest) {
-					params = MediaSyntax.skip_ows(subtype.rest)
-					if List.is_empty(params) or !MediaSyntax.parameters(params) { return Err(InvalidMediaType) }
+				if List.is_empty(subtype.token) {
+					return Err(InvalidMediaType)
+				}
+				if !MediaSyntax.parameters(MediaSyntax.skip_ows(subtype.rest)) {
+					return Err(InvalidMediaType)
 				}
 				Ok(MediaType.(raw))
 			}
@@ -76,3 +85,20 @@ expect MediaType.from_str("text/csv; p=a;;q=b") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; p=a,b") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; p=\"a\\\rb\"") == Err(InvalidMediaType)
 expect MediaType.from_str("text/csv; p=\"a\nb\"") == Err(InvalidMediaType)
+
+# A response field cannot end in SP or HTAB, even after a complete parameter.
+expect {
+	List.all(
+		["text/csv", "text/csv; p=a", "text/csv; p=\"a\""],
+		|raw| {
+			MediaType.from_str(raw) == Ok(MediaType.(raw)) and
+				List.all([" ", "\t", " \t"], |ows| MediaType.from_str(raw.concat(ows)) == Err(InvalidMediaType))
+		},
+	)
+}
+
+# Whitespace inside the quotes and around a separator remains part of the field.
+expect {
+	raw = "text/csv; p=\"a \t\" \t; q=b ; r=c"
+	MediaType.from_str(raw) == Ok(MediaType.(raw))
+}
