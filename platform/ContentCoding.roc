@@ -1,7 +1,25 @@
+import HeaderValue
 import Http
+import MediaSyntax
 
-## Reading `Accept-Encoding`. Platform code only.
+## Negotiating content codings. Platform code only.
 ContentCoding := [].{
+
+	## File selection and dynamic compression can both vary the same response.
+	vary_on_accept_encoding : List(Http.ResponseHeader) -> List(Http.ResponseHeader)
+	vary_on_accept_encoding = |headers| {
+		for header in headers {
+			if Http.HeaderName.inner(header.name).caseless_ascii_equals("vary") {
+				for item in Str.split_on(HeaderValue.inner(header.value), ",") {
+					field = MediaSyntax.take_token(MediaSyntax.skip_ows(item.to_utf8()))
+					if Str.from_utf8_lossy(field.token).caseless_ascii_equals("accept-encoding") and List.is_empty(MediaSyntax.skip_ows(field.rest)) {
+						return headers
+					}
+				}
+			}
+		}
+		List.append(headers, Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "accept-encoding" })
+	}
 
 	## Combine all Accept-Encoding field lines before evaluating wildcard and explicit codings.
 	field_value : List(Http.RequestHeader) -> Str
@@ -54,6 +72,28 @@ is_zero_quality = |parameter| {
 	} else {
 		Bool.False
 	}
+}
+
+# Match whole tokens in any field line and preserve the original spelling and order.
+expect {
+	origin = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "Origin" }
+	combined = Http.ResponseHeader.{ name: Http.HeaderName.("VaRy"), value: "Cookie,\tAccept-Encoding , User-Agent" }
+	near = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "X-Accept-Encoding, Accept-Encoding-Extra" }
+	other = Http.ResponseHeader.{ name: Http.HeaderName.("x-test"), value: "Accept-Encoding" }
+	added = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "accept-encoding" }
+	ContentCoding.vary_on_accept_encoding([origin, combined]) == [origin, combined]
+		and ContentCoding.vary_on_accept_encoding([near, other]) == [near, other, added]
+		and ContentCoding.vary_on_accept_encoding([added]) == [added]
+}
+
+# Only SP and HTAB can surround a field name. Non-breaking spaces must
+# not suppress the addition of a valid Accept-Encoding token.
+expect {
+	added = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "accept-encoding" }
+	leading = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "Origin,\u(A0)Accept-Encoding" }
+	trailing = Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "Accept-Encoding\u(A0), Origin" }
+	ContentCoding.vary_on_accept_encoding([leading]) == [leading, added]
+		and ContentCoding.vary_on_accept_encoding([trailing]) == [trailing, added]
 }
 
 expect ContentCoding.accepts("gzip, deflate, br", "br")

@@ -99,7 +99,7 @@ Compression := [].{
 				if !Compression.eligible(response.status, response.headers, List.len(bytes), options.above_bytes) {
 					response
 				} else {
-					varied = with_header(response.headers, "vary", "accept-encoding")
+					varied = ContentCoding.vary_on_accept_encoding(response.headers)
 					compressed = if accepts_gzip(request) {
 						HostCompress.gzip!(bytes)
 					} else {
@@ -127,7 +127,7 @@ Compression := [].{
 		if !can_compress {
 			return Ok({ headers: response.headers, gzip: Bool.False })
 		}
-		varied = with_header(response.headers, "vary", "accept-encoding")
+		varied = ContentCoding.vary_on_accept_encoding(response.headers)
 		accepted = ContentCoding.field_value(request.headers)
 		if request.version == Http.Version.Http20 {
 			if !ContentCoding.accepts(accepted, "identity") {
@@ -142,7 +142,7 @@ Compression := [].{
 	## A failed negotiation retains application headers but no file metadata.
 	not_acceptable : Http.Response -> Http.Response
 	not_acceptable = |response|
-		{ ..response, status: 406, headers: with_header(response.headers, "vary", "accept-encoding"), body: Http.ResponseBody.Empty }
+		{ ..response, status: 406, headers: ContentCoding.vary_on_accept_encoding(response.headers), body: Http.ResponseBody.Empty }
 
 	## Whether a response of this status, headers, and body length may be
 	## compressed.
@@ -230,9 +230,10 @@ expect {
 								Ok(plan) => plan
 								Err(NotAcceptable) => return Bool.False
 							}
-							planned.gzip == (accepted == "gzip") and
-								List.all(headers, |header| List.contains(planned.headers, header)) and
-									List.any(planned.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("vary") and HeaderValue.inner(header.value) == "accept-encoding")
+							vary = List.keep_if(planned.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("vary"))
+							planned.gzip == (accepted == "gzip")
+								and List.all(headers, |header| List.contains(planned.headers, header))
+								and List.len(List.keep_if(vary, |header| HeaderValue.inner(header.value) == "accept-encoding")) == 1
 						},
 					)
 				},

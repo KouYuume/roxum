@@ -297,7 +297,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	base_headers = if List.is_empty(variants) {
 		kept
 	} else {
-		with_header(kept, "vary", "accept-encoding")
+		ContentCoding.vary_on_accept_encoding(kept)
 	}
 	file_headers =
 		with_content_type(base_headers, path)
@@ -333,7 +333,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds, chosen.modified_nanoseconds) {
 		varied = match dynamic {
 			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
-				with_header(headers, "vary", "accept-encoding")
+				ContentCoding.vary_on_accept_encoding(headers)
 			_ => headers
 		}
 		return { ..response, status: 304, headers: varied, body: Http.ResponseBody.Empty }
@@ -388,7 +388,7 @@ choose_variant! = |root, path, entry, variants, accepted| {
 
 variant_error_response : Http.Response, U16 -> Http.Response
 variant_error_response = |response, status|
-	{ ..response, status, headers: with_header(response.headers, "vary", "accept-encoding"), body: Http.ResponseBody.Empty }
+	{ ..response, status, headers: ContentCoding.vary_on_accept_encoding(response.headers), body: Http.ResponseBody.Empty }
 
 expect {
 	base = Http.Response.{ status: 200, headers: with_header([], "vary", "origin"), body: Http.ResponseBody.Bytes([1]) }

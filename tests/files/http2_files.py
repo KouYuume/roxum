@@ -45,6 +45,8 @@ class FileClient:
                         if len(values) > 1:
                             raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
                     fields = dict(event.headers)
+                    if "vary" in fields:
+                        fields["vary"] = ", ".join(v for k, v in event.headers if k == "vary")
                 elif isinstance(event, DataReceived):
                     body.extend(event.data)
                     self.client.acknowledge_received_data(event.flow_controlled_length, stream)
