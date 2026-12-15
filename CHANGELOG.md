@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-http-client now returns `HttpClientInvalidResponse` when automatic decoding finds zero bytes instead of a gzip or Zstandard frame. Responses to HEAD, empty 204, 205 and 304 responses, and valid frames that decode to zero bytes still succeed.
 - `Reply.file` and `Files.serve` now use only the selected file's validators for both the response and conditional requests. App-supplied `ETag` and `Last-Modified` values no longer produce duplicate headers.
 - `Extract.Multipart` and `Multipart.streaming` now reject unterminated quoted parameters with 415 in the request's multipart `Content-Type` and 400 in a field's `Content-Disposition`. `Extract.require_multipart` performs the same `Content-Type` check before receiving the body.
 - `Multipart.streaming` now accepts field headers up to and including `max_header_bytes` even when the final blank line spans chunks. If a header is exactly at the limit and the body ends partway through the terminating `\r\n\r\n`, both `Multipart.streaming` and `Extract.Multipart` now return 400 instead of 413.

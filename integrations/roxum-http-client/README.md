@@ -65,6 +65,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   headers set it. It checks again after each redirect. The client decodes gzip and Zstandard in reverse order
   across all `Content-Encoding` lines. Each step must fit `maximum_body_bytes`. Decoding removes `Content-Encoding` and `Content-Length`. If any coding is unsupported,
   the original body and headers pass through unchanged
+- A missing compressed frame returns `HttpClientInvalidResponse`. A complete frame can decode to an empty body.
+  Responses to HEAD and empty 204, 205 and 304 responses keep their original headers without decoding
 - For concatenated gzip members, the limit applies to their combined output. A truncated member or a mismatch
   in the trailer CRC32 or size (ISIZE) returns `HttpClientInvalidResponse`
 
