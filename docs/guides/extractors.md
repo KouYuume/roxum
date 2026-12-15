@@ -149,6 +149,10 @@ upload = Handler.streaming(Multipart.streaming(Multipart.Callbacks.{
 `abort!` may be added as for `Handler.streaming`, and `limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
 fields, a field's headers, and a field's bytes. The body's own limit is `Server.Limits` or `BodyLimit.streamed`.
 
+Both readers require a closing double quote for every quoted parameter. For example, `boundary="B` in the
+request's `Content-Type` returns 415, and `name="title` or `filename="a.png` in a field's `Content-Disposition`
+returns 400. An escaped double quote is part of the value.
+
 Both readers allow up to 8192 header bytes per field by default. `max_header_bytes` includes the line breaks
 between headers and excludes the final `\r\n\r\n`, even when it spans multiple chunks. Exceeding the limit
 returns 413.
