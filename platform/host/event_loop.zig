@@ -618,10 +618,10 @@ pub fn run(
     try drain_signal.init();
     try own.watchReadable(drain_signal.readEnd(), drain_token);
     try own.armRepeatingTimer(tick_milliseconds, tick_token);
-    handoff.acceptor_poller = &own;
     try net.setListenerNonBlocking(listener);
     try own.watchReadable(listener, listener_token);
 
+    handoff.acceptor_poller = &own;
     var loop = Loop.init(handoff);
     loop.listener = listener;
     loop.acceptor_poller = &own;
@@ -631,7 +631,7 @@ pub fn run(
     var raw: [event_batch]poller_backend.RawEvent = undefined;
     var events: [event_batch * poller_backend.events_per_raw]poller_backend.Event = undefined;
     while (true) {
-        const batch = try own.wait(&raw, &events, null);
+        const batch = waitForAcceptor(&own, &raw, &events);
         loop.readClock();
         for (batch) |event| {
             switch (event.kind) {
@@ -657,6 +657,42 @@ pub fn run(
         }
         if (loop.draining and handoff.openConnections() == 0) loop.finishDrain(0);
     }
+}
+
+// Detached Roc threads can still use the acceptor poller and request heap.
+// Exit with their owning frames live, as on a completed drain.
+fn waitForAcceptor(
+    own: *poller_backend.Poller,
+    raw: []poller_backend.RawEvent,
+    events: []poller_backend.Event,
+) []poller_backend.Event {
+    return own.wait(raw, events, null) catch |err| {
+        diagnostics.hostFailed(err);
+        std.c._exit(1);
+    };
+}
+
+test "acceptor wait failure exits without unwinding shared worker state" {
+    const pid = std.c.fork();
+    if (pid < 0) return error.ForkFailed;
+    if (pid == 0) {
+        // An invalid descriptor makes the real backend fail without blocking.
+        var own: poller_backend.Poller = if (builtin.os.tag == std.Target.Os.Tag.linux)
+            .{ .epoll = -1 }
+        else
+            .{ .queue = -1 };
+        var raw: [1]poller_backend.RawEvent = undefined;
+        var events: [poller_backend.events_per_raw]poller_backend.Event = undefined;
+        _ = waitForAcceptor(&own, &raw, &events);
+        std.c._exit(2);
+    }
+    var status: c_int = undefined;
+    while (std.c.waitpid(pid, &status, 0) != pid) {
+        if (@import("net/errno.zig").lastError() != std.c.E.INTR) return error.WaitFailed;
+    }
+    const bits: u32 = @bitCast(status);
+    try std.testing.expect(std.posix.W.IFEXITED(bits));
+    try std.testing.expectEqual(@as(u8, 1), std.posix.W.EXITSTATUS(bits));
 }
 
 /// Raises the soft descriptor limit toward the hard limit. The default soft
