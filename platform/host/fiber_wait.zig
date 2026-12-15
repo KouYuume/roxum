@@ -27,6 +27,15 @@ pub fn waitSocketHook(socket: c_int, events: i16, expires_at_nanoseconds: u64) ?
 /// run), where the caller waits by itself.
 pub fn waitSocket(socket: c_int, events: i16, expires_at_nanoseconds: u64) ?Outcome {
     const target = fiber.current() orelse return null;
+    while (true) {
+        if (waitOnce(target, socket, events, expires_at_nanoseconds)) |outcome| return outcome;
+    }
+}
+
+/// Waits on the current fiber until an outcome or a successful heartbeat
+/// (null). Callers that publish a wake serial must renew it before retrying
+/// because the heartbeat write can itself suspend.
+pub fn waitOnce(target: *fiber.Fiber, socket: c_int, events: i16, expires_at_nanoseconds: u64) ?Outcome {
     const locals = &target.locals;
     if (socket >= 0 and socket == locals.client_socket) {
         if (locals.client_watch_replaced) |replaced| replaced.* = true;
@@ -54,40 +63,38 @@ pub fn waitSocket(socket: c_int, events: i16, expires_at_nanoseconds: u64) ?Outc
 /// on the client socket itself (to write the body) puts back the
 /// connection's registration after; a drain never stops it, so a part is
 /// never cut.
-fn waitGuarded(target: *fiber.Fiber, guard: *fiber.StreamGuard, socket: c_int, events: i16, expires_at_nanoseconds: u64) Outcome {
+fn waitGuarded(target: *fiber.Fiber, guard: *fiber.StreamGuard, socket: c_int, events: i16, expires_at_nanoseconds: u64) ?Outcome {
     const own_socket = socket == guard.client_socket;
     const stopping = if (own_socket) fiber.Stop.client_gone else fiber.Stop.drained;
-    while (true) {
-        // A keep-alive write is itself a part of the body: none goes into
-        // the middle of another.
-        const beats = guard.keep_alive_nanoseconds != 0 and !guard.writing;
-        const beat_at = if (beats) guard.last_write_at +| guard.keep_alive_nanoseconds else std.math.maxInt(u64);
-        target.wait_serial += 1;
-        // Waiting to write to the client, the connection's registration is
-        // replaced by this one (epoll): a gone client fails the wait.
-        if (stops(target, stopping)) return Outcome.timed_out;
-        if (!own_socket) {
-            const stop = guard.client.arm(guard.client.context, target, target.wait_serial, guard.ends_on_drain);
-            if (stop != fiber.Stop.none) return stopWith(target, stop);
-        }
-        target.wait = .{
-            .socket = socket,
-            .events = events,
-            .expires_at_nanoseconds = @min(expires_at_nanoseconds, beat_at),
-        };
-        fiber.suspendCurrent();
-        if (own_socket) guard.client.restore(guard.client.context) else guard.client.disarm(guard.client.context);
-        if (stops(target, stopping)) return Outcome.timed_out;
-        const outcome = target.wait.outcome;
-        if (outcome == Outcome.timed_out and beats and expires_at_nanoseconds > beat_at) {
-            const now = net.monotonicNanoseconds() catch return outcome;
-            if (now >= beat_at and now < expires_at_nanoseconds) {
-                if (!guard.beat(guard.context)) return stopWith(target, fiber.Stop.client_gone);
-                continue;
-            }
-        }
-        return outcome;
+    // A keep-alive write is itself a part of the body: none goes into
+    // the middle of another.
+    const beats = guard.keep_alive_nanoseconds != 0 and !guard.writing;
+    const beat_at = if (beats) guard.last_write_at +| guard.keep_alive_nanoseconds else std.math.maxInt(u64);
+    target.wait_serial += 1;
+    // Waiting to write to the client, the connection's registration is
+    // replaced by this one (epoll): a gone client fails the wait.
+    if (stops(target, stopping)) return Outcome.timed_out;
+    if (!own_socket) {
+        const stop = guard.client.arm(guard.client.context, target, target.wait_serial, guard.ends_on_drain);
+        if (stop != fiber.Stop.none) return stopWith(target, stop);
     }
+    target.wait = .{
+        .socket = socket,
+        .events = events,
+        .expires_at_nanoseconds = @min(expires_at_nanoseconds, beat_at),
+    };
+    fiber.suspendCurrent();
+    if (own_socket) guard.client.restore(guard.client.context) else guard.client.disarm(guard.client.context);
+    if (stops(target, stopping)) return Outcome.timed_out;
+    const outcome = target.wait.outcome;
+    if (outcome == Outcome.timed_out and beats and expires_at_nanoseconds > beat_at) {
+        const now = net.monotonicNanoseconds() catch return outcome;
+        if (now >= beat_at and now < expires_at_nanoseconds) {
+            if (!guard.beat(guard.context)) return stopWith(target, fiber.Stop.client_gone);
+            return null;
+        }
+    }
+    return outcome;
 }
 
 /// Whether the request stops, for a wait that `at_least` stops: a drain

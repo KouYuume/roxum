@@ -183,6 +183,17 @@ const Pool = struct {
         fiber_wait.wake(waiter.target, waiter.serial);
     }
 
+    /// A release during the heartbeat already selected its waiter. Only
+    /// unselected waiters need a new serial, in their original FIFO position.
+    fn renewWaiter(self: *Pool, target: *fiber.Fiber) bool {
+        for (self.waiters.items[self.next_waiter..]) |*waiter| {
+            if (waiter.target != target) continue;
+            waiter.serial = target.wait_serial + 1;
+            return true;
+        }
+        return false;
+    }
+
     /// Returns whether the pool had selected this waiter for a released slot.
     fn removeWaiter(self: *Pool, target: *fiber.Fiber) bool {
         for (self.waiters.items, 0..) |item, index| {
@@ -429,16 +440,17 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
         // request fiber (in `init!`) nothing else could return one.
         const busy = busy: {
             const self = fiber.current() orelse break :busy true;
-            const wait_hook = tcp.fiber_wait orelse break :busy true;
+            if (tcp.fiber_wait == null) break :busy true;
             const now = tcp.monotonicNanoseconds() catch break :busy true;
             if (deadline.hasPassedAt(now)) break :busy true;
-            // `waitSocket` numbers the wait it starts next.
+            // `waitOnce` numbers the wait it starts next.
             pool.waiters.append(std.heap.smp_allocator, .{ .target = self, .serial = self.wait_serial + 1 }) catch break :busy true;
-            state_lock.unlock();
-            // No socket: the fiber resumes at the deadline, or earlier when
-            // `release` wakes it.
-            _ = wait_hook(-1, 0, deadline.expires_at_nanoseconds);
-            state_lock.lock();
+            while (true) {
+                state_lock.unlock();
+                const outcome = fiber_wait.waitOnce(self, -1, 0, deadline.expires_at_nanoseconds);
+                state_lock.lock();
+                if (outcome != null or !pool.renewWaiter(self)) break;
+            }
             const selected = pool.removeWaiter(self);
             if (self.stop.load(std.builtin.AtomicOrder.acquire) != fiber.Stop.none) {
                 if (selected) pool.wakeOne();
@@ -1210,5 +1222,119 @@ test "removing before at or after the next waiter preserves wake order" {
         try pool.waiters.append(std.heap.smp_allocator, .{ .target = &targets[0], .serial = 1 });
         pool.wakeOne();
         try std.testing.expectEqual(@as(u64, 0), targets[0].wait.expires_at_nanoseconds);
+    }
+}
+
+test "TCP release immediately wakes pool acquisition around a heartbeat" {
+    const Release = enum { before_beat, during_beat, before_registration, after_registration, then_cancel };
+    const Probe = struct {
+        release_on_beat: ?u64 = null,
+        beats: usize = 0,
+        guard: fiber.StreamGuard = undefined,
+        acquired_ok: bool = false,
+
+        fn arm(_: *anyopaque, _: *fiber.Fiber, _: u64, _: bool) fiber.Stop {
+            return fiber.Stop.none;
+        }
+        fn noop(_: *anyopaque) void {}
+        fn beat(context: *anyopaque) bool {
+            const probe: *@This() = @ptrCast(@alignCast(context));
+            probe.beats += 1;
+            if (probe.release_on_beat) |handle| hostedTcpRelease(handle);
+            probe.guard.last_write_at = tcp.monotonicNanoseconds() catch unreachable;
+            return true;
+        }
+        fn run(target: *fiber.Fiber) void {
+            const probe: *@This() = @ptrCast(@alignCast(target.userdata.?));
+            target.locals.stream_guard = &probe.guard;
+            const result = hostedTcpAcquire(1);
+            probe.acquired_ok = result.tag == abi.HostTcpAcquiredTag.Lent;
+        }
+    };
+    const Poller = @import("../net/poller.zig").Poller;
+    var poller = try Poller.init();
+    defer poller.deinit();
+    try poller.registerWake(std.math.maxInt(u64) - 1);
+    var waits = @import("../scheduler.zig").Waits{ .poller = &poller };
+    defer waits.deinit();
+    const previous_waits = fiber_wait.waits;
+    fiber_wait.waits = &waits;
+    defer fiber_wait.waits = previous_waits;
+    const previous_hook = tcp.fiber_wait;
+    tcp.fiber_wait = fiber_wait.waitSocketHook;
+    defer tcp.fiber_wait = previous_hook;
+    var ready: std.ArrayList(*fiber.Fiber) = .empty;
+    defer ready.deinit(std.testing.allocator);
+
+    for ([_]Release{ Release.before_beat, Release.during_beat, Release.before_registration, Release.after_registration, Release.then_cancel }) |release| {
+        ready.clearRetainingCapacity();
+        var pair: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
+        defer _ = std.c.close(pair[1]);
+        var connections = [_]Connection{.{ .socket = pair[0] }};
+        defer connections[0].close();
+        var pool = Pool{ .host = &.{}, .port = 1, .bundle = null, .tls_later = false, .connect_timeout_milliseconds = 1, .acquire_timeout_milliseconds = 60_000, .connections = &connections };
+        pools[0] = &pool;
+        defer pools[0] = null;
+        defer pool.waiters.deinit(std.heap.smp_allocator);
+        const original = try beginLease(&pool, 0, &connections[0]);
+        const target = try fiber.Fiber.create();
+        defer target.destroy();
+        var probe = Probe{ .release_on_beat = if (release == Release.during_beat) original else null };
+        const now = try tcp.monotonicNanoseconds();
+        const interval = @min(now, 10 * std.time.ns_per_s);
+        probe.guard = .{
+            .context = &probe,
+            .client_socket = pair[1],
+            .client = .{ .context = &probe, .arm = Probe.arm, .disarm = Probe.noop, .restore = Probe.noop },
+            .beat = Probe.beat,
+            .end = Probe.noop,
+            .keep_alive_nanoseconds = interval,
+            .last_write_at = if (release == Release.before_beat) now else now - interval,
+        };
+        target.prepare(Probe.run, &probe);
+        fiber.resumeFiber(target);
+        try waits.addWaiting(target);
+        const next = try fiber.Fiber.create();
+        defer next.destroy();
+        next.wait_serial = 1;
+        try pool.waiters.append(std.heap.smp_allocator, .{ .target = next, .serial = next.wait_serial });
+
+        if (release != Release.before_beat) {
+            const initial_serial = target.wait_serial;
+            try waits.collectExpired(try tcp.monotonicNanoseconds(), &ready, std.testing.allocator);
+            try std.testing.expectEqual(@as(usize, 1), ready.items.len);
+            fiber.resumeFiber(ready.pop().?);
+            try std.testing.expectEqual(@as(usize, 1), probe.beats);
+            if (release != Release.during_beat) {
+                try std.testing.expect(!target.finished);
+                if (release == Release.before_registration) hostedTcpRelease(original);
+                try waits.addWaiting(target);
+                if (release == Release.after_registration) {
+                    waits.wake(target, initial_serial);
+                    try waits.collectExpired(try tcp.monotonicNanoseconds(), &ready, std.testing.allocator);
+                    try std.testing.expectEqual(@as(usize, 0), ready.items.len);
+                }
+            }
+        }
+        switch (release) {
+            Release.before_beat, Release.after_registration, Release.then_cancel => hostedTcpRelease(original),
+            Release.before_registration, Release.during_beat => {},
+        }
+        if (release != Release.during_beat) {
+            try waits.collectExpired(try tcp.monotonicNanoseconds(), &ready, std.testing.allocator);
+            try std.testing.expectEqual(@as(usize, 1), ready.items.len);
+            if (release == Release.then_cancel) fiber_wait.wakeStopped(target, target.wait_serial, fiber.Stop.client_gone);
+            fiber.resumeFiber(ready.pop().?);
+        }
+        try std.testing.expectEqual(@as(usize, 1), pool.waiters.items.len);
+        try std.testing.expect(pool.waiters.items[0].target == next);
+        if (release == Release.then_cancel) {
+            try std.testing.expect(target.cancelled);
+            try std.testing.expectEqual(next.wait_serial, next.woken_serial);
+        } else {
+            try std.testing.expect(target.finished and probe.acquired_ok);
+            try std.testing.expectEqual(@as(u64, 0), next.woken_serial);
+        }
     }
 }
