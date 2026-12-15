@@ -538,7 +538,7 @@ pub const Handoff = struct {
                 return request.queued_at < before;
             }
         };
-        try self.work.takeExpired(dispatched_before, Expiry.expired, into);
+        try self.work.takeExpired(dispatched_before, Expiry.expired, into, std.heap.smp_allocator);
     }
 
     /// Claim under the connection lock before admission or touching request
