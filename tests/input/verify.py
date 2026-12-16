@@ -184,6 +184,23 @@ CASES = [
     ("POST", "/upload", MULTIPART, big_form(256 * 1024), 200, b"title=1;icon=262144;"),
     ("POST", "/upload", JSON, FORM_BODY, 415, None),
     ("POST", "/upload", MULTIPART, FORM_BODY[:-4], 400, None),
+    # Only finish can reject the pending CR. The callback must see the last field's state.
+    ("POST", "/upload", MULTIPART, part("last", b"1234567") + b"--B--\r", 400, None),
+    # Both readers reject malformed parameters and closing lines.
+    *[
+        ("POST", path, headers, body, status, None)
+        for path in ("/profile", "/upload")
+        for headers, body, status in (
+            ({"content-type": 'multipart/form-data; boundary="B"x'}, FORM_BODY, 415),
+            (MULTIPART, FORM_BODY.replace(b'name="title"', b'name="title"x'), 400),
+            (MULTIPART, FORM_BODY.replace(b'image/png', b'image/png; foo="bar'), 400),
+            (MULTIPART, FORM_BODY.replace(b"a.png", b"a\rb"), 400),
+            (MULTIPART, FORM_BODY.replace(b"a.png", b"a\\\rb"), 400),
+            (MULTIPART, FORM_BODY[:-2] + b"x\r\n", 400),
+            (MULTIPART, FORM_BODY[:-2] + b"\r", 400),
+            (MULTIPART, FORM_BODY[:-2] + b" \t\r\nepilogue", 200),
+        )
+    ],
     # Extractors in a handler's body.
     ("POST", "/body?q=z", JSON, ITEM, 200, b"a:z"),
     ("POST", "/body", JSON, ITEM, 400, None),
@@ -249,6 +266,13 @@ def main():
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
+        # The byte-by-byte upload above adds one successful request outside CASES.
+        uploads = [status for _, path, _, _, status, _ in CASES if path == "/upload"]
+        if (stderr.count("multipart-test-done") != uploads.count(200) + 1
+                or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413)
+                or stderr.count("multipart-test-rejected 7\n") != 1
+                or "multipart-test-unexpected" in stderr):
+            raise RuntimeError(f"unexpected multipart callbacks: {stderr!r}")
         if contract_alloc and stderr.count("roxum-contract-request-ok") != len(CASES) + 5:
             raise RuntimeError(f"allocator markers for {len(CASES) + 5} requests: {stderr!r}")
     finally:

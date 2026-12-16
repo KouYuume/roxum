@@ -25,6 +25,10 @@ MediaSyntax := [].{
 		{ token: List.take_first(bytes, $count), rest: List.drop_first(bytes, $count) }
 	}
 
+	## Quoted text and escaped bytes both exclude controls other than HTAB.
+	allowed_in_quote : U8 -> Bool
+	allowed_in_quote = |byte| byte == '\t' or (byte >= 32 and byte != 127)
+
 	## Each semicolon must introduce a name=value pair. Only the separators
 	## allow optional whitespace, never the equals sign.
 	parameters : List(U8) -> Bool
@@ -72,7 +76,7 @@ after_quote = |bytes| {
 	var $escaped = Bool.False
 	var $count = 0
 	for b in bytes {
-		if (b < 32 and b != '\t') or b == 127 {
+		if !MediaSyntax.allowed_in_quote(b) {
 			return Err(Invalid)
 		}
 		$count = $count + 1

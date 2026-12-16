@@ -54,7 +54,11 @@ Multipart :: [].{
 			},
 		done!: |model, state|
 			match MultipartBody.finish(state.parser) {
-				Err(failure) => Err(failure_reply(failure))
+				Err(failure) => {
+					# The pipeline has entered its done callback, but the upload has not.
+					(callbacks.abort!)(state.inner, Handler.StreamEnd.Rejected)
+					Err(failure_reply(failure))
+				}
 				Ok({}) => (callbacks.done!)(model, state.inner)
 			},
 		abort!: |state, reason| (callbacks.abort!)(state.inner, reason),

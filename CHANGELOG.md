@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- Multipart readers reject malformed request Content-Type parameters with 415. Malformed part parameters and unexpected bytes on the closing boundary line return 400 for both buffered and streaming uploads. Streaming uploads now call `abort!` when the parser detects an incomplete closing delimiter at the end of the body.
 - `Compression.decompress!` returns `DecompressFailed` for zero-byte Zstandard input. `Compression.decompress_requests` returns 400 for such requests. A valid frame that decodes to an empty body still succeeds.
 - File selection and `Compression.layer` now preserve existing `Vary` fields and skip adding `Accept-Encoding` when it is already listed. This prevents duplicate entries when a precompressed file is unavailable.
 - roxum-http-client now returns `HttpClientInvalidResponse` when automatic decoding finds zero bytes instead of a gzip or Zstandard frame. Responses to HEAD, empty 204, 205 and 304 responses, and valid frames that decode to zero bytes still succeed.

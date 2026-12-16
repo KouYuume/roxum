@@ -1,3 +1,5 @@
+import MediaSyntax
+
 ## multipart/form-data, as pure functions over bytes: an
 ## incremental parser that takes a body in parts cut anywhere, and a reader of a
 ## whole body into a record. `Multipart` and `Extract.Multipart` connect these to
@@ -51,7 +53,7 @@ MultipartBody :: [].{
 	Parser := {
 		delimiter : List(U8),
 		buffer : List(U8),
-		phase : [Preamble, AfterDelimiter, Headers, Body, Epilogue],
+		phase : [Preamble, AfterDelimiter, Headers, Body, Closing, Epilogue],
 		fields : U64,
 		field_bytes : U64,
 		limits : MultipartBody.Limits,
@@ -98,6 +100,11 @@ MultipartBody :: [].{
 	finish : MultipartBody.Parser -> Try({}, [Invalid, TooLarge])
 	finish = |parser|
 		match parser.phase {
+			Closing => if List.is_empty(parser.buffer) {
+				Ok({})
+			} else {
+				Err(Invalid)
+			}
 			Epilogue => Ok({})
 			Preamble | AfterDelimiter | Headers | Body => Err(Invalid)
 		}
@@ -322,6 +329,7 @@ advance = |parser, events|
 		Preamble | Body => advance_data(parser, events)
 		AfterDelimiter => advance_delimiter(parser, events)
 		Headers => advance_headers(parser, events)
+		Closing => advance_closing(parser, events)
 		Epilogue => Ok({ parser: { ..parser, buffer: [] }, events })
 	}
 
@@ -355,20 +363,19 @@ emit = |parser, events, bytes|
 		}
 	}
 
-## After a delimiter: `--` ends the body; otherwise optional padding and a line end.
+## After a delimiter: `--` starts the closing line. A part requires a line end.
 advance_delimiter = |parser, events| {
 	buffer = parser.buffer
 	if List.len(buffer) < 2 {
 		return Ok({ parser, events })
 	}
 	if List.take_first(buffer, 2) == "--".to_utf8() {
-		return Ok({ parser: { ..parser, buffer: [], phase: Epilogue }, events })
+		return advance_closing({ ..parser, buffer: List.drop_first(buffer, 2), phase: Closing }, events)
 	}
-	padding = count_padding(buffer)
-	if padding > parser.limits.max_header_bytes {
+	after = MediaSyntax.skip_ows(buffer)
+	if List.len(buffer) - List.len(after) > parser.limits.max_header_bytes {
 		return Err(TooLarge)
 	}
-	after = List.drop_first(buffer, padding)
 	if List.len(after) < 2 {
 		return Ok({ parser, events })
 	}
@@ -378,14 +385,14 @@ advance_delimiter = |parser, events| {
 	advance({ ..parser, buffer: List.drop_first(after, 2), phase: Headers }, events)
 }
 
-count_padding = |bytes| {
-	var $count = 0
-	for byte in bytes {
-		if byte != ' ' and byte != '\t' { break }
-		$count = $count + 1
+# EOF after padding is valid. Keep a lone CR until the next chunk confirms LF.
+advance_closing = |parser, events|
+	match MediaSyntax.skip_ows(parser.buffer) {
+		[] => Ok({ parser: { ..parser, buffer: [] }, events })
+		['\r'] => Ok({ parser: { ..parser, buffer: ['\r'] }, events })
+		['\r', '\n', ..] => Ok({ parser: { ..parser, buffer: [], phase: Epilogue }, events })
+		_ => Err(Invalid)
 	}
-	$count
-}
 
 ## Until the blank line arrives, exclude only the longest suffix that
 ## could still be the start of CRLFCRLF. A later mismatch counts it again.
@@ -431,9 +438,11 @@ parse_head = |bytes| {
 			Ok({ before, after }) => {
 				name = Str.trim(before).with_ascii_lowercased()
 				if name == "content-disposition" {
-					value = Str.trim(after)
-					$disposition = Ok((value, parameters(value.to_utf8())?))
+					$disposition = Ok((after, parameters(after.to_utf8())?))
 				} else if name == "content-type" {
+					if !MediaSyntax.parameters(skip_to_semicolon(after.to_utf8())) {
+						return Err(Invalid)
+					}
 					$content_type = Ok(Str.trim(after))
 				}
 			}
@@ -459,16 +468,33 @@ parse_head = |bytes| {
 }
 
 ## The `; name=value` parameters of a header value, with quoted values unescaped.
-parameters = |value| {
-	var $rest = skip_to_semicolon(value)
+parameters = |header| {
+	var $rest = skip_to_semicolon(header)
 	var $found = []
 	while !List.is_empty($rest) {
-		after_name = take_name(List.drop_first($rest, 1))
-		parsed = take_value(after_name.rest)?
-		if !List.is_empty(after_name.name) {
-			$found = List.append($found, (Str.from_utf8_lossy(after_name.name).with_ascii_lowercased(), parsed.value))
+		name = match $rest {
+			[';', .. as next] => MediaSyntax.take_token(MediaSyntax.skip_ows(next))
+			_ => return Err(Invalid)
 		}
-		$rest = skip_to_semicolon(parsed.rest)
+		if List.is_empty(name.token) {
+			return Err(Invalid)
+		}
+		value = match MediaSyntax.skip_ows(name.rest) {
+			['=', .. as tail] => MediaSyntax.skip_ows(tail)
+			_ => return Err(Invalid)
+		}
+		parsed = match value {
+			['"', .. as quoted] => take_quoted(quoted, [])?
+			_ => {
+				unquoted = MediaSyntax.take_token(value)
+				if List.is_empty(unquoted.token) {
+					return Err(Invalid)
+				}
+				{ value: unquoted.token, rest: unquoted.rest }
+			}
+		}
+		$found = List.append($found, (Str.from_utf8_lossy(name.token).with_ascii_lowercased(), parsed.value))
+		$rest = MediaSyntax.skip_ows(parsed.rest)
 	}
 	Ok($found)
 }
@@ -482,41 +508,14 @@ skip_to_semicolon = |bytes| {
 	List.drop_first(bytes, $index)
 }
 
-take_name = |bytes| {
-	trimmed = List.drop_first(bytes, count_padding(bytes))
-	var $index = 0
-	for byte in trimmed {
-		if byte == '=' or byte == ';' or byte == ' ' or byte == '\t' { break }
-		$index = $index + 1
-	}
-	{ name: List.take_first(trimmed, $index), rest: List.drop_first(trimmed, $index) }
-}
-
-take_value = |bytes|
-	match List.drop_first(bytes, count_padding(bytes)) {
-		['=', .. as rest] => {
-			trimmed = List.drop_first(rest, count_padding(rest))
-			match trimmed {
-				['"', .. as quoted] => take_quoted(quoted, [])
-				_ => {
-					var $index = 0
-					for byte in trimmed {
-						if byte == ';' or byte == ' ' or byte == '\t' { break }
-						$index = $index + 1
-					}
-					Ok({ value: List.take_first(trimmed, $index), rest: List.drop_first(trimmed, $index) })
-				}
-			}
-		}
-		other => Ok({ value: [], rest: other })
-	}
-
 take_quoted = |bytes, value|
 	match bytes {
 		[] => Err(Invalid)
 		['"', .. as rest] => Ok({ value, rest })
-		['\\', escaped, .. as rest] => take_quoted(rest, List.append(value, escaped))
-		[byte, .. as rest] => take_quoted(rest, List.append(value, byte))
+		['\\', escaped, .. as rest] if MediaSyntax.allowed_in_quote(escaped) => take_quoted(rest, List.append(value, escaped))
+		['\\', ..] => Err(Invalid)
+		[byte, .. as rest] if MediaSyntax.allowed_in_quote(byte) => take_quoted(rest, List.append(value, byte))
+		_ => Err(Invalid)
 	}
 
 ## The first index of `needle` in `haystack`.
@@ -623,6 +622,29 @@ expect MultipartBody.parts(field_body(3), "B".to_utf8(), MultipartBody.Limits.{ 
 
 value_body = |text| "--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n${text}\r\n--B--".to_utf8()
 
+# A closing line can end at EOF. Only CRLF starts an epilogue.
+expect {
+	List.all(
+		[("", Bool.True), (" ", Bool.True), (" \t\r\ntext", Bool.True), ("\r\n", Bool.True), ("\r", Bool.False), ("\n", Bool.False), ("x\r\n", Bool.False), (" \tx", Bool.False), ("\rx", Bool.False)],
+		|(suffix, valid)| {
+			body = List.concat(value_body("x"), suffix.to_utf8())
+			expected = if valid {
+				Ok("[a]x")
+			} else {
+				Err(Invalid)
+			}
+			var $at = 0
+			while $at <= List.len(body) {
+				if fields_cut_at(body, $at, limits) != expected {
+					return Bool.False
+				}
+				$at = $at + 1
+			}
+			Bool.True
+		},
+	)
+}
+
 # The bytes of one field: under, at, and over.
 expect is_ok(MultipartBody.parts(value_body("ab"), "B".to_utf8(), MultipartBody.Limits.{ max_field_bytes: 3 }))
 expect is_ok(MultipartBody.parts(value_body("abc"), "B".to_utf8(), MultipartBody.Limits.{ max_field_bytes: 3 }))
@@ -701,6 +723,29 @@ expect parse_head("Content-Disposition: form-data; name=a; filename=\"x\\\"".to_
 expect {
 	head = "Content-Disposition: form-data; name=\"a;b\"; filename=\"x\\\"\""
 	parse_head(head.to_utf8()) == Ok(MultipartBody.FieldHead.{ name: "a;b", filename: Ok("x\""), content_type: Err(NoContentType) })
+}
+
+# Only padding, a separator or the end of the field can follow a parameter.
+expect MultipartBody.boundary("multipart/form-data; boundary=\"B\"x".to_utf8()) == Err(NotMultipart)
+expect MultipartBody.boundary("multipart/form-data; boundary=B junk".to_utf8()) == Err(NotMultipart)
+expect parse_head("Content-Disposition: form-data; name=\"title\"x".to_utf8()) == Err(Invalid)
+expect parse_head("Content-Disposition: form-data; name=\"title\"\u(A0)".to_utf8()) == Err(Invalid)
+expect parse_head("Content-Disposition: form-data; name=title; filename".to_utf8()) == Err(Invalid)
+expect parse_head("Content-Disposition: form-data; name=a\r\nContent-Type: text/plain; p=\"open".to_utf8()) == Err(Invalid)
+expect {
+	head = "Content-Disposition: form-data; name=\"a\" \t; filename=\"\"\r\nContent-Type: text/plain; p=\"a;b\""
+	parse_head(head.to_utf8()) == Ok(MultipartBody.FieldHead.{ name: "a", filename: Ok(""), content_type: Ok("text/plain; p=\"a;b\"") })
+}
+
+# The same byte limits apply before and after a backslash.
+expect {
+	valid = |byte|
+		is_ok(take_quoted([byte, '"'], [])) and is_ok(take_quoted(['\\', byte, '"'], []))
+	invalid = |byte|
+		take_quoted([byte, '"'], []) == Err(Invalid) and take_quoted(['\\', byte, '"'], []) == Err(Invalid)
+	invalid(8) and valid(9) and invalid(10)
+		and invalid(31) and valid(32) and valid(33)
+		and valid(126) and invalid(127) and valid(128)
 }
 
 # Every disposition must close its quotes, even when a later one supplies the field name.
