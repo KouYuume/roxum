@@ -854,16 +854,7 @@ pub const Session = struct {
             self.access.outcome = access_log.Outcome.drained;
         }
         if (!self.endCompression()) return;
-        if (!written.transmit_body or !written.chunked) return;
-        var write_context = self.writeContext() catch {
-            _ = self.failWritten();
-            return;
-        };
-        self.guard.writing = true;
-        defer self.guard.writing = false;
-        bridge.writeBodyEnd(@ptrCast(&write_context), writeIovecs) catch {
-            _ = self.failWritten();
-        };
+        _ = self.writeTerminator();
     }
 
     /// Writes the next part of a written body, waiting (on the request's
@@ -919,6 +910,17 @@ pub const Session = struct {
         return true;
     }
 
+    fn writeTerminator(self: *Session) bool {
+        const written = &self.written.?;
+        if (!written.transmit_body or !written.chunked) return true;
+        var write_context = self.writeContext() catch return self.failWritten();
+        // A heartbeat here would append body bytes after gzip has finished.
+        self.guard.writing = true;
+        defer self.guard.writing = false;
+        bridge.writeBodyEnd(@ptrCast(&write_context), writeIovecs) catch return self.failWritten();
+        return true;
+    }
+
     fn failWritten(self: *Session) bool {
         self.written.?.state = Written.State.failed;
         if (access_log.enabled()) self.access.outcome = access_log.Outcome.client_closed;
@@ -948,16 +950,7 @@ pub const Session = struct {
             _ = self.failWritten();
             return Outcome.close;
         };
-        if (written.transmit_body and written.chunked) {
-            var write_context = self.writeContext() catch {
-                _ = self.failWritten();
-                return Outcome.close;
-            };
-            bridge.writeBodyEnd(@ptrCast(&write_context), writeIovecs) catch {
-                _ = self.failWritten();
-                return Outcome.close;
-            };
-        }
+        if (!self.writeTerminator()) return Outcome.close;
         self.completed_requests += 1;
         return if (written.reuse) Outcome.reuse else Outcome.close;
     }
@@ -1255,4 +1248,76 @@ test "aborted gzip stream closes without a successful compression terminator" {
     try std.testing.expectEqual(Outcome.close, session.finishWritten());
     try std.testing.expect(session.written == null);
     try std.testing.expectEqual(@as(usize, 0), session.completed_requests);
+}
+
+test "a due heartbeat cannot append a chunk after the gzip stream ends" {
+    const tcp = @import("net/tcp.zig");
+    const Probe = struct {
+        fn arm(_: *anyopaque, _: *fiber.Fiber, _: u64, _: bool) fiber.Stop {
+            unreachable;
+        }
+
+        fn noop(_: *anyopaque) void {}
+
+        fn wait(socket: net.Socket, events: i16, deadline: u64) ?net.FiberWait {
+            // Make the heartbeat due before the real wait selects its deadline.
+            fiber.currentLocals().?.stream_guard.?.last_write_at = 0;
+            return @import("fiber_wait.zig").waitSocketHook(socket, events, deadline);
+        }
+
+        fn run(target: *fiber.Fiber) void {
+            const session: *Session = @ptrCast(@alignCast(target.userdata.?));
+            session.guardWritten(1, "beat", false) catch unreachable;
+            _ = session.finishWritten();
+        }
+    };
+
+    var pair: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
+    defer net.closeSocket(pair[0]);
+    defer net.closeSocket(pair[1]);
+    const target = try fiber.Fiber.create();
+    defer target.destroy();
+    const session = try std.heap.page_allocator.create(Session);
+    defer std.heap.page_allocator.destroy(session);
+    session.* = Session.initWithLimits(.{ .socket = pair[0], .remote_address = undefined, .remote_port = 0 }, .{});
+    session.client_hooks = .{ .context = session, .arm = Probe.arm, .disarm = Probe.noop, .restore = Probe.noop };
+    session.written = .{
+        .version = persistence.HttpVersion.http_1_1,
+        .request_semantics = undefined,
+        .persistence = undefined,
+        .body_stream = null,
+        .state = Written.State.writing,
+        .chunked = true,
+        .transmit_body = true,
+        .compressor = try gzip.Compressor.create(),
+    };
+    const previous = tcp.fiber_wait;
+    tcp.fiber_wait = Probe.wait;
+    defer tcp.fiber_wait = previous;
+    target.prepare(Probe.run, session);
+    fiber.resumeFiber(target);
+    while (!target.finished) {
+        target.wait.outcome = if (target.wait.expires_at_nanoseconds == session.guard.keep_alive_nanoseconds)
+            fiber.Wait.Outcome.timed_out
+        else
+            fiber.Wait.Outcome.ready;
+        fiber.resumeFiber(target);
+    }
+    // Both the gzip trailer and the terminating chunk must exercise the wait.
+    try std.testing.expect(target.wait_serial >= 2);
+    try std.testing.expectEqual(@as(usize, 1), session.completed_requests);
+    try std.testing.expect(net.shutdownWrite(pair[0]));
+    var wire: [128]u8 = undefined;
+    var len: usize = 0;
+    while (try net.receiveAvailable(pair[1], wire[len..])) |n| {
+        if (n == 0) break;
+        len += n;
+        try std.testing.expect(len < wire.len);
+    }
+    const compressed = try gzip.compressAll(std.testing.allocator, "");
+    defer std.testing.allocator.free(compressed);
+    const expected = try std.fmt.allocPrint(std.testing.allocator, "{x}\r\n{s}\r\n0\r\n\r\n", .{ compressed.len, compressed });
+    defer std.testing.allocator.free(expected);
+    try std.testing.expectEqualSlices(u8, expected, wire[0..len]);
 }

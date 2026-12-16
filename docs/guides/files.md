@@ -121,8 +121,9 @@ The layer negotiates before invoking a stream writer or evaluating file validato
 The 406 and 416 responses omit both file validators and preserve unrelated application headers. An accepted
 [precompressed file](#precompressed-files) remains available on both protocols.
 
-- On HTTP/1, the host compresses each `Reply.stream` write separately and sends it immediately. The
-  keep-alive bytes are compressed with it, and a body that ends on a drain still ends its gzip stream
+- On HTTP/1, the host compresses each `Reply.stream` write and sends it immediately. Keep-alive bytes
+  belong to the same gzip stream. When an HTTP/1.1 stream finishes normally or ends on drain, the
+  terminal chunk follows the gzip trailer with no intervening keep-alive bytes
 - On HTTP/1, a dynamically compressed file uses chunked transfer because its encoded length is unknown. A range is not
   compressed, and neither is a precompressed file again. A conditional GET or HEAD that returns 304 carries the
   same `Vary: Accept-Encoding` as the corresponding 200 response when the file is eligible for gzip
