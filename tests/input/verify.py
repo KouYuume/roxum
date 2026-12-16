@@ -17,7 +17,8 @@ from roxum_process import read_port, ready_workers  # noqa: E402
 JSON = {"content-type": "application/json"}
 FORM = {"content-type": "application/x-www-form-urlencoded"}
 ITEM = b'{"name":"a","count":2}'
-# One raw block holding "hello"; the standard library has no zstd.
+# Single raw blocks with zero or five bytes of content.
+ZSTD_EMPTY = bytes.fromhex("28b52ffd2000010000")
 ZSTD_HELLO = bytes.fromhex("28b52ffd2005290000") + b"hello"
 
 
@@ -134,6 +135,10 @@ CASES = [
     ("POST", "/decompress", {"content-encoding": "identity"}, b"plain", 200, b"plain"),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"hello"), 200, b"hello"),
     ("POST", "/decompress", {"content-encoding": "GZIP"}, gzip.compress(b"hello"), 200, b"hello"),
+    # Missing frame, incomplete empty frame, and complete empty frame.
+    ("POST", "/decompress", {"content-encoding": "zstd"}, b"", 400, None),
+    ("POST", "/decompress", {"content-encoding": "zstd"}, ZSTD_EMPTY[:-1], 400, None),
+    ("POST", "/decompress", {"content-encoding": "zstd"}, ZSTD_EMPTY, 200, b""),
     ("POST", "/decompress", {"content-encoding": "zstd"}, ZSTD_HELLO, 200, b"hello"),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"x" * 15), 200, b"x" * 15),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"x" * 16), 200, b"x" * 16),
