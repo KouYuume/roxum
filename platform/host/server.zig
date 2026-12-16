@@ -114,10 +114,8 @@ pub fn checkInit(environment: anytype) !void {
     deinitializeModel(&application.model_root, &host_allocator, environment.generation);
 }
 
-/// Runs one worker: this thread runs the connection event loop, and one
-/// dedicated thread makes every Roc call (`init!`, handlers, body reads,
-/// response producers), because allocator context and body tokens are
-/// thread-local (R2).
+/// The calling thread accepts connections. The first Roc thread runs
+/// `init!` before starting any additional Roc threads.
 pub fn run(
     environment: anytype,
     limits: connection.Limits,
@@ -136,10 +134,30 @@ pub fn run(
     ) catch diagnostics.fatal("failed to spawn the Roc thread");
     roc_thread.detach();
 
+    try runAfterInit(&startup, handoff, listen_port_override, serveAcceptor);
+}
+
+fn runAfterInit(
+    startup: *Startup,
+    handoff: *event_loop.Handoff,
+    listen_port_override: ?u16,
+    comptime serve: fn (*Startup, *event_loop.Handoff, ?u16, Startup.Ready) anyerror!noreturn,
+) error{StartupFailed}!noreturn {
     const ready = switch (startup.wait()) {
         Startup.Result.ready => |ready| ready,
         Startup.Result.failed => return error.StartupFailed,
     };
+    // The detached Roc thread can still be entering waitHandoff or cloning
+    // the caller's environment. Keep both owning frames live through exit.
+    serve(startup, handoff, listen_port_override, ready) catch |err| exitFailedWorker(err);
+}
+
+fn serveAcceptor(
+    startup: *Startup,
+    handoff: *event_loop.Handoff,
+    listen_port_override: ?u16,
+    ready: Startup.Ready,
+) !noreturn {
     const listen_options = ready.options;
     const application_limits = ready.settings.limits;
     tcp_effect.setThreads(ready.settings.threads) catch {
@@ -255,7 +273,41 @@ fn serveDispatched(
 
 fn exitFailedWorker(err: anyerror) noreturn {
     diagnostics.hostFailed(err);
-    std.process.exit(1);
+    std.c._exit(1);
+}
+
+test "only failed Roc initialization can unwind the worker after spawning the Roc thread" {
+    var handoff: event_loop.Handoff = undefined;
+    var failed = Startup{ .result = Startup.Result.failed };
+    const Unexpected = struct {
+        fn serve(_: *Startup, _: *event_loop.Handoff, _: ?u16, _: Startup.Ready) !noreturn {
+            unreachable;
+        }
+    };
+    try std.testing.expectError(error.StartupFailed, runAfterInit(&failed, &handoff, null, Unexpected.serve));
+
+    inline for ([_]bool{ false, true }) |publish| {
+        const Failing = struct {
+            fn serve(startup: *Startup, _: *event_loop.Handoff, _: ?u16, _: Startup.Ready) !noreturn {
+                var waits: scheduler_module.Waits = undefined;
+                if (publish) startup.publishHandoff(&waits);
+                return error.StartupFailed;
+            }
+        };
+        const pid = std.c.fork();
+        if (pid < 0) return error.ForkFailed;
+        if (pid == 0) {
+            var startup = Startup{ .result = .{ .ready = undefined } };
+            runAfterInit(&startup, &handoff, null, Failing.serve) catch std.c._exit(2);
+        }
+        var status: c_int = undefined;
+        while (std.c.waitpid(pid, &status, 0) != pid) {
+            if (@import("net/errno.zig").lastError() != std.c.E.INTR) return error.WaitFailed;
+        }
+        const bits: u32 = @bitCast(status);
+        try std.testing.expect(std.posix.W.IFEXITED(bits));
+        try std.testing.expectEqual(@as(u8, 1), std.posix.W.EXITSTATUS(bits));
+    }
 }
 
 // Detached threads borrow the model and Shared. Keep their owning frames live until process exit.
