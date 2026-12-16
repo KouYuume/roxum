@@ -4,7 +4,9 @@
 
 `roc_init` transfers an owned `Box(Model)` to the host. Before each request the host retains the box through generated glue. `roc_handle` consumes that reference and dispatches the request in Roc. The host owns the returned response through encoding, sending and cleanup.
 
-When the host explicitly drops the root, it transfers its reference to `roc_release_model`. This happens when `--check-init` succeeds, when the host rejects the options returned by `roc_init`, and when the owning Roc thread unwinds before sharing the model. Roc uses the concrete model layout to release the box and its fields. Once the worker enters its serving loop, detached threads can borrow the root. A fatal serving error or the end of a drain terminates the worker with the owning frames still live. The OS reclaims its memory.
+When the host explicitly drops the root, it transfers its reference to `roc_release_model`. This happens when `--check-init` succeeds, when the host rejects the options returned by `roc_init`, and when the owning Roc thread unwinds before sharing the model. Roc uses the concrete model layout to release the box and its fields.
+
+If Roc initialization fails, the Roc thread finishes cleanup before reporting failure to the acceptor. Once it reports success, it may still need the startup synchronization state to receive the handoff and the original allocator environment to start other Roc threads. From that point, an acceptor startup failure, a fatal serving error or the end of a drain terminates the worker with the owning frames still live. The OS reclaims its memory.
 
 Use generated glue for retains and typed Roc code for model release. Never implement Roc reference counts by hand.
 
