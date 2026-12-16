@@ -31,7 +31,8 @@ SCOPES = [
     ("GET", "/api/other", 404, b"api not found", ["api", "root"], None),
     ("POST", "/api/items/1", 405, b"api no method", ["api", "root"], "GET, HEAD"),
     ("GET", "/api/items/%FF", 400, b"api bad path", ["api", "root"], None),
-    # A prefix with a parameter.
+    # A parameterized mount keeps OPTIONS * server-wide.
+    ("OPTIONS", "*", 204, b"", ROOT, None),
     ("GET", "/tenants/acme/home", 200, b"ok", ROOT, None),
     ("GET", "/tenants/acme/other", 404, b"tenant not found", ROOT, None),
     # Merged: the right side's layer stays on its routes.

@@ -260,7 +260,7 @@ Router(model, tag, provided) :: {
 	## segments and parameters but not a catch-all. Prefix parameters come
 	## before the child's parameters in `path_params`. A child route `/` maps to
 	## the prefix itself, and a prefix `/` leaves the child paths unchanged. A
-	## child `*` route stays `*`: the asterisk form names the whole server.
+	## child `*` route names the whole server and has no path parameters.
 	## `child`'s layers stay on its routes, and its fallback answers under the
 	## prefix.
 	##
@@ -531,9 +531,14 @@ nest_route_endpoints = |router, segments, prefix_names, endpoints, index|
 		Ok(router)
 	} else {
 		endpoint = list_get(endpoints, index)
-		names = List.concat(prefix_names, endpoint.param_names)
+		asterisk = segments == [Segment.Asterisk]
+		names = if asterisk {
+			[]
+		} else {
+			List.concat(prefix_names, endpoint.param_names)
+		}
 		if has_duplicate_name(names) { return Err(DuplicateParameter("nested route")) }
-		parsed = { segments, param_names: names, asterisk: segments == [Segment.Asterisk] }
+		parsed = { segments, param_names: names, asterisk }
 		updated = add_route(router, "nested route", parsed, [(endpoint.method, { layers: flat_layers(endpoint), handler: endpoint.handler, tags: endpoint.tags })])?
 		nest_route_endpoints(updated, segments, prefix_names, endpoints, index + 1)
 	}
@@ -1141,6 +1146,24 @@ expect Router.probe(probe_routes, Http.Method.GET, "/files/a%2F") == RouteProbe.
 expect Router.probe(probe_routes, Http.Method.OPTIONS, "*") == RouteProbe.Found([])
 expect Router.probe(probe_routes, Http.Method.GET, "/*") == RouteProbe.Found([])
 expect Router.probe(probe_routes, Http.Method.OPTIONS, "/*") == RouteProbe.MethodNotAllowed("GET, HEAD")
+
+# Only path routes inherit captures from a parameterized mount.
+mounted_routes = Router.new.nest(
+	"/tenants/{tenant}",
+	Router.new
+		.route("*", MethodRouter.options(probe_handler))
+		.route("/*", MethodRouter.get(probe_handler))
+		.route("/users/{id}", MethodRouter.get(probe_handler)),
+)
+
+expect Router.probe(mounted_routes, Http.Method.OPTIONS, "*") == RouteProbe.Found([])
+expect Router.probe(mounted_routes, Http.Method.GET, "/tenants/acme/*") == RouteProbe.Found([PathParam.{ name: "tenant", value: "acme" }])
+expect Router.probe(mounted_routes, Http.Method.GET, "/tenants/acme/users/42") == RouteProbe.Found([PathParam.{ name: "tenant", value: "acme" }, PathParam.{ name: "id", value: "42" }])
+
+expect match Router.try_nest(probe_routes, "/orgs/{org}", mounted_routes) {
+	Err(DuplicateRoute(_)) => Bool.True
+	_ => Bool.False
+}
 
 expect match parse_pattern("/a/..") {
 	Err(InvalidPattern(_)) => Bool.True

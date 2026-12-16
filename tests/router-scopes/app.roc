@@ -59,6 +59,7 @@ api =
 
 tenant =
 	Router.new
+		.route("*", MethodRouter.options(Handler.static(|{}| Reply.status(204))))
 		.route("/home", MethodRouter.get(ok))
 		.fallback(child_answer("tenant"))
 
