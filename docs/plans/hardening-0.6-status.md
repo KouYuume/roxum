@@ -1,5 +1,7 @@
 # 0.6 hardening review status
 
+[Latest assessment](#verification-on-december-16-2026) for `7cee838` is pending x64musl verification.
+
 ## Baseline on December 4, 2026
 
 Reviewed by Codex against develop commit `3637c3e8`, starting from release
@@ -841,7 +843,50 @@ tags remain weak because equal sizes and identical modification and change
 timestamps can collide. Revisit the validator design if applications need
 content identity under those conditions.
 
-The release maintainer still needs to confirm x64musl through
-[Full checks](../../.github/workflows/full-checks.yml) on this revision.
-The earlier workflow result applies only to `856ce20`. Performance remains
-a separate decision.
+## Verification on December 16, 2026
+
+**The non-performance review remains open pending x64musl verification.**
+Codex checked the merged fixes through develop commit
+`7cee838f14418c96766009b8734728a7711f8417`. The previous review covers
+unchanged subsystems. Performance remains a separate decision.
+
+### Merged fixes since the December 14 review
+
+| Changes | Behavior covered by regression tests |
+|---|---|
+| Queue and worker lifetime (#245–247) | Queue expiry preserves unique jobs and request counts across allocation failure. An acceptor wait failure exits with shared state live. TCP pool waiters receive releases across stream heartbeats. |
+| Response and file handling (#248, #249, #252, #254) | HTTP/2 streams and files avoid dynamic gzip. Media types reject trailing spaces and tabs. File responses use the selected file's validators. Negotiation avoids duplicate `Accept-Encoding` entries in `Vary`. |
+| Compressed bodies (#253, #255) | The HTTP client rejects missing compressed frames where a body is expected. Request decompression returns 400 for missing Zstandard input and accepts a complete frame with empty output. |
+| Multipart input (#250, #251, #256) | Splitting the header terminator preserves the byte limit. Both readers check parameters and closing lines. A parse failure at end of input calls the streaming upload's `abort!` once with its last state. |
+| Compression negotiation (#257) | On both protocols, eligible responses return an empty 406 when gzip is unavailable or refused and the client rejects identity. Negotiated file errors retain `Vary` and omit file validators on 406 and 416. |
+
+The compression review retained one low-priority observation. `FileReply`
+reads `Range` for file selection and `Compression.plan` checks its presence
+again. Both treat repeated fields as present. The platform maintainers
+can consolidate these checks when changing the writer planning API.
+The duplicate scan does not change the selected representation.
+
+### Evidence for the merged tree
+
+Both local runs used tree `4384a674130e5dcc0d468ad1b2f4cb920f287c60`,
+Roc 0.1.0-RC2, Zig 0.17.1 and Python 3.13 with `ROC_SRC` set. The toolchain
+and generated glue checks passed. The input, HTTP client, compression and
+file groups passed on speed, dev and interpreter with arena and tracking.
+
+| Target | Evidence |
+|---|---|
+| arm64mac | `python3 tools/check.py` passed 673 jobs on `34b3f99`, whose tree matches `7cee838`. This includes the router and Protobuf fuzz jobs. |
+| arm64musl | `tools/release-check.sh --jobs 3` passed 672 jobs on `7cee838` in an isolated Docker checkout. This includes ThreadSanitizer and excludes the two Roc fuzz jobs. |
+| x64musl | [Fast CI](https://github.com/KouYuume/roxum/actions/runs/49707691605) passed on `7cee838`, including dev E2E. The [previous Full checks run](https://github.com/KouYuume/roxum/actions/runs/48517622559) covered `856ce20` only. |
+
+On macOS, the hosted U8 ABI, execution-model contracts and Caddy 2.8.4
+checks passed separately on the merge. The HTTP comparisons verified 21
+pinned httparse outcomes and 5,974 generated mutations. All seven differences
+across 70 axum requests were expected. [Dependency checks](https://github.com/KouYuume/roxum/actions/runs/49707691974)
+passed on the merge.
+
+No additional release blocker was identified in the reviewed fixes.
+To meet the [review criteria](hardening-0.6.md#5-triage-verify-and-decide),
+the release maintainer still needs to run [Full checks](https://github.com/KouYuume/roxum/actions/workflows/full-checks.yml)
+on the candidate and record the commit and x64musl result. Recheck any
+subsequent code changes before signing off.
