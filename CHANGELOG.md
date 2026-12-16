@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- A nested `OPTIONS *` route now receives no path parameters. Mounting it under a parameterized prefix no longer causes a router crash.
 - HTTP/1.1 streams no longer send keep-alive bytes while waiting to write the terminal chunk. This also prevents uncompressed bytes from appearing after the gzip trailer.
 - `Compression.layer` returns an empty 406 on either protocol when an eligible response cannot use gzip and the client rejects identity. HTTP/1 file requests with a `Range` field now negotiate identity before revalidation and range handling, and eligible 200, 206, 304 and 416 responses include `Vary: Accept-Encoding`.
 - Multipart readers reject malformed request Content-Type parameters with 415. Malformed part parameters and unexpected bytes on the closing boundary line return 400 for both buffered and streaming uploads. Streaming uploads now call `abort!` when the parser detects an incomplete closing delimiter at the end of the body.

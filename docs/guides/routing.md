@@ -124,6 +124,9 @@ A handler under a prefix reads the path as it arrived: `Extract.path` is `/api/h
 path means the same in a layer, in a handler, and in a log, and a link built from it is right. There is no extractor for
 the prefix; a router mounted in several places that needs it takes it as an argument of the function that makes the router.
 
+A child `*` route always matches `OPTIONS *` for the whole server. Even under `/tenants/{tenant}`, it receives
+no path parameters. Ordinary child paths still receive the prefix parameters before their own.
+
 A nested router keeps its layers and its fallback: the layers cover the routes registered in it, and its fallback
 answers under its prefix. A router passed to `merge` keeps its layers too, but it has no paths of its own, so `merge`
 rejects one with a fallback. When two merged routers share a path, a `405` for it goes to the merged router's
