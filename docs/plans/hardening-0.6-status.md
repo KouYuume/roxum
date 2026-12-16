@@ -1,6 +1,6 @@
 # 0.6 hardening review status
 
-[Latest assessment](#verification-on-december-16-2026) for `7cee838` is pending x64musl verification.
+The [non-performance review](#verification-on-december-16-2026) is complete for `7cee838` on all three supported targets.
 
 ## Baseline on December 4, 2026
 
@@ -845,7 +845,6 @@ content identity under those conditions.
 
 ## Verification on December 16, 2026
 
-**The non-performance review remains open pending x64musl verification.**
 Codex checked the merged fixes through develop commit
 `7cee838f14418c96766009b8734728a7711f8417`. The previous review covers
 unchanged subsystems. Performance remains a separate decision.
@@ -877,16 +876,20 @@ file groups passed on speed, dev and interpreter with arena and tracking.
 |---|---|
 | arm64mac | `python3 tools/check.py` passed 673 jobs on `34b3f99`, whose tree matches `7cee838`. This includes the router and Protobuf fuzz jobs. |
 | arm64musl | `tools/release-check.sh --jobs 3` passed 672 jobs on `7cee838` in an isolated Docker checkout. This includes ThreadSanitizer and excludes the two Roc fuzz jobs. |
-| x64musl | [Fast CI](https://github.com/KouYuume/roxum/actions/runs/49707691605) passed on `7cee838`, including dev E2E. The [previous Full checks run](https://github.com/KouYuume/roxum/actions/runs/48517622559) covered `856ce20` only. |
+| x64musl | [Linux release checks](https://github.com/KouYuume/roxum/actions/runs/49719098153/job/153158021547) passed all 674 jobs on `7cee838`, including toolchain, glue and ThreadSanitizer checks. The runner recorded tree `4384a674130e`. |
 
 On macOS, the hosted U8 ABI, execution-model contracts and Caddy 2.8.4
 checks passed separately on the merge. The HTTP comparisons verified 21
 pinned httparse outcomes and 5,974 generated mutations. All seven differences
-across 70 axum requests were expected. [Dependency checks](https://github.com/KouYuume/roxum/actions/runs/49707691974)
-passed on the merge.
+across 70 axum requests were expected.
 
-No additional release blocker was identified in the reviewed fixes.
-To meet the [review criteria](hardening-0.6.md#5-triage-verify-and-decide),
-the release maintainer still needs to run [Full checks](https://github.com/KouYuume/roxum/actions/workflows/full-checks.yml)
-on the candidate and record the commit and x64musl result. Recheck any
-subsequent code changes before signing off.
+[Full checks](https://github.com/KouYuume/roxum/actions/runs/49719098153)
+passed both the macOS and Linux jobs on `7cee838`.
+[Fast CI](https://github.com/KouYuume/roxum/actions/runs/49707691605) and
+[dependency checks](https://github.com/KouYuume/roxum/actions/runs/49707691974)
+also passed on this commit.
+
+The reviewed fixes and verification results meet the
+[non-performance review criteria](hardening-0.6.md#5-triage-verify-and-decide)
+for `7cee838`. No release blocker remains in the reviewed scope.
+Recheck subsequent code changes before applying this conclusion to another candidate.
