@@ -19,9 +19,9 @@ import Reply
 ## `content-type` is not an image (but SVG), gRPC, or server-sent events
 ## (the same as tower-http's `CompressionLayer`). Such a response gets
 ## `vary: accept-encoding` whether or not this client gets it compressed.
-## HTTP/1 also compresses streams and files as they are sent. HTTP/2
-## sends these bodies without dynamic gzip and returns 406 if the client
-## excludes identity for a response eligible for dynamic compression.
+## HTTP/1 can also gzip streams and files without a Range request.
+## When an eligible response cannot use gzip and the client excludes
+## identity, the layer returns 406 before sending the body.
 ## The host compresses off the request threads.
 ##
 ## Do not compress responses that put a secret and text from the request
@@ -99,16 +99,11 @@ Compression := [].{
 				if !Compression.eligible(response.status, response.headers, List.len(bytes), options.above_bytes) {
 					response
 				} else {
-					varied = ContentCoding.vary_on_accept_encoding(response.headers)
-					compressed = if accepts_gzip(request) {
-						HostCompress.gzip!(bytes)
-					} else {
-						[]
-					}
-					if List.is_empty(compressed) {
-						{ ..response, headers: varied }
-					} else {
-						{ ..response, headers: with_header(varied, "content-encoding", "gzip"), body: Http.ResponseBody.Bytes(compressed) }
+					accepted = ContentCoding.field_value(request.headers)
+					match choose_coding(accepted, Bool.True) {
+						NotAcceptable => Compression.not_acceptable(response)
+						Identity => { ..response, headers: ContentCoding.vary_on_accept_encoding(response.headers) }
+						Gzip => encoded_response(response, accepted, HostCompress.gzip!(bytes))
 					}
 				}
 			Http.ResponseBody.Empty => response
@@ -127,22 +122,30 @@ Compression := [].{
 		if !can_compress {
 			return Ok({ headers: response.headers, gzip: Bool.False })
 		}
-		varied = ContentCoding.vary_on_accept_encoding(response.headers)
-		accepted = ContentCoding.field_value(request.headers)
-		if request.version == Http.Version.Http20 {
-			if !ContentCoding.accepts(accepted, "identity") {
-				return Err(NotAcceptable)
-			}
-		} else if ContentCoding.accepts(accepted, "gzip") {
-			return Ok({ headers: with_header(varied, "content-encoding", "gzip"), gzip: Bool.True })
+		# A known length here denotes a file. Even an ignored Range field
+		# disables dynamic gzip, so negotiate identity before revalidation.
+		range_requested = match length {
+			Ok(_) => List.any(request.headers, |header| Http.HeaderName.inner(header.name) == "range")
+			Err(Unknown) => Bool.False
 		}
-		Ok({ headers: varied, gzip: Bool.False })
+		can_gzip = request.version != Http.Version.Http20 and !range_requested
+		accepted = ContentCoding.field_value(request.headers)
+		coding = choose_coding(accepted, can_gzip)
+		if coding == NotAcceptable {
+			return Err(NotAcceptable)
+		}
+		varied = ContentCoding.vary_on_accept_encoding(response.headers)
+		if coding == Gzip {
+			Ok({ headers: with_header(varied, "content-encoding", "gzip"), gzip: Bool.True })
+		} else {
+			Ok({ headers: varied, gzip: Bool.False })
+		}
 	}
 
 	## A failed negotiation retains application headers but no file metadata.
 	not_acceptable : Http.Response -> Http.Response
 	not_acceptable = |response|
-		{ ..response, status: 406, headers: ContentCoding.vary_on_accept_encoding(response.headers), body: Http.ResponseBody.Empty }
+		{ ..response, status: 406, headers: ContentCoding.vary_on_accept_encoding(response.headers), trailers: [], body: Http.ResponseBody.Empty }
 
 	## Whether a response of this status, headers, and body length may be
 	## compressed.
@@ -165,8 +168,29 @@ Compression := [].{
 		}
 }
 
-accepts_gzip : Http.Request -> Bool
-accepts_gzip = |request| ContentCoding.accepts(ContentCoding.field_value(request.headers), "gzip")
+choose_coding : Str, Bool -> [Gzip, Identity, NotAcceptable]
+choose_coding = |accepted, can_gzip|
+	if can_gzip and ContentCoding.accepts(accepted, "gzip") {
+		Gzip
+	} else if ContentCoding.accepts(accepted, "identity") {
+		Identity
+	} else {
+		NotAcceptable
+	}
+
+# The host signals compression failure with an empty list.
+encoded_response : Http.Response, Str, List(U8) -> Http.Response
+encoded_response = |response, accepted, compressed| {
+	if List.is_empty(compressed) and !ContentCoding.accepts(accepted, "identity") {
+		return Compression.not_acceptable(response)
+	}
+	varied = ContentCoding.vary_on_accept_encoding(response.headers)
+	if List.is_empty(compressed) {
+		{ ..response, headers: varied }
+	} else {
+		{ ..response, headers: with_header(varied, "content-encoding", "gzip"), body: Http.ResponseBody.Bytes(compressed) }
+	}
+}
 
 has_header : List(Http.ResponseHeader), Str -> Bool
 has_header = |headers, name| List.any(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals(name))
@@ -240,4 +264,17 @@ expect {
 			)
 		},
 	)
+}
+
+# A failed compressor may fall back only to an acceptable representation.
+expect {
+	response = Http.Response.{ status: 200, headers: [], body: Http.ResponseBody.Bytes([1]), trailers: [Http.ResponseHeader.{ name: Http.HeaderName.("x-end"), value: "ok" }] }
+	fallback = encoded_response(response, "gzip", [])
+	refused = encoded_response(response, "gzip, identity;q=0", [])
+	match (fallback.body, refused.body) {
+		(Http.ResponseBody.Bytes([1]), Http.ResponseBody.Empty) =>
+			fallback.status == 200 and fallback.trailers == response.trailers
+				and refused.status == 406 and List.is_empty(refused.trailers)
+		_ => Bool.False
+	}
 }

@@ -80,7 +80,8 @@ A client that accepts Brotli then gets `app.js.br` with `content-encoding: br`, 
 response from such a root has `vary: accept-encoding`. Brotli is only served this way: roxum does not compress with
 it at run time.
 
-If no acceptable precompressed file is available, the server falls back to the original. If it has disappeared
+If no acceptable precompressed file is available, the server falls back to the original.
+When enabled, [dynamic compression](#compressing-responses) then negotiates that file. If it has disappeared
 or become a directory before it can be reopened, the server returns 404. Other reopen failures return 500.
 
 Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
@@ -104,11 +105,21 @@ has no `content-encoding` yet, and it is not an image (but SVG), gRPC, or server
 `CompressionLayer` does. Each such response gets `vary: accept-encoding`, whether or not this client accepts gzip; a
 body at or under `above_bytes` is sent as it is, without `vary`. The host compresses off the request threads.
 
-Both protocols compress eligible in-memory bodies when the client accepts gzip. Only HTTP/1 applies dynamic
-gzip to streams and files. On HTTP/2, the layer sends these eligible bodies uncompressed. If the client rules
-out uncompressed output (for example, `Accept-Encoding: gzip, identity;q=0`), the layer returns 406 before
-evaluating file validators or ranges. A 206 response carries the same `Vary: Accept-Encoding` as the
-corresponding 200 response on HTTP/2. [Precompressed files](#precompressed-files) remain available on both protocols.
+For eligible responses, `Compression.layer` uses gzip when available and accepted. Otherwise it sends the
+body uncompressed if the client allows identity. If neither option is acceptable, the layer returns an empty
+406 with `Vary: Accept-Encoding`. For example, `br, identity;q=0` rules out both options, as does `*;q=0`.
+Responses outside the layer's eligibility rules keep their existing behavior.
+
+| Eligible response | HTTP/1 | HTTP/2 |
+|---|---|---|
+| In-memory body | gzip or identity | gzip or identity |
+| Stream or file without a range | gzip or identity | identity only |
+| File with any `Range` field, even if ignored | identity only | identity only |
+
+The layer negotiates before invoking a stream writer or evaluating file validators and ranges. For eligible files,
+206, 304, 406 and 416 responses carry the same `Vary: Accept-Encoding` as the corresponding 200 response.
+The 406 and 416 responses omit both file validators and preserve unrelated application headers. An accepted
+[precompressed file](#precompressed-files) remains available on both protocols.
 
 - On HTTP/1, the host compresses each `Reply.stream` write separately and sends it immediately. The
   keep-alive bytes are compressed with it, and a body that ends on a drain still ends its gzip stream

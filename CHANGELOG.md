@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.layer` returns an empty 406 on either protocol when an eligible response cannot use gzip and the client rejects identity. HTTP/1 file requests with a `Range` field now negotiate identity before revalidation and range handling, and eligible 200, 206, 304 and 416 responses include `Vary: Accept-Encoding`.
 - Multipart readers reject malformed request Content-Type parameters with 415. Malformed part parameters and unexpected bytes on the closing boundary line return 400 for both buffered and streaming uploads. Streaming uploads now call `abort!` when the parser detects an incomplete closing delimiter at the end of the body.
 - `Compression.decompress!` returns `DecompressFailed` for zero-byte Zstandard input. `Compression.decompress_requests` returns 400 for such requests. A valid frame that decodes to an empty body still succeeds.
 - File selection and `Compression.layer` now preserve existing `Vary` fields and skip adding `Accept-Encoding` when it is already listed. This prevents duplicate entries when a precompressed file is unavailable.
