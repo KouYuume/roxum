@@ -149,9 +149,17 @@ upload = Handler.streaming(Multipart.streaming(Multipart.Callbacks.{
 `abort!` may be added as for `Handler.streaming`, and `limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
 fields, a field's headers, and a field's bytes. The body's own limit is `Server.Limits` or `BodyLimit.streamed`.
 
-Both readers require a closing double quote for every quoted parameter. For example, `boundary="B` in the
-request's `Content-Type` returns 415, and `name="title` or `filename="a.png` in a field's `Content-Disposition`
-returns 400. An escaped double quote is part of the value.
+Both readers require a name and value for each parameter. After a value, only spaces or tabs may precede
+the next semicolon or the end of the header. Quoted values must close, including in a part's `Content-Type`.
+For example, `boundary="B` in the request's `Content-Type` returns 415, and
+`name="title` or `filename="a.png` in a field's `Content-Disposition`
+returns 400. An escaped double quote is part of the value. Quoted values reject ASCII control bytes other than
+horizontal tabs, even after a backslash.
+
+The closing boundary may end the body directly or be followed by CRLF and an optional epilogue.
+Spaces and tabs are allowed before either ending. Other bytes on the closing line return `400`.
+If the multipart parser rejects the body after `begin!` succeeds, the streaming reader calls `abort!`
+with `Rejected`, including when the closing line is incomplete at the end of the body.
 
 Both readers allow up to 8192 header bytes per field by default. `max_header_bytes` includes the line breaks
 between headers and excludes the final `\r\n\r\n`, even when it spans multiple chunks. Exceeding the limit

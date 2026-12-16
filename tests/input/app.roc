@@ -5,6 +5,7 @@ import pf.Compression
 import pf.Extract
 import pf.Handler
 import pf.HeaderName
+import pf.Log
 import pf.MethodRouter
 import pf.Middleware
 import pf.Multipart
@@ -213,7 +214,16 @@ uploads = Multipart.Callbacks.{
 	begin!: |_model, _head| Ok({ done: "", name: "", bytes: 0 }),
 	field!: |state, head| Ok({ done: closed(state), name: head.name, bytes: 0 }),
 	chunk!: |state, bytes| Ok({ ..state, bytes: state.bytes + List.len(bytes) }),
-	done!: |_model, state| Ok(Reply.text(closed(state))),
+	done!: |_model, state| {
+		Log.info!("multipart-test-done")
+		Ok(Reply.text(closed(state)))
+	},
+	abort!: |state, reason| {
+		match reason {
+			Handler.StreamEnd.Rejected => Log.info!("multipart-test-rejected ${state.bytes.to_str()}")
+			_ => Log.info!("multipart-test-unexpected")
+		}
+	},
 }
 
 closed = |state| if Str.is_empty(state.name) {
