@@ -35,6 +35,29 @@ FORM_BODY = (part("title", b"t") + part("icon", b"\x89\r\n", '; filename="a.png"
 
 OPEN_NAME_QUOTE = FORM_BODY.replace(b'name="title"', b'name="title')
 OPEN_FILENAME_QUOTE = FORM_BODY.replace(b'filename="a.png"', b'filename="a.png')
+REJECT_CHUNK = part("reject-chunk", b"xyz") + b"--B--\r\n"
+REJECT_FIELD = part("first", b"abc") + part("reject-field", b"x") + b"--B--\r\n"
+
+
+def split_upload(body, marker):
+    """Start the second 16 KiB pipeline chunk at marker. The extra field identifies this request in the abort log."""
+    prefix = b"\r\n" + part("split", b"x")
+    return b"p" * (16 * 1024 - len(prefix) - body.index(marker)) + prefix + body
+
+
+# Path, body, rejecting reply, and the last successful state seen by abort!.
+REJECTED_UPLOADS = [
+    # A callback rejects in the same feed as the previous success or in the next feed.
+    ("/upload", REJECT_CHUNK, b"chunk", "reject-chunk=0;"),
+    ("/upload", split_upload(REJECT_CHUNK, b"xyz"), b"chunk", "split=1;reject-chunk=0;"),
+    ("/upload", REJECT_FIELD, b"field", "first=3;"),
+    ("/upload", split_upload(REJECT_FIELD, b"reject-field"), b"field", "split=1;first=3;"),
+    ("/upload-bytes", part("buffered", b"abc") + part("reject-field", b"x") + b"--B--", b"field", "buffered=3;"),
+    # Middleware rejects before the next chunk reaches the upload, or at EOF.
+    ("/upload-checked", split_upload(part("checked", b"xyz") + b"--B--", b"xyz"), b"stage", "split=1;checked=0;"),
+    ("/upload-bytes", split_upload(part("bytes", b"xyz") + b"--B--", b"xyz"), b"stage", "split=1;bytes=0;"),
+    ("/upload-checked", part("complete", b"abc") + b"--B--", b"finish", "complete=3;"),
+]
 
 
 def fields(total):
@@ -186,6 +209,7 @@ CASES = [
     ("POST", "/upload", MULTIPART, FORM_BODY[:-4], 400, None),
     # Only finish can reject the pending CR. The callback must see the last field's state.
     ("POST", "/upload", MULTIPART, part("last", b"1234567") + b"--B--\r", 400, None),
+    *[("POST", path, MULTIPART, body, 422, reply) for path, body, reply, _ in REJECTED_UPLOADS],
     # Both readers reject malformed parameters and closing lines.
     *[
         ("POST", path, headers, body, status, None)
@@ -267,12 +291,14 @@ def main():
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
         # The byte-by-byte upload above adds one successful request outside CASES.
-        uploads = [status for _, path, _, _, status, _ in CASES if path == "/upload"]
+        uploads = [status for _, path, _, _, status, _ in CASES if path in ("/upload", "/upload-checked", "/upload-bytes")]
         if (stderr.count("multipart-test-done") != uploads.count(200) + 1
-                or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413)
-                or stderr.count("multipart-test-rejected 7\n") != 1
+                or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413) + uploads.count(422)
                 or "multipart-test-unexpected" in stderr):
             raise RuntimeError(f"unexpected multipart callbacks: {stderr!r}")
+        for state in ["last=7;"] + [state for _, _, _, state in REJECTED_UPLOADS]:
+            if stderr.count(f"multipart-test-rejected {state}\n") != 1:
+                raise RuntimeError(f"expected one multipart abort with {state!r}: {stderr!r}")
         if contract_alloc and stderr.count("roxum-contract-request-ok") != len(CASES) + 5:
             raise RuntimeError(f"allocator markers for {len(CASES) + 5} requests: {stderr!r}")
     finally:

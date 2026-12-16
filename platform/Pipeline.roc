@@ -185,7 +185,7 @@ feed_stream! = |layers, checks, sink, stream|
 				Ok(passed) =>
 					match sink.chunk!(passed.bytes) {
 						Err(reply) => {
-							sink.abort!(Handler.StreamEnd.Rejected)
+							sink.reject_chunk!()
 							{ at: List.len(layers), reply }
 						}
 						Ok(next) => feed_stream!(layers, passed.checks, next, stream)
@@ -212,7 +212,7 @@ feed_bytes! = |layers, checks, sink, bytes|
 			Ok(passed) =>
 				match sink.chunk!(passed.bytes) {
 					Err(reply) => {
-						sink.abort!(Handler.StreamEnd.Rejected)
+						sink.reject_chunk!()
 						{ at: List.len(layers), reply }
 					}
 					Ok(next) => feed_bytes!(layers, passed.checks, next, List.drop_first(bytes, List.len(part)))

@@ -71,6 +71,7 @@ routes =
 				.layer(BodyLimit.streamed(Server.BodyLimit.Bytes(8))),
 		)
 		.route("/stream-any", MethodRouter.post(count))
+		.route("/stream-bytes", MethodRouter.post(Handler.effectful(stream_bytes!)))
 		.route(
 			"/stream-reject",
 			MethodRouter.post(count)
@@ -167,13 +168,25 @@ twice! = |_model, context| {
 	Ok(Reply.text("${first}|${second}"))
 }
 
+# Dispatch the buffered request to exercise streaming from Bytes.
+stream_bytes! : Model, RouteContext({}) => Try(Reply, Reply)
+stream_bytes! = |model, context| {
+	router = Router.new.route("/stream-bytes", MethodRouter.post(count))
+	Ok(Reply.full(Router.dispatch!(router, {}, model, context.request)))
+}
+
 ## Collects the parts as they arrive, and logs why a request was aborted.
 count : Handler(Model, [], {})
 count = Handler.streaming(Handler.Streaming.{
-	begin!: |_model, _head| Ok([]),
-	chunk!: |received, bytes| Ok(List.concat(received, bytes)),
-	done!: |_model, received| Ok(Reply.text(Str.from_utf8_lossy(received))),
-	abort!: |_received, reason| {
+	begin!: |_model, head| Ok({ path: head.path, received: [] }),
+	chunk!: |state, bytes| {
+		if bytes == "!".to_utf8() {
+			return Err(Reply.status(422))
+		}
+		Ok({ ..state, received: List.concat(state.received, bytes) })
+	},
+	done!: |_model, state| Ok(Reply.text(Str.from_utf8_lossy(state.received))),
+	abort!: |state, reason| {
 		named = match reason {
 			Handler.StreamEnd.BadRequest => "BadRequest"
 			Handler.StreamEnd.TooLarge => "TooLarge"
@@ -181,6 +194,6 @@ count = Handler.streaming(Handler.Streaming.{
 			Handler.StreamEnd.Failed => "Failed"
 			Handler.StreamEnd.Rejected => "Rejected"
 		}
-		Log.info!("stage-test-abort ${named}")
+		Log.info!("stage-test-abort ${named} ${state.path}")
 	},
 })

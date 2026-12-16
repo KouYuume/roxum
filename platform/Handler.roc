@@ -122,12 +122,16 @@ Handler(model, tag, provided) := [
 		}
 
 	## The callbacks of a streaming handler; see `streaming`. `abort!` may be
-	## left out when there is nothing to clean up.
+	## left out when there is nothing to clean up. Leave `chunk_rejection` at
+	## `Abort` unless `chunk!` itself calls `abort!` before returning any
+	## rejection. `Multipart.streaming` uses `AlreadyAborted` to clean up
+	## with the latest state reached within a chunk.
 	Streaming(model, state, tag, provided) := {
 		begin! : model, RequestHead(tag, provided) => Try(state, Reply),
 		chunk! : state, List(U8) => Try(state, Reply),
 		done! : model, state => Try(Reply, Reply),
 		abort! : state, Handler.StreamEnd => {} ?? |_state, _reason| {},
+		chunk_rejection : ChunkRejection ?? Abort,
 	}
 
 	## Why a streaming request ended before `done!` ran.
@@ -138,10 +142,19 @@ Handler(model, tag, provided) := [
 		chunk! : List(U8) => Try(Handler.Sink, Reply),
 		done! : {} => Try(Reply, Reply),
 		abort! : Handler.StreamEnd => {},
+		chunk_rejection : ChunkRejection ?? Abort,
 	}.{
 		chunk! = |Handler.Sink.(callbacks), bytes| (callbacks.chunk!)(bytes)
 		done! = |Handler.Sink.(callbacks)| (callbacks.done!)({})
 		abort! = |Handler.Sink.(callbacks), reason| (callbacks.abort!)(reason)
+
+		## Only a rejection from `chunk!` can have already run cleanup.
+		## Middleware rejections still go through `abort!` directly.
+		reject_chunk! = |Handler.Sink.(callbacks)|
+			match callbacks.chunk_rejection {
+				Abort => (callbacks.abort!)(Handler.StreamEnd.Rejected)
+				AlreadyAborted => {}
+			}
 	}
 
 	## The `begin!` of a streaming handler, for the router.
@@ -163,8 +176,11 @@ Handler(model, tag, provided) := [
 		}
 }
 
+ChunkRejection : [Abort, AlreadyAborted]
+
 sink = |model, state, callbacks| Handler.Sink.(
 	{
+		chunk_rejection: callbacks.chunk_rejection,
 		chunk!: |bytes| {
 			next = (callbacks.chunk!)(state, bytes)?
 			Ok(sink(model, next, callbacks))

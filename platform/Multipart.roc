@@ -14,6 +14,8 @@ import RequestHead
 ## - `chunk!` gets the bytes of the current field in parts, cut anywhere.
 ## - `done!` runs after the closing delimiter and returns the reply.
 ## - `abort!`, which may be left out, runs as for `Handler.streaming`.
+##   It receives the last successful callback's state, even if several
+##   fields arrived in the same chunk.
 ##
 ## The Content-Type must be multipart/form-data with a boundary, or the request gets
 ## 415 before `begin!`. A malformed body gets 400 and a body past `limits` 413.
@@ -38,15 +40,22 @@ Multipart :: [].{
 					Ok({ parser: MultipartBody.new(boundary, callbacks.limits), inner })
 				}
 			},
+		chunk_rejection: AlreadyAborted,
 		chunk!: |state, bytes|
 			match MultipartBody.feed(state.parser, bytes) {
-				Err(failure) => Err(failure_reply(failure))
+				Err(failure) => reject!(callbacks.abort!, state.inner, failure_reply(failure))
 				Ok(fed) => {
 					var $inner = state.inner
 					for event in fed.events {
-						$inner = match event {
-							Field(head) => (callbacks.field!)($inner, head)?
-							Data(data) => (callbacks.chunk!)($inner, data)?
+						result = match event {
+							Field(head) => (callbacks.field!)($inner, head)
+							Data(data) => (callbacks.chunk!)($inner, data)
+						}
+						match result {
+							Ok(next) => {
+								$inner = next
+							}
+							Err(reply) => return reject!(callbacks.abort!, $inner, reply)
 						}
 					}
 					Ok({ parser: fed.parser, inner: $inner })
@@ -54,15 +63,16 @@ Multipart :: [].{
 			},
 		done!: |model, state|
 			match MultipartBody.finish(state.parser) {
-				Err(failure) => {
-					# The pipeline has entered its done callback, but the upload has not.
-					(callbacks.abort!)(state.inner, Handler.StreamEnd.Rejected)
-					Err(failure_reply(failure))
-				}
+				Err(failure) => reject!(callbacks.abort!, state.inner, failure_reply(failure))
 				Ok({}) => (callbacks.done!)(model, state.inner)
 			},
 		abort!: |state, reason| (callbacks.abort!)(state.inner, reason),
 	}
+}
+
+reject! = |abort!, inner, reply| {
+	abort!(inner, Handler.StreamEnd.Rejected)
+	Err(reply)
 }
 
 boundary_of = |headers|
