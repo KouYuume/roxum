@@ -82,7 +82,9 @@ routes =
 		.route("/profile", MethodRouter.post(Handler.typed(profile!)))
 		.route("/profile-early", MethodRouter.post(Handler.typed(profile!)).layer(Extract.require_multipart({})))
 		.route("/profile-large", MethodRouter.post(Handler.typed(profile!)).layer(BodyLimit.whole(4 * 1024 * 1024)))
-		.route("/upload", MethodRouter.post(Handler.streaming(Multipart.streaming(uploads))))
+		.route("/upload", upload)
+		.route("/upload-checked", checked_upload)
+		.route("/upload-bytes", MethodRouter.post(Handler.effectful(upload_bytes!)))
 		.layer([Middleware.Stage.BeforeBody(users)])
 		.build(Provided.{})
 
@@ -209,18 +211,52 @@ profile! = |_model, { form: Extract.Multipart.(form) }| {
 	Ok(Reply.text("${form.title}|${filename}|${kind}|${form.icon.bytes.len().to_str()}|${tags}"))
 }
 
+upload = MethodRouter.post(Handler.streaming(Multipart.streaming(uploads)))
+
+# Let the first chunk reach the upload, then reject the next chunk or EOF.
+checked_upload = upload.layer([
+	Middleware.Stage.OnChunk(
+		Middleware.ChunkCheck.new({
+			initial: Bool.False,
+			step: |seen, bytes| if seen {
+				Err(Reply.text("stage").with_status(422))
+			} else {
+				Ok({ state: Bool.True, bytes })
+			},
+			finish: |_seen| Err(Reply.text("finish").with_status(422)),
+		}),
+	),
+])
+
+# The outer handler buffers the body, so the inner router streams from Bytes.
+upload_bytes! : Model, RouteContext(Provided) => Try(Reply, Reply)
+upload_bytes! = |model, context| {
+	router = Router.new.route("/upload-bytes", checked_upload)
+	Ok(Reply.full(Router.dispatch!(router, context.provided, model, context.request)))
+}
+
 ## Reports each field and how many bytes it had, holding only a count.
 uploads = Multipart.Callbacks.{
 	begin!: |_model, _head| Ok({ done: "", name: "", bytes: 0 }),
-	field!: |state, head| Ok({ done: closed(state), name: head.name, bytes: 0 }),
-	chunk!: |state, bytes| Ok({ ..state, bytes: state.bytes + List.len(bytes) }),
+	field!: |state, head| {
+		if head.name == "reject-field" {
+			return Err(Reply.text("field").with_status(422))
+		}
+		Ok({ done: closed(state), name: head.name, bytes: 0 })
+	},
+	chunk!: |state, bytes| {
+		if state.name == "reject-chunk" {
+			return Err(Reply.text("chunk").with_status(422))
+		}
+		Ok({ ..state, bytes: state.bytes + List.len(bytes) })
+	},
 	done!: |_model, state| {
 		Log.info!("multipart-test-done")
 		Ok(Reply.text(closed(state)))
 	},
 	abort!: |state, reason| {
 		match reason {
-			Handler.StreamEnd.Rejected => Log.info!("multipart-test-rejected ${state.bytes.to_str()}")
+			Handler.StreamEnd.Rejected => Log.info!("multipart-test-rejected ${closed(state)}")
 			_ => Log.info!("multipart-test-unexpected")
 		}
 	},

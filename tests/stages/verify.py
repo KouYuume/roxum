@@ -113,10 +113,12 @@ def main():
         check(port, "/stream", b"abcdefg", 200, b"ABCDEFG")
         check(port, "/stream", b"abcdefgh", 200, b"ABCDEFGH")
         check(port, "/stream", b"abcdefghi", 413)
-        # A stage that rejects a part aborts the streaming handler.
+        # Both the stage and the handler can reject a chunk. Each aborts once.
         check(port, "/stream-reject", b"abc", 200, b"abc")
         check(port, "/stream-reject", b"abcd", 413)
-        requests += 5
+        check(port, "/stream-any", b"!", 422)
+        check(port, "/stream-bytes", b"!", 422)
+        requests += 7
 
         # A client that goes away after begin! aborts the handler. The body
         # is over the 64 KiB the loop receives itself, so the handler runs.
@@ -151,9 +153,17 @@ def main():
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
-        for reason in ("TooLarge", "Rejected", "BadRequest"):
-            if f"stage-test-abort {reason}" not in stderr:
-                raise RuntimeError(f"abort! did not run for {reason}: {stderr!r}")
+        expected_aborts = [
+            "TooLarge /stream",
+            "Rejected /stream-reject",
+            "Rejected /stream-any",
+            "Rejected /stream-bytes",
+            "BadRequest /stream-any",
+        ]
+        marker = "stage-test-abort "
+        aborts = [line.partition(marker)[2] for line in stderr.splitlines() if marker in line]
+        if sorted(aborts) != sorted(expected_aborts):
+            raise RuntimeError(f"expected one abort per rejected request: {aborts!r}, expected {expected_aborts!r}")
         if contract_alloc:
             markers = stderr.count("roxum-contract-request-ok")
             if markers != requests:

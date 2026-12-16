@@ -143,10 +143,16 @@ upload = Handler.streaming(Multipart.streaming(Multipart.Callbacks.{
 	field!: |state, head| start_field!(state, head.name),
 	chunk!: |state, bytes| write_part!(state, bytes),
 	done!: |_model, state| finish!(state),
+	abort!: |state, _reason| discard_upload!(state),
 }))
 ```
 
-`abort!` may be added as for `Handler.streaming`, and `limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
+`abort!` is optional, as for `Handler.streaming`. If `field!` or `chunk!` rejects the upload, `abort!` runs once
+with `Rejected` and the state returned by the last successful callback. For example, if `field!` opens a temporary
+file and the first `chunk!` rejects its data, `abort!` gets the state containing that file even when the field
+header and data arrived together. The handler returns the rejecting reply without calling `done!`.
+
+`limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
 fields, a field's headers, and a field's bytes. The body's own limit is `Server.Limits` or `BodyLimit.streamed`.
 
 Both readers require a name and value for each parameter. After a value, only spaces or tabs may precede
