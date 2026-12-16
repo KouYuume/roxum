@@ -5,6 +5,9 @@ import MediaSyntax
 ## Negotiating content codings. Platform code only.
 ContentCoding := [].{
 
+	status_forbids_body : U16 -> Bool
+	status_forbids_body = |status| status == 204 or status == 205 or status == 304
+
 	## File selection and dynamic compression can both vary the same response.
 	vary_on_accept_encoding : List(Http.ResponseHeader) -> List(Http.ResponseHeader)
 	vary_on_accept_encoding = |headers| {

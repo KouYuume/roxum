@@ -308,6 +308,10 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		Err(OutOfRange) => file_headers
 	}
 	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
+	# Keep the selected file's metadata without starting a writer or reading file bytes.
+	if ContentCoding.status_forbids_body(response.status) {
+		return { ..response, headers, body: Http.ResponseBody.Empty }
+	}
 	range_field = single_header_value(request, "range")
 	# Evaluate the representation before allowing a client to reuse its cached copy.
 	planned = match compression {

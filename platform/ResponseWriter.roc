@@ -32,7 +32,7 @@ ResponseWriter :: U64.{
 	## On HTTP/2, that timeout covers the whole response, and cancellation
 	## abandons the request: code after a blocked write does not resume.
 	## Empty bytes write nothing. For a `HEAD`
-	## request and for 204 and 304 responses the bytes are not sent.
+	## request and for 204, 205, and 304 responses the bytes are not sent.
 	write! : ResponseWriter, List(U8) => Try({}, [StreamClosed])
 	write! = |ResponseWriter.(token), bytes|
 		if HostStream.write!(token, bytes) {

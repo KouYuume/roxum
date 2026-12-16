@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.layer` skips negotiation for 205 Reset Content responses, so rejecting all content codings no longer changes a 205 to a 406. HTTP/1 now sends 205 file responses with zero content length even when the file is nonempty.
 - A nested `OPTIONS *` route now receives no path parameters. Mounting it under a parameterized prefix no longer causes a router crash.
 - HTTP/1.1 streams no longer send keep-alive bytes while waiting to write the terminal chunk. This also prevents uncompressed bytes from appearing after the gzip trailer.
 - `Compression.layer` returns an empty 406 on either protocol when an eligible response cannot use gzip and the client rejects identity. HTTP/1 file requests with a `Range` field now negotiate identity before revalidation and range handling, and eligible 200, 206, 304 and 416 responses include `Vary: Accept-Encoding`.

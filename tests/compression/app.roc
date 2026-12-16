@@ -16,6 +16,7 @@ import pf.Router
 import pf.IpAddr
 import pf.Server
 import pf.Sleep
+import pf.Status
 
 ## Responses with and without `Compression.layer`: bodies in memory
 ##, bodies written as they go, and files. The test prepares
@@ -54,6 +55,18 @@ init! = |{}| {
 compressed : Handler(Model, [], {}) -> MethodRouter(Model, [], {})
 compressed = |handler| MethodRouter.get(handler).layer(Compression.layer(Compression.Options.{}))
 
+no_body_stream : Status -> MethodRouter(Model, [], {})
+no_body_stream = |status| compressed(Handler.static(|{}| Reply.stream(|writer| ResponseWriter.write!(writer, "ignored".to_utf8())).with_status(status)))
+
+no_body_file : Status -> MethodRouter(Model, [], {})
+no_body_file = |status|
+	compressed(
+		Handler.stateful(
+			|model, _|
+				Ok(Reply.file(model.public, "page.html").with_status(status).with_headers([header("vary", "origin")])),
+		),
+	)
+
 routes : Router(Model, [], {})
 routes =
 	Router.new
@@ -71,6 +84,9 @@ routes =
 		)
 		.route("/plain", MethodRouter.get(Handler.static(|{}| Reply.text(json))))
 		.route("/stream", compressed(Handler.static(|{}| Reply.stream(|writer| write_parts!(writer, 1)) |> typed("text/plain"))))
+		.route("/stream/204", no_body_stream(204))
+		.route("/stream/205", no_body_stream(205))
+		.route("/stream/304", no_body_stream(304))
 		.route("/events", compressed(Handler.static(|{}| Reply.stream(|writer| write_parts!(writer, 1)) |> typed("text/event-stream"))))
 		.route("/beats", compressed(Handler.static(|{}| Reply.stream_with(beating, |writer| write_and_wait!(writer)) |> typed("text/plain"))))
 		.route(
@@ -83,6 +99,9 @@ routes =
 				])),
 			)),
 		)
+		.route("/file-204", no_body_file(204))
+		.route("/file-205", no_body_file(205))
+		.route("/file-304", no_body_file(304))
 		.route("/file/{*path}", compressed(Files.serve(|model| model.public)))
 		.route("/pre/{*path}", compressed(Files.serve(|model| model.precompressed)))
 
