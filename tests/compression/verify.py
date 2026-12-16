@@ -71,6 +71,7 @@ def check_streams(port):
     connection.close()
     if not decoder.eof or text.count(b"part ") != 3:
         raise RuntimeError(f"stream: decompressed {text!r}")
+    check("stream: bytes after gzip", decoder.unused_data, b"")
     check("stream without gzip", request(port, "/stream")[1].get("content-encoding"), None)
     status, headers, body = request(port, "/events", GZIP)
     check("SSE", (status, headers.get("content-encoding"), body.count(b"part ")), (200, None, 3))
@@ -237,18 +238,26 @@ def check_drained(server, port):
     """A compressed stream that ends on a drain ends its gzip stream, with
     the keep-alive bytes compressed in it."""
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    connection.request("GET", "/beats", headers=GZIP)
-    response = connection.getresponse()
-    check("beats: head", response.getheader("content-encoding"), "gzip")
-    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    text = b""
-    while text.count(b"beat") < 2:
-        text += decoder.decompress(response.read1(65536))
-    os.killpg(server.pid, signal.SIGTERM)
-    text += decoder.decompress(response.read())
-    connection.close()
+    try:
+        connection.request("GET", "/beats", headers=GZIP)
+        response = connection.getresponse()
+        check("beats: head", response.getheader("content-encoding"), "gzip")
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        text = b""
+        while text.count(b"beat") < 2:
+            part = response.read1(65536)
+            if not part:
+                raise RuntimeError("beats: response ended before the second keep-alive")
+            text += decoder.decompress(part)
+            if decoder.eof:
+                raise RuntimeError("beats: gzip stream ended before the drain")
+        os.killpg(server.pid, signal.SIGTERM)
+        text += decoder.decompress(response.read())
+    finally:
+        connection.close()
     if not decoder.eof or not text.startswith(b"first\n") or b"never" in text:
         raise RuntimeError(f"beats: decompressed {text!r}, ended: {decoder.eof}")
+    check("beats: bytes after gzip", decoder.unused_data, b"")
     check("beats: exit status", server.wait(timeout=10), 0)
 
 
