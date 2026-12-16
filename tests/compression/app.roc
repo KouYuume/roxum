@@ -73,6 +73,16 @@ routes =
 		.route("/stream", compressed(Handler.static(|{}| Reply.stream(|writer| write_parts!(writer, 1)) |> typed("text/plain"))))
 		.route("/events", compressed(Handler.static(|{}| Reply.stream(|writer| write_parts!(writer, 1)) |> typed("text/event-stream"))))
 		.route("/beats", compressed(Handler.static(|{}| Reply.stream_with(beating, |writer| write_and_wait!(writer)) |> typed("text/plain"))))
+		.route(
+			"/marked",
+			compressed(Handler.stateful(|model, _|
+				Ok(Reply.file(model.public, "page.html").with_headers([
+					header("ETag", "\"app\""),
+					header("Last-Modified", "Thu, 01 Jan 1970 00:00:00 GMT"),
+					header("x-test", "kept"),
+				])),
+			)),
+		)
 		.route("/file/{*path}", compressed(Files.serve(|model| model.public)))
 		.route("/pre/{*path}", compressed(Files.serve(|model| model.precompressed)))
 

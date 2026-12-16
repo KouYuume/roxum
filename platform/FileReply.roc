@@ -309,34 +309,30 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	}
 	headers = if coding == "" { validated } else { with_header(validated, "content-encoding", coding) }
 	range_field = single_header_value(request, "range")
-	# HTTP/1 skips dynamic gzip for ranges. HTTP/2 must negotiate identity
-	# before a range can select bytes from the uncompressed file.
-	dynamic = if coding == "" and (request.version == Http.Version.Http20 or range_field == Err(Missing)) {
-		compression
-	} else {
-		Err(NotCompressible)
-	}
 	# Evaluate the representation before allowing a client to reuse its cached copy.
-	planned = match dynamic {
+	planned = match compression {
 		Ok(options) =>
 			match Compression.plan(request, options, { ..response, headers }, Ok(chosen.size)) {
 				Ok(plan) => plan
-				Err(NotAcceptable) => return Compression.not_acceptable(response)
+				Err(NotAcceptable) => return Compression.not_acceptable({ ..response, headers: base_headers })
 			}
 		Err(NotCompressible) => { headers, gzip: Bool.False }
 	}
+	# A 304 keeps the validators and a 416 omits them. Both vary with the
+	# negotiated representation even though neither sends file bytes.
+	with_vary = |fields|
+		match compression {
+			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
+				ContentCoding.vary_on_accept_encoding(fields)
+			_ => fields
+		}
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
 		if_none_match: if_none_match_value(request),
 		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds, chosen.modified_nanoseconds) {
-		varied = match dynamic {
-			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
-				ContentCoding.vary_on_accept_encoding(headers)
-			_ => headers
-		}
-		return { ..response, status: 304, headers: varied, body: Http.ResponseBody.Empty }
+		return { ..response, status: 304, headers: with_vary(headers), body: Http.ResponseBody.Empty }
 	}
 	wanted = if response.status == 200 and request.method == Http.Method.GET and range_applies(request) {
 		match range_field {
@@ -350,7 +346,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		Unsatisfiable => {
 			..response,
 			status: 416,
-			headers: with_header(base_headers, "content-range", "bytes */${chosen.size.to_str()}"),
+			headers: with_header(with_vary(base_headers), "content-range", "bytes */${chosen.size.to_str()}"),
 			body: Http.ResponseBody.Empty,
 		}
 		Whole => stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)

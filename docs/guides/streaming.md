@@ -80,8 +80,9 @@ wait: the code after it never runs, and what the request held is given back. The
 
 `Reply.json_lines` is the same for [JSON Lines](responses.md#json-lines).
 
-On HTTP/2, `Compression.layer` leaves streamed output uncompressed. See
-[compression negotiation](files.md#compressing-responses) for clients that exclude identity. To attach trailers,
+Only HTTP/1 can gzip streamed output. If an eligible stream cannot use gzip and the client refuses
+identity, `Compression.layer` returns 406 before invoking the writer. See
+[compression negotiation](files.md#compressing-responses). To attach trailers,
 call `ResponseWriter.finish!(writer, trailers)` inside the callback. Invalid
 trailers can be corrected and retried. Successful finish closes the writer after
 terminal output is written to the socket. Returning `Err(StreamClosed)` aborts

@@ -45,6 +45,7 @@ def request(port, path, headers=None, method="GET"):
 
 
 GZIP = {"Accept-Encoding": "gzip, br"}
+STREAM_BODY = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
 
 
 def check_streams(port):
@@ -85,9 +86,57 @@ def check_variant_fallback(port, request, page, dynamic_gzip):
         check("fallback body", gzip.decompress(body) if encoding else body, page)
 
 
+def check_negotiation(port, send, page_size):
+    # Both outcomes depend on Accept-Encoding. Neither describes the original file.
+    for accept, expected in (("*;q=0", 406), ("identity", 416)):
+        fields = {"accept-encoding": accept, "range": f"bytes={page_size}-"}
+        status, headers, body = send(port, "/marked", fields)
+        check(f"file error headers for {accept}",
+              (status, headers.get("vary"), headers.get("etag"), headers.get("last-modified"),
+               headers.get("x-test"), headers.get("content-range"), body),
+              (expected, "accept-encoding", None, None, "kept",
+               f"bytes */{page_size}" if expected == 416 else None, b""))
+
+    for path in ("/json", "/stream", "/file/page.html", "/pre/page.html"):
+        for fields in ({"accept-encoding": "br, identity;q=0"}, {"accept-encoding": "*;q=0"},
+                       {"accept-encoding": "gzip;q=0", "Accept-Encoding": "identity;q=0"}):
+            status, headers, body = send(port, path, fields)
+            check(f"{path} has no acceptable coding for {fields}",
+                  (status, headers.get("vary"), headers.get("content-encoding"), headers.get("etag"), body),
+                  (406, "accept-encoding", None, None, b""))
+
+    for size in (31, 32, 33):
+        status, headers, body = send(port, f"/file/{size}.txt", {"accept-encoding": "*;q=0"})
+        expected = (406, "accept-encoding", b"") if size > 32 else (200, None, b"x" * size)
+        check(f"identity refusal at {size} bytes", (status, headers.get("vary"), body), expected)
+
+    for path in ("/small", "/image", "/plain"):
+        status, headers, _ = send(port, path, {"accept-encoding": "*;q=0"})
+        check(f"{path} remains outside negotiation", (status, headers.get("vary")), (200, None))
+
+    for accept, encoding in (("gzip, identity;q=0", "gzip"), ("*;q=0, identity;q=0.001", None)):
+        status, headers, body = send(port, "/large", {"accept-encoding": accept})
+        check(f"explicitly accepted coding for {accept}",
+              (status, headers.get("content-encoding"), gzip.decompress(body) if encoding else body),
+              (200, encoding, b"roxum compresses this line. " * 16))
+
+    status, headers, body = send(port, "/json", {"accept-encoding": "*;q=0"}, "HEAD")
+    check("HEAD refusal", (status, headers.get("vary"), body), (406, "accept-encoding", b""))
+
+    # An accepted sibling remains available even when dynamic gzip is unavailable.
+    status, headers, body = send(port, "/pre/packed.html", {"accept-encoding": "gzip, identity;q=0"})
+    check("precompressed gzip", (status, headers.get("content-encoding"), gzip.decompress(body)),
+          (200, "gzip", b"packed" * 16))
+
+
 def check_files(port, public):
     page = (public / "page.html").read_bytes()
+    check_negotiation(port, request, len(page))
     check_variant_fallback(port, request, page, dynamic_gzip=True)
+    for path, expected in (("/file/page.html", page), ("/stream", STREAM_BODY)):
+        status, headers, body = request(port, path, {"accept-encoding": "gzip, identity;q=0"})
+        check(f"HTTP/1 gzip-only {path}", (status, headers.get("content-encoding")), (200, "gzip"))
+        check(f"HTTP/1 gzip-only body {path}", gzip.decompress(body), expected)
     status, headers, body = request(port, "/file/page.html", GZIP)
     check("file: compressed", (status, headers.get("content-encoding"), headers.get("content-length"), headers.get("vary")),
           (200, "gzip", None, "accept-encoding"))
@@ -98,7 +147,7 @@ def check_files(port, public):
     for name, method, request_headers, validator, vary in (
         ("page.html", "GET", GZIP, "If-None-Match", "accept-encoding"),
         ("page.html", "HEAD", {}, "If-Modified-Since", "accept-encoding"),
-        ("page.html", "GET", {**GZIP, "Range": "bytes=invalid"}, "If-None-Match", None),
+        ("page.html", "GET", {**GZIP, "Range": "bytes=invalid"}, "If-None-Match", "accept-encoding"),
         ("tiny.txt", "GET", GZIP, "If-None-Match", None),
         ("photo.png", "GET", GZIP, "If-None-Match", None),
     ):
@@ -113,7 +162,15 @@ def check_files(port, public):
     status, headers, body = request(port, "/file/page.html", GZIP, "HEAD")
     check("file: HEAD", (status, headers.get("content-encoding"), body), (200, "gzip", b""))
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9"})
-    check("file: a range is not compressed", (status, headers.get("content-encoding"), body), (206, None, page[:10]))
+    check("file: a range is not compressed", (status, headers.get("content-encoding"), headers.get("vary"), body),
+          (206, None, "accept-encoding", page[:10]))
+    for extra in ({"range": "bytes=0-9"}, {"range": "bytes=invalid"}, {"range": f"bytes={len(page)}-"},
+                  {"range": "bytes=0-9", "if-none-match": headers["etag"]}):
+        refused = {"accept-encoding": "gzip, identity;q=0", **extra}
+        status, fields, body = request(port, "/file/page.html", refused)
+        check(f"HTTP/1 refuses identity before processing {extra}",
+              (status, fields.get("vary"), fields.get("etag"), fields.get("content-range"), body),
+              (406, "accept-encoding", None, None, b""))
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9", "range": "bytes=10-19"})
     check("file: repeated ranges return the uncompressed file",
           (status, headers.get("content-encoding"), headers.get("content-range"), body), (200, None, None, page))
@@ -131,8 +188,8 @@ def check_http2(executable, public):
         with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
             request_h2 = FileClient(sock).request
             page = (public / "page.html").read_bytes()
+            check_negotiation(port, request_h2, len(page))
             check_variant_fallback(port, request_h2, page, dynamic_gzip=False)
-            parts = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
 
             def check_fallback(path, expected):
                 for accept in ("gzip, identity;q=0", "gzip, *;q=0"):
@@ -146,7 +203,7 @@ def check_http2(executable, public):
                       (200, "accept-encoding", None, expected))
                 return headers
 
-            check_fallback("/stream", parts)
+            check_fallback("/stream", STREAM_BODY)
             file_headers = check_fallback("/file/page.html", page)
             check("HTTP/2 file length", file_headers.get("content-length"), str(len(page)))
             etag = file_headers["etag"]
@@ -202,10 +259,14 @@ def main(executable):
     (public.parent / "config").mkdir()
     (public.parent / "config" / "local.toml").write_text("")
     (public / "page.html").write_bytes(b"<p>a page that compresses well</p>\n" * 2000)
+    (public / "packed.html").write_bytes(b"packed" * 16)
+    (public / "packed.html.gz").write_bytes(gzip.compress(b"packed" * 16))
     # HEAD revalidates with Last-Modified, which represents whole seconds.
     os.utime(public / "page.html", (1_700_000_000, 1_700_000_000))
     (public / "photo.png").write_bytes(b"\x89PNG" + b"\x00" * 4000)
     (public / "tiny.txt").write_bytes(b"tiny")
+    for size in (31, 32, 33):
+        (public / f"{size}.txt").write_bytes(b"x" * size)
     server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                               start_new_session=True)
     try:
