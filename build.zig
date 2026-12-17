@@ -892,7 +892,6 @@ const tracking_allocator_test_module = Module{ .name = "tracking_allocator", .so
 /// file the root uses internally is not tested. So every file with tests is
 /// listed here as a root, even if another root also runs some of its tests.
 const unit_tests = [_]ZigTest{
-    .{ .root = "tests/zig/root.zig" },
     .{ .root = "platform/host/allocator/host_allocator.zig" },
     .{ .root = "tests/zig/host_allocator_test.zig", .imports = &.{"host_allocator"}, .modules = &.{host_allocator_test_module} },
     .{ .root = "platform/host/allocator/arena.zig" },
@@ -903,6 +902,7 @@ const unit_tests = [_]ZigTest{
     .{ .root = "platform/host/main.zig", .link_libc = true },
     .{ .root = "platform/host/host.zig", .link_libc = true },
     .{ .root = "platform/host/launch.zig", .link_libc = true },
+    .{ .root = "platform/host/memory_budget.zig" },
     .{ .root = "platform/host/log_text.zig", .link_libc = true },
     .{ .root = "platform/host/request_debug.zig", .link_libc = true },
     .{ .root = "platform/host/request_id.zig", .link_libc = true },
