@@ -325,14 +325,15 @@ def connections_full(executable, directory, delay):
     server.finish()
 
 
-def zero_refused(executable, directory, delay):
+def invalid_limits_refused(executable, directory, delay):
     config = pathlib.Path(directory) / "config"
-    for text, message in (("maximum_connections = 65537", "Server.Limits.maximum_connections takes 1 to 65536"),
+    for text, message in (("queue_timeout_milliseconds = 18446744073710", "at most 18446744073709 milliseconds"),
+                          ("maximum_connections = 65537", "Server.Limits.maximum_connections takes 1 to 65536"),
                           ("request_memory_bytes = 0\nmaximum_connections = 0", "Server.Limits.maximum_connections takes 1 to 65536"),
                           ("maximum_connections = 0", "Server.Limits.maximum_connections takes 1 to 65536")):
         (config / "local.toml").write_text(f"delay_port = {delay.port}\n{text}\n")
         result = subprocess.run([executable], cwd=directory, capture_output=True, text=True, timeout=30)
-        if result.returncode == 0 or message not in result.stderr:
+        if result.returncode == 0 or result.stdout.strip() or message not in result.stderr:
             raise RuntimeError(f"{text}: unexpected startup ({result.returncode}, {result.stderr!r})")
     for key in ("maximum_queued_requests", "queue_timeout_milliseconds", "maximum_requests_in_progress"):
         config = pathlib.Path(directory) / "config"
@@ -367,7 +368,7 @@ def run_cases(executable):
         busy_thread_left_alone(executable, directory, delay)
         sleeping_requests(executable, directory, delay)
         connections_full(executable, directory, delay)
-        zero_refused(executable, directory, delay)
+        invalid_limits_refused(executable, directory, delay)
     print("; ".join(f"{label} 503 after {elapsed * 1000:.0f} ms" for label, elapsed in timings))
 
 

@@ -223,7 +223,9 @@ way, and exit. Nothing restarts the server then, so run it under something that 
 Behind a proxy, set the server’s keep-alive idle timeout above the proxy’s upstream idle timeout.
 See the [keep-alive configuration](reverse-proxy.md#keep-alive).
 
-`Server.Timeouts` has five limits, in milliseconds; each must be at least 1:
+The five `Server.Timeouts` fields and `Server.Limits.queue_timeout_milliseconds` accept 1 to
+18,446,744,073,709 milliseconds inclusive. The host refuses to start if a value is zero or too large
+to represent in nanoseconds.
 
 | Field | Default | HTTP/1 enforcement |
 |---|---|---|
