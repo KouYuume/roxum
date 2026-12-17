@@ -376,6 +376,12 @@ def main(executable, certificates, contract_alloc):
                 check("no connection for bracketed IPv4", plain.counts(), 0)
                 requests += 1
 
+                # The first valid request closes its connection, leaving no origin pool.
+                check("first request with Connection: close", get(port, "/close/plain/hello"), "200 hello")
+                check("configure after the last connection closes", get(port, "/configure-late/plain/hello"),
+                      "HttpClientInvalidConfig")
+                requests += 2
+
                 # A separate listener cannot reuse the redirecting connection.
                 # Leave any attempted connection queued until the request returns.
                 for case in ("hex-port", "bracketed-host"):

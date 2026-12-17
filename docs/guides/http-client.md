@@ -170,7 +170,8 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
   HttpClient.configure!(HttpClient.Limits.{ maximum_requests_per_host: Server.Count.Fixed(512), maximum_idle_connections: Server.Count.Fixed(800) })?
   ```
 
-  `idle_timeout_milliseconds` (90 s) is the third. Called after a request was sent, it fails
+  The third limit, `idle_timeout_milliseconds`, defaults to 90 seconds. After the first request,
+  `HttpClient.configure!` returns `HttpClientInvalidConfig` even if all connections have closed.
 
 When the server closes an idle connection just as it is reused, the request may fail without an answer. The client
 then sends it again on a new connection, but only when that cannot repeat it on the server: any request of which
