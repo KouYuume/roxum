@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- HTTP/1 now skips the `Reply.stream` and `Reply.stream_with` callbacks for HEAD requests and 204, 205, and 304 responses, matching HTTP/2. Move required effects into the handler.
 - The server now rejects startup if any `Server.Timeouts` field or `Server.Limits.queue_timeout_milliseconds` exceeds 18,446,744,073,709 milliseconds, the largest whole millisecond duration that fits in a 64-bit unsigned nanosecond count.
 - The HTTP/2 request body timeout now starts when request metadata is complete. Time spent waiting for the connection lock or decoding headers no longer shortens the body timeout.
 - `Compression.layer` skips negotiation for 205 Reset Content responses, so rejecting all content codings no longer changes a 205 to a 406. HTTP/1 now sends 205 file responses with zero content length even when the file is nonempty.

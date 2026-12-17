@@ -776,8 +776,7 @@ pub const Session = struct {
             self.sendErrorFor(error_response.Kind.internal_server_error, written.version, access_log.Outcome.encode_failed);
             return false;
         };
-        // Only a body takes a place among the streams: a `HEAD` request or a
-        // 204 / 304 answers with the head alone.
+        // Only a response with a body needs a writer slot.
         if (head.transmit_body) {
             if (self.active_streams) |count| {
                 if (count.fetchAdd(1, std.builtin.AtomicOrder.monotonic) >= self.limits.maximum_streams) {
@@ -805,7 +804,9 @@ pub const Session = struct {
         defer self.guard.writing = false;
         head.send(@ptrCast(&write_context), writeIovecs) catch return self.failWritten();
         self.guard.last_write_at = net.monotonicNanoseconds() catch self.guard.last_write_at;
-        return true;
+        // A bodyless reply still goes through finishWritten for connection
+        // reuse, but must not give Roc a token to run the writer.
+        return head.transmit_body;
     }
 
     /// From the head on, the request fiber's waits watch the client

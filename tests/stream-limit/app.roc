@@ -33,20 +33,18 @@ routes =
 		.route("/", MethodRouter.get(Handler.static(|{}| Reply.bytes("ok".to_utf8(), "application/octet-stream"))))
 		.route("/long", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| write_chunks!(writer, 1024)))))
 		.route("/short", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| write_chunks!(writer, 2)))))
-		.route(
-			"/error",
-			MethodRouter.get(
-				Handler.static(
-					|{}| Reply.stream(
-						|writer| {
-							ResponseWriter.write!(writer, "partial".to_utf8())?
-							Err(StreamClosed)
-						},
-					),
-				),
-			),
-		)
+		.route("/error", MethodRouter.get(Handler.static(|{}| failing_stream)))
+		.route("/204", MethodRouter.get(Handler.static(|{}| failing_stream.with_status(204))))
+		.route("/205", MethodRouter.get(Handler.static(|{}| failing_stream.with_status(205))))
+		.route("/304", MethodRouter.get(Handler.static(|{}| failing_stream.with_status(304))))
 		.route("/sleepy", MethodRouter.get(Handler.static(|{}| sleepy)))
+
+# If the writer runs, the abort prevents reuse of the HTTP/1 connection.
+failing_stream : Reply
+failing_stream = Reply.stream(|writer| {
+	ResponseWriter.write!(writer, "partial".to_utf8())?
+	Err(StreamClosed)
+})
 
 ## Writes, then sleeps 10 s inside the body with keep-alive bytes every
 ## 200 ms: the client sees them, and a client that goes stops the
