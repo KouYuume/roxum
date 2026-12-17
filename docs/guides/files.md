@@ -108,7 +108,7 @@ body at or under `above_bytes` is sent as it is, without `vary`. The host compre
 For eligible responses, `Compression.layer` uses gzip when available and accepted. Otherwise it sends the
 body uncompressed if the client allows identity. If neither option is acceptable, the layer returns an empty
 406 with `Vary: Accept-Encoding`. For example, `br, identity;q=0` rules out both options, as does `*;q=0`.
-Responses outside the layer's eligibility rules keep their existing behavior.
+The layer skips negotiation for responses that already have status 204, 205, or 304, including streams.
 
 | Eligible response | HTTP/1 | HTTP/2 |
 |---|---|---|

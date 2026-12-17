@@ -88,6 +88,21 @@ def check_variant_fallback(port, request, page, dynamic_gzip):
 
 
 def check_negotiation(port, send, page_size):
+    # Statuses that forbid a body skip negotiation even if no coding is acceptable.
+    for code in (204, 205, 304):
+        for accept in ("gzip", "*;q=0", "gzip, identity;q=0"):
+            status, headers, body = send(port, f"/stream/{code}", {"accept-encoding": accept})
+            check(f"stream {code} with {accept}",
+                  (status, headers.get("content-encoding"), headers.get("vary"), body),
+                  (code, None, None, b""))
+
+        # The file is nonempty. Only 205 must explicitly signal zero length.
+        for accept in ("gzip", "*;q=0", "identity"):
+            status, headers, body = send(port, f"/file-{code}", {"accept-encoding": accept})
+            check(f"file {code} with {accept}",
+                  (status, headers.get("content-length"), headers.get("content-encoding"), headers.get("vary"), body),
+                  (code, "0" if code == 205 else None, None, "origin", b""))
+
     # Both outcomes depend on Accept-Encoding. Neither describes the original file.
     for accept, expected in (("*;q=0", 406), ("identity", 416)):
         fields = {"accept-encoding": accept, "range": f"bytes={page_size}-"}

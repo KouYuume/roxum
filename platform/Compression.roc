@@ -19,6 +19,7 @@ import Reply
 ## `content-type` is not an image (but SVG), gRPC, or server-sent events
 ## (the same as tower-http's `CompressionLayer`). Such a response gets
 ## `vary: accept-encoding` whether or not this client gets it compressed.
+## The layer skips negotiation for 204, 205, and 304 responses.
 ## HTTP/1 can also gzip streams and files without a Range request.
 ## When an eligible response cannot use gzip and the client excludes
 ## identity, the layer returns 406 before sending the body.
@@ -156,7 +157,7 @@ Compression := [].{
 	## whatever its length.
 	eligible_type : U16, List(Http.ResponseHeader) -> Bool
 	eligible_type = |status, headers|
-		if status == 204 or status == 304 or has_header(headers, "content-encoding") {
+		if ContentCoding.status_forbids_body(status) or has_header(headers, "content-encoding") {
 			Bool.False
 		} else {
 			media = match List.find_first(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-type")) {
@@ -218,6 +219,9 @@ request_coding = |headers|
 
 expect Compression.eligible(200, [], 33, 32)
 expect !Compression.eligible(200, [], 32, 32)
+expect !Compression.eligible_type(204, [])
+expect !Compression.eligible_type(205, [])
+expect Compression.eligible_type(206, [])
 expect !Compression.eligible(304, [], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("Content-Encoding"), value: "br" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/png" }], 1000, 32)
