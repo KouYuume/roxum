@@ -34,7 +34,8 @@ Reply := [
 	## output without a successful terminator. `write!` may wait for anything, as a
 	## handler does, and other requests go on meanwhile. The body uses chunked
 	## transfer coding on HTTP/1.1; on HTTP/1.0 it ends by closing the
-	## connection. Add headers, such as `content-type`, with `with_headers`.
+	## connection. HEAD requests and 204, 205, and 304 responses skip
+	## `write!` on both protocols. Add headers, such as `content-type`, with `with_headers`.
 	##
 	## ```roc
 	## Reply.stream(|writer| {

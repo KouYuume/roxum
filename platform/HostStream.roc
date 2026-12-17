@@ -3,8 +3,8 @@ import Http
 HostStream := [].{
 	## Sends the head of a streamed response (its status and headers; the
 	## body is ignored) and returns the stream's token, or 0 when it did not
-	## start: past `Server.Limits.maximum_streams` the host has answered 503,
-	## or the client is gone. While the body is quiet for
+	## start. This includes HEAD, 204, 205, 304, a 503 at the stream limit,
+	## or a disconnected client. While the body is quiet for
 	## `keep_alive_milliseconds` (0 for never), the host writes
 	## `keep_alive_bytes`. With `ends_on_drain`, a drain ends the body at the
 	## function's next wait. The content-length argument is the body's length,

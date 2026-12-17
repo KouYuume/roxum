@@ -50,7 +50,9 @@ contracts are in [HTTP/2 streaming](../design/http2-streaming.md).
 ## Writing a body
 
 `Reply.stream` takes the function that writes the body. The handler returns the reply; middleware still sees and
-changes its status and headers; then the platform sends the head and calls the function.
+changes its status and headers. After sending the head, the platform calls the function only when
+the response can carry a body. Both protocols skip the function for HEAD requests and for
+204, 205, and 304 responses. Put any work that must always run in the handler.
 
 ```roc
 import pf.Reply

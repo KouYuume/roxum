@@ -9,7 +9,7 @@ describes its production input, callback writer and duplex coordination.
 
 Validate the entire response head before sending any bytes. The writer callback emits chunks under the response-write deadline; a blocked write yields the request fiber. Empty writes do not emit an HTTP terminal chunk. When the callback returns `Ok({})`, HTTP/1.1 receives the terminal chunk and the connection follows its persistence policy. Returning `Err(StreamClosed)` aborts the response: the connection closes without a terminal chunk.
 
-Writer capabilities belong to the active request and callback. The host allocates a nonzero capability token when a stream starts; buffered responses do not allocate one. Token zero is invalid. Writes after closure or with an invalid token fail with `StreamClosed`. HEAD, 204, 205, and 304 responses do not transmit a body. A crash after the head has been sent closes the connection instead of sending a second status line.
+Writer capabilities belong to the active request and callback. The host allocates a nonzero capability token when a stream starts; buffered responses do not allocate one. Token zero is invalid. Writes after closure or with an invalid token fail with `StreamClosed`. HEAD, 204, 205, and 304 responses send only the head. They skip the writer callback and follow normal connection cleanup. A crash after the head has been sent closes the connection instead of sending a second status line.
 
 For streams configured with `ends_on_drain`, draining stops the handler at an eligible wait and finishes the response. A configured keep-alive payload may be written while the callback waits. Disconnect cancellation releases the fiber's heap and external resources; execution does not continue after the cancelled wait.
 

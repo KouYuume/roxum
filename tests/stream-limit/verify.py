@@ -107,6 +107,20 @@ def check_limit(executable):
             raise RuntimeError(f"no warning for the 503 answers: {log[-500:]!r}")
 
 
+def check_bodyless_reuse(port):
+    # The same writer aborts GET /error. Each bodyless response must skip it
+    # and leave the next response immediately after the first header block.
+    for method, path, status in (("HEAD", "/error", 200), ("GET", "/204", 204),
+                                 ("GET", "/205", 205), ("GET", "/304", 304)):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall((f"{method} {path} HTTP/1.1\r\nHost: x\r\n\r\n"
+                            "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").encode())
+            head, _, following = read_to_close(client).partition(b"\r\n\r\n")
+        assert head.startswith(f"HTTP/1.1 {status} ".encode()), head
+        assert following.startswith(b"HTTP/1.1 200 "), (method, path, following)
+        assert following.partition(b"\r\n\r\n")[2] == b"ok", following
+
+
 def check_callback_error(executable):
     """A callback error after headers must not publish a successful terminator."""
     with tempfile.TemporaryFile() as stderr:
@@ -118,6 +132,7 @@ def check_callback_error(executable):
             # The fixture uses Server's single-process default and one writer
             # slot. A leaked slot cannot be hidden by a second worker.
             assert len(workers) == 1
+            check_bodyless_reuse(port)
             for _ in range(3):
                 with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
                     client.sendall(b"GET /error HTTP/1.1\r\nHost: x\r\n\r\n")
