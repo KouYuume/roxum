@@ -139,6 +139,17 @@ call! = |model, context| {
 		})
 		"bad-header" => HttpClient.send!(model.client, get.add_header("X-Bad", "a\r\nInjected: 1"))
 		"raw" | "inspect-raw" => HttpClient.send!(model.raw, get)
+		"range" => HttpClient.send!(model.client, get.add_header("rAnGe", "bytes=0-1"))
+		"range-gzip" | "range-whole" => {
+			span = if call == "range-whole" {
+				"bytes=0-"
+			} else {
+				"bytes=0-1"
+			}
+			HttpClient.send!(model.client, get.add_header("Range", span).add_header("Accept-Encoding", "gzip"))
+		}
+		"secret-range" =>
+			HttpClient.send_with!(model.client, get, HttpClient.SendOptions.{ secret_headers: [{ name: "Range", prefix: "", secret: model.secret }] })
 		"own-accept" => HttpClient.send!(model.client, get.add_header("Accept-Encoding", "gzip"))
 		"secret-accept" | "raw-secret-accept" => {
 			client = if call == "raw-secret-accept" { model.raw } else { model.client }
@@ -152,10 +163,11 @@ call! = |model, context| {
 		_ => HttpClient.send!(model.client, get.with_method(Method.Unknown("BAD METHOD")))
 	}
 	text = match answer {
-		Ok(response) if call == "inspect" or call == "inspect-raw" => {
-			fields = response.headers().keep_if(|header| header.name.caseless_ascii_equals("content-encoding") or header.name.caseless_ascii_equals("content-length"))
+		Ok(response) if ["inspect", "inspect-raw", "range-gzip", "range-whole"].contains(call) => {
+			names = ["content-encoding", "content-length", "content-range"]
+			fields = response.headers().keep_if(|header| names.any(|name| header.name.caseless_ascii_equals(name)))
 			values = Str.join_with(fields.map(|header| "${header.name}=${header.value}"), "|")
-			body = if call == "inspect-raw" {
+			body = if call != "inspect" {
 				Str.join_with(response.body().map(|byte| byte.to_str()), ",")
 			} else {
 				Str.from_utf8_lossy(response.body())

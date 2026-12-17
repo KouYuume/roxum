@@ -61,13 +61,17 @@ The app names roc-lang/http by the same URL as this package, so that both use th
 - When an idle connection turns out closed by the server, the request is sent again on a new connection: any request
   of which nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. Other methods return
   `HttpClientClosed`
-- With `decompress` (on by default), the client adds `Accept-Encoding: gzip, zstd` only when neither regular nor secret
-  headers set it. It checks again after each redirect. The client decodes gzip and Zstandard in reverse order
+- With `decompress` (on by default), `Accept-Encoding` defaults to `identity` for requests with `Range` and
+  `gzip, zstd` otherwise. Regular or secret headers can override it. The client checks again after each redirect.
+- The client preserves the body and headers of 206 responses so byte offsets still match the selected representation.
+  For other responses, the client decodes gzip and Zstandard in reverse order
   across all `Content-Encoding` lines. Each step must fit `maximum_body_bytes`. Decoding removes `Content-Encoding` and `Content-Length`. If any coding is unsupported,
   the original body and headers pass through unchanged
-- A missing compressed frame returns `HttpClientInvalidResponse`. A complete frame can decode to an empty body.
+- When decoding, the client returns `HttpClientInvalidResponse` for a missing compressed frame.
+  A complete frame can decode to an empty body.
   Responses to HEAD and empty 204, 205 and 304 responses keep their original headers without decoding
-- For concatenated gzip members, the limit applies to their combined output. A truncated member or a mismatch
+- When decoding concatenated gzip members, the client applies the limit to their combined output.
+  A truncated member or a mismatch
   in the trailer CRC32 or size (ISIZE) returns `HttpClientInvalidResponse`
 
 ## Errors

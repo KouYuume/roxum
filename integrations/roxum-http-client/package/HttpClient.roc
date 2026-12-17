@@ -38,8 +38,10 @@ import pf.Tcp
 ## - When an idle connection turns out closed, the request is sent again on
 ##   a new connection: any request that left nothing, and GET, HEAD,
 ##   OPTIONS, or TRACE when no response came back
-## - With `decompress` (on by default), the client adds `Accept-Encoding: gzip, zstd`
-##   unless a regular or secret header sets it. The client decodes gzip
+## - With `decompress` (on by default), `Accept-Encoding` defaults to `identity`
+##   for requests with `Range` and `gzip, zstd` otherwise. Regular or secret
+##   headers can override it. The client preserves 206 bodies and headers
+##   so byte offsets stay valid. For other responses, the client decodes gzip
 ##   and Zstandard in reverse application order and removes
 ##   `Content-Encoding` and `Content-Length` after decoding. Each step
 ##   must fit `maximum_body_bytes`. If any coding is unsupported, the
@@ -159,8 +161,8 @@ HttpClient := [].{
 		var $hop = { url, method, headers, body: request.body(), secrets: secret_headers }
 		var $redirects = 0
 		while Bool.True {
-			hop = with_accept_encoding($hop, client.decompress)
-			message = exchange!(client, hop, started, timeout)?
+			hop = $hop
+			message = exchange!(client, with_accept_encoding(hop, client.decompress), started, timeout)?
 			location = HttpWire.header(message.headers, "location")
 			redirect = [301, 302, 303, 307, 308].contains(message.status)
 			match (redirect, location) {
@@ -185,16 +187,23 @@ Hop : {
 	secrets : List(HttpClient.SecretHeader),
 }
 
-## Recheck after redirects because a change of origin drops secret headers.
+has_header : Hop, Str -> Bool
+has_header = |hop, name|
+	HttpWire.header(hop.headers, name).is_ok() or hop.secrets.any(|header| header.name.caseless_ascii_equals(name))
+
+## Compute the default for this exchange only. A redirect can drop a secret
+## Range or Accept-Encoding header when the origin changes.
 with_accept_encoding : Hop, Bool -> Hop
 with_accept_encoding = |hop, decompress| {
-	if !decompress or HttpWire.header(hop.headers, "accept-encoding") != Err(NotFound) {
+	if !decompress or has_header(hop, "accept-encoding") {
 		return hop
 	}
-	if hop.secrets.any(|header| header.name.caseless_ascii_equals("accept-encoding")) {
-		return hop
+	encoding = if has_header(hop, "range") {
+		"identity"
+	} else {
+		"gzip, zstd"
 	}
-	{ ..hop, headers: hop.headers.append(("accept-encoding", "gzip, zstd")) }
+	{ ..hop, headers: hop.headers.append(("accept-encoding", encoding)) }
 }
 
 body_header : Str -> Bool
@@ -257,7 +266,9 @@ decode_step = |pending, started, timeout, now| {
 }
 
 decoded! = |client, method, message, started, timeout| {
-	if !client.decompress {
+	# A 206 may contain only part of a frame. Even a complete frame must
+	# stay encoded so the body matches the offsets in Content-Range.
+	if !client.decompress or message.status == 206 {
 		return Ok(message)
 	}
 	# A bodyless response can describe an encoding without carrying a frame.

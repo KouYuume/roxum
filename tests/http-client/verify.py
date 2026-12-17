@@ -211,12 +211,23 @@ class Upstream:
         elif segment == "accept":
             values = handler.headers.get_all("Accept-Encoding", [])
             # Report only known combinations, never the secret bytes.
-            accepted = {(): "None", ("gzip",): "gzip", ("gzip, zstd",): "gzip, zstd", (SECRET,): "secret"}
+            accepted = {(): "None", ("identity",): "identity", ("gzip",): "gzip", ("gzip, zstd",): "gzip, zstd", (SECRET,): "secret"}
             send(200, f"accept={accepted.get(tuple(values), 'unexpected')}".encode())
         elif segment == "accept-same":
             send(302, b"", [("Location", "/x/accept")])
         elif segment == "accept-other":
             send(302, b"", [("Location", f"http://localhost:{self.port}/x/accept")])
+        elif segment == "range":
+            span = handler.headers.get("Range")
+            accepted = handler.headers.get_all("Accept-Encoding")
+            if accepted == ["identity"] and span == "bytes=0-1":
+                send(206, b"pa", [("Content-Range", "bytes 0-1/6")])
+            elif accepted == ["gzip"] and span in ("bytes=0-1", "bytes=0-"):
+                data = RANGE_GZIP[:2] if span == "bytes=0-1" else RANGE_GZIP
+                send(206, data, [("Content-Encoding", "gzip"),
+                                 ("Content-Range", f"bytes 0-{len(data)-1}/{len(RANGE_GZIP)}")])
+            else:
+                send(400, b"unexpected range request")
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
         elif segment in MISSING_FRAMES:
@@ -289,6 +300,7 @@ class Upstream:
 # "zstd hello" compressed by `zstd` (Python has no Zstandard here).
 ZSTD_HELLO = bytes.fromhex("28b52ffd04585100007a7374642068656c6c6f05dcba63")
 ZSTD_EMPTY = bytes.fromhex("28b52ffd2000010000")
+RANGE_GZIP = gzip.compress(b"packed", mtime=0)
 STACKED_HELLO = gzip.compress(ZSTD_HELLO, mtime=0)
 MISSING_FRAMES = {
     "missing-gzip": "gzip",
@@ -412,6 +424,12 @@ def main(executable, certificates, contract_alloc):
                     ("/raw/plain/accept", "200 accept=None"),
                     ("/raw-secret-accept/plain/accept", "200 accept=secret"),
                     ("/raw-secret-accept/plain/accept-other", "200 accept=None"),
+                    # Recompute the default when a redirect drops a secret Range header.
+                    ("/range/plain/range", "206 pa"),
+                    ("/secret-range/plain/accept-same", "200 accept=identity"),
+                    ("/secret-range/plain/accept-other", "200 accept=gzip, zstd"),
+                    # A server can ignore Range and return a complete encoded response.
+                    ("/range/plain/gzip-body", "200 compressed hello"),
                     ("/get/plain/gzip-body", "200 compressed hello"),
                     # A missing outer frame and a truncated frame both fail. A complete frame can decode to zero bytes.
                     ("/get/plain/missing-gzip", "HttpClientInvalidResponse"),
@@ -515,6 +533,13 @@ def main(executable, certificates, contract_alloc):
                 raw = get(port, "/raw/plain/gzip-body")
                 if not raw.endswith(" (gzip)") or "compressed hello" in raw:
                     raise RuntimeError(f"a client that does not decompress got {raw!r}")
+                # Neither a fragment nor a complete frame may change the offsets in a 206.
+                for call, data in (("range-gzip", RANGE_GZIP[:2]), ("range-whole", RANGE_GZIP)):
+                    expected = ",".join(map(str, data))
+                    check(call, get(port, f"/{call}/plain/range"),
+                          f"206 {expected} [Content-Encoding=gzip|Content-Range=bytes 0-{len(data)-1}/{len(RANGE_GZIP)}"
+                          f"|Content-Length={len(data)}]")
+                    requests += 1
                 wire_bytes = ",".join(map(str, STACKED_HELLO))
                 check("raw stacked response", get(port, "/inspect-raw/plain/stack-lines"),
                       f"200 {wire_bytes} [Content-Encoding=Zstd|content-encoding=gzip|Content-Length={len(STACKED_HELLO)}]")

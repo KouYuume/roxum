@@ -81,7 +81,7 @@ if response.status() == 200 {
 - Header names must be tokens. Values may contain horizontal tabs but no other control characters
   (including CR, LF, and DEL). The client reserves `Host`, `Content-Length`, and `Transfer-Encoding`
   and rejects requests that set them
-- Compressed responses come back decompressed; see [Compressed responses](#compressed-responses)
+- The client skips automatic decoding for 206 responses. See [Compressed responses](#compressed-responses).
 
 For HTTPS responses whose body ends at connection closure, the client requires
 a TLS `close_notify` alert. A premature disconnect returns `HttpClientClosed`.
@@ -90,24 +90,31 @@ A response is already complete once the client receives the declared
 
 ## Compressed responses
 
-With `decompress` on (the default), the client adds `Accept-Encoding: gzip, zstd` unless you set it in a regular or secret header.
-If a redirect changes the origin, the client drops secret headers and adds the default only if no regular
-`Accept-Encoding` remains.
-Either way, the client reads all `Content-Encoding` lines as one ordered list. For example,
+With `decompress` on (the default), the client sets `Accept-Encoding` to `identity` for requests
+with `Range` and to `gzip, zstd` otherwise. An explicit `Accept-Encoding` takes precedence.
+The client checks regular and secret headers on each redirect after dropping secrets on a change of origin.
+
+For example, `Range: bytes=0-1` requests the first two uncompressed bytes by default.
+If you also set `Accept-Encoding: gzip`, the range can refer to the compressed bytes instead.
+The client returns a 206 response without decoding, even when the range covers the entire file.
+This keeps the body consistent with `Content-Range`, `Content-Encoding`, and `Content-Length`.
+
+For other responses, including a 200 when the server ignores the range, the client reads all
+`Content-Encoding` lines as one ordered list. For example,
 `Content-Encoding: zstd, gzip` means the client removes gzip first and then Zstandard.
 After decoding it removes `Content-Encoding` and `Content-Length`. If any coding is unsupported, such as
 `br`, the client returns the original body and headers without decoding any layer.
 
 `maximum_body_bytes` applies to the received body and to the output of each decoding step. Exceeding it
-returns `HttpClientBodyTooLarge`. An invalid compressed body returns `HttpClientInvalidResponse`.
-Each supported decoding step requires a compressed frame, including the first. A zero-byte gzip or
-Zstandard payload is invalid, but a complete frame can decode to an empty body. Responses to HEAD
+returns `HttpClientBodyTooLarge`. The client checks compressed frames only when decoding a response.
+Each decoding step requires a valid frame. Missing or invalid frames return `HttpClientInvalidResponse`,
+but a complete frame can decode to an empty body. Responses to HEAD
 and empty 204, 205 and 304 responses keep their original headers without decoding.
 The host decompresses off the request threads. The client checks the deadline before each step and before
 returning the decoded body. A step already in progress can finish after the deadline. With
 `decompress: Bool.False`, nothing is added or decompressed.
 
-For a gzip response made of several concatenated members, the client joins their decompressed bytes in order.
+When decoding concatenated gzip members, the client joins their decompressed bytes in order.
 The size limit applies to the combined result. If any member is truncated or its trailer CRC32 or size (ISIZE) is wrong,
 the client returns `HttpClientInvalidResponse` without a partial body.
 
