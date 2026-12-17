@@ -122,8 +122,15 @@ Path.url(article, { id: id })   # Ok("/articles/42"), for an id of 42
 
 The record's fields hold a `Str`, an integer, a `Dec`, or a `Bool`. Write the name out for a single field: in Roc, `{ id }`
 is a block whose value is `id`, not a record, and `Path.url` answers `Err(UnknownParam(""))`. A name is not checked against the pattern at compile
-time; `Path.url` returns `Err(MissingParam(name))`, `Err(UnknownParam(name))`, or `Err(InvalidValue(name))` for an empty value,
-`.`, or `..`.
+time. `Path.url` returns `Err(MissingParam(name))` or `Err(UnknownParam(name))` for a missing or extra field.
+
+`Path.new` checks slash-prefixed patterns using the [routing rules](routing.md). Parameter names must be
+unique and a catch-all must come last. For links, `Path.new` also rejects consecutive slashes anywhere
+in the pattern because the HTTP host rejects those paths. A single trailing slash is valid.
+
+Both kinds of parameter reject empty values, NUL, leading or
+repeated slashes, and `.` or `..` segments with `Err(InvalidValue(name))`. A single trailing slash is valid.
+For example, `a/b/` becomes `a%2Fb%2F` in `{id}` and stays `a/b/` in `{*rest}` whereas `a//b` fails in both.
 
 ## Cookies
 
