@@ -6,6 +6,12 @@ During development, `artifact.kind` is `local`, `location` names the repository 
 
 Each integration entry records its version, package root, supported `platform_versions`, validated platform digest, one or more positive E2E applications, verification script, compatibility digest, and maximum expanded package size. The compatibility digest includes package and E2E inputs.
 
+List dependencies outside the integration package and application files in
+`compatibility_files`. For example, the HTTP client tests embed a TOML file and
+generate TLS certificates with a shell script. The gRPC tests use the Protobuf
+generator and wire package. These inputs affect the digest but do not count
+toward the integration package size.
+
 Set `max_unpacked_bytes` to a positive integer. Both the manifest checker
 and release packager accept a package whose expanded size equals the limit.
 Each integration name must be unique. Two entries cannot use the same package root file, even through different paths.

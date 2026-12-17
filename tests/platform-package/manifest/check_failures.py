@@ -171,6 +171,24 @@ def main():
         lambda data: data["integrations"][0].update(compatibility_sha256="0" * 64),
         "compatibility lock is stale",
     )
+    # Dropping any external input must invalidate the recorded E2E digest.
+    for name, paths in {
+        "roxum-http-client": ["tests/http-client/config/base.toml", "tests/http-client/variant.sh"],
+        "roxum-grpc": [
+            "tools/protoc-gen-roc/protoc-gen-roc",
+            "libraries/roc-protobuf/package/main.roc",
+            "libraries/roc-protobuf/package/ProtobufScalar.roc",
+            "libraries/roc-protobuf/package/ProtobufWire.roc",
+        ],
+    }.items():
+        for path in paths:
+            manifest = copy.deepcopy(BASE)
+            entry = next(item for item in manifest["integrations"] if item["name"] == name)
+            entry["compatibility_files"] = [file for file in entry["compatibility_files"] if file != path]
+            expect_invalid(
+                f"{name} without {path}", manifest,
+                f"compatibility lock is stale: {name}", refresh=False,
+            )
     expect_failure(
         "application platform mismatch",
         lambda data: data["integrations"][0].update(
