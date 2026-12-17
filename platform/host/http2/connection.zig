@@ -404,7 +404,7 @@ pub const Connection = struct {
             return;
         };
         if (self.streams.leases.find(id)) |ticket| {
-            self.body_deadlines[ticket.slot] = self.now +| self.body_timeout;
+            self.body_deadlines[ticket.slot] = completed_at +| self.body_timeout;
             // Rejected input has no completed metadata and is already queued for reset.
             if (self.streams.leases.headersElapsed(ticket, completed_at) == null) return;
             if (self.execution_limit) |duration| {
@@ -610,22 +610,26 @@ test "input and response deadlines remain independent after metadata dispatch" {
         const work = connection.streams.nextMetadata().?.execute;
         defer _ = connection.streams.finish(work.ticket);
         const slot = work.ticket.slot;
-        connection.deadlines[slot] = 200;
+        const body_deadline = work.headers_at + connection.body_timeout;
+        const write_deadline = work.headers_at + 100;
+        connection.deadlines[slot] = write_deadline;
         connection.writing[slot] = true;
-        try std.testing.expectEqual(@as(u64, 110), connection.body_deadlines[slot]);
+        try std.testing.expectEqual(body_deadline, connection.body_deadlines[slot]);
         if (end_input) {
             try connection.owner.engine.receive("\x00\x00\x00\x00\x01\x00\x00\x00\x01");
             try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[slot]);
         }
-        connection.expire(109);
+        connection.expire(body_deadline - 1);
         try connection.owner.engine.checkDispatchable(work.id);
-        connection.expire(110);
-        connection.expire(111);
-        try std.testing.expectEqual(@as(u64, 200), connection.deadlines[slot]);
-        if (end_input) {
-            try connection.owner.engine.checkDispatchable(work.id);
-        } else {
-            try std.testing.expectError(error.Closed, connection.owner.engine.checkDispatchable(work.id));
+        for ([_]u64{ body_deadline, body_deadline + 1 }) |now| {
+            connection.expire(now);
+            try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[slot]);
+            try std.testing.expectEqual(write_deadline, connection.deadlines[slot]);
+            if (end_input) {
+                try connection.owner.engine.checkDispatchable(work.id);
+            } else {
+                try std.testing.expectError(error.Closed, connection.owner.engine.checkDispatchable(work.id));
+            }
         }
     }
 }
@@ -650,20 +654,21 @@ test "timeout reset allocation failure schedules connection termination" {
             "\x00\x00\x0e\x01\x04\x00\x00\x00\x01\x83\x86\x84\x01\x09localhost");
         const work = connection.streams.nextMetadata().?.execute;
         defer _ = connection.streams.finish(work.ticket);
+        const deadline = work.headers_at + 10;
         if (!body_timeout) {
             connection.body_deadlines[work.ticket.slot] = 0;
-            connection.deadlines[work.ticket.slot] = 110;
+            connection.deadlines[work.ticket.slot] = deadline;
         }
         connection.owner.engine.memory.limit = connection.owner.engine.memory.used;
         connection.owner.runnable = false;
-        connection.expire(109);
+        connection.expire(deadline - 1);
         try std.testing.expect(!connection.failed);
-        connection.expire(110);
+        connection.expire(deadline);
         try std.testing.expect(connection.failed);
         try std.testing.expect(connection.owner.runnable);
         try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[work.ticket.slot]);
         try std.testing.expectEqual(@as(u64, 0), connection.deadlines[work.ticket.slot]);
-        connection.expire(111);
+        connection.expire(deadline + 1);
         try std.testing.expect(connection.failed);
     }
 }
@@ -691,7 +696,9 @@ test "early response write deadline ends only after the final output byte" {
             const work = connection.streams.nextMetadata().?.execute;
             const slot = work.ticket.slot;
             try connection.owner.engine.respondWithTrailers(work.id, 403, &.{}, if (form == Form.empty) "" else "denied", if (form == Form.trailers) &.{.{ .name = "x-result", .value = "done" }} else &.{});
-            connection.deadlines[slot] = 110;
+            const write_deadline = work.headers_at + 10;
+            const body_deadline = work.headers_at + connection.body_timeout;
+            connection.deadlines[slot] = write_deadline;
             connection.writing[slot] = true;
             try std.testing.expect(connection.streams.finish(work.ticket));
             // One unsent byte still needs a write deadline, even after the
@@ -699,31 +706,31 @@ test "early response write deadline ends only after the final output byte" {
             while (true) {
                 const bytes = try connection.owner.engine.output();
                 try std.testing.expect(bytes.len > 0);
-                try std.testing.expectEqual(@as(u64, 110), connection.deadlines[slot]);
+                try std.testing.expectEqual(write_deadline, connection.deadlines[slot]);
                 if (connection.owner.engine.pending_response_end != null) {
                     try connection.owner.engine.consumeOutput(bytes.len - 1);
                     break;
                 }
                 try connection.owner.engine.consumeOutput(bytes.len);
             }
-            connection.expire(109);
-            try std.testing.expectEqual(@as(u64, 110), connection.deadlines[slot]);
+            connection.expire(write_deadline - 1);
+            try std.testing.expectEqual(write_deadline, connection.deadlines[slot]);
             try std.testing.expect(connection.writing[slot]);
             if (finish_output) {
                 try connection.owner.engine.consumeOutput(1);
                 try std.testing.expectEqual(@as(u64, 0), connection.deadlines[slot]);
                 try std.testing.expect(!connection.writing[slot]);
             }
-            connection.expire(110);
-            connection.expire(111);
-            try std.testing.expectEqual(@as(u64, 200), connection.body_deadlines[slot]);
+            connection.expire(write_deadline);
+            connection.expire(write_deadline + 1);
+            try std.testing.expectEqual(body_deadline, connection.body_deadlines[slot]);
             try std.testing.expect(!connection.failed);
             try std.testing.expectError(if (finish_output) error.InvalidState else error.Closed, connection.owner.engine.checkDispatchable(work.id));
             if (finish_output) {
-                connection.expire(199);
+                connection.expire(body_deadline - 1);
                 try std.testing.expectError(error.InvalidState, connection.owner.engine.checkDispatchable(work.id));
-                connection.expire(200);
-                connection.expire(201);
+                connection.expire(body_deadline);
+                connection.expire(body_deadline + 1);
                 try std.testing.expectError(error.Closed, connection.owner.engine.checkDispatchable(work.id));
                 try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[slot]);
             }
