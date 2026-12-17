@@ -174,11 +174,13 @@
       "platform_versions": "^0.5",
       "requires_platform_sha256": "f4b1d7667b5e511336837a7182c88cde138d3deb2aa55d5e60896113efc92727",
       "compatibility_files": [
+        "tests/http-client/config/base.toml",
         "tests/http-client/run.sh",
+        "tests/http-client/variant.sh",
         "tests/http-client/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "c1d042864a91c491d75ac265b2a3efee3875cc6782e78b8cd9a0577f70ec07f2",
+      "compatibility_sha256": "7e2e8fd9a5898adcf2ac2d5dcab16189e7261a88a22b4ed725e9d21dfe6f4e28",
       "max_unpacked_bytes": 131072
     },
     {
@@ -246,6 +248,9 @@
       "platform_versions": "^0.5",
       "requires_platform_sha256": "f4b1d7667b5e511336837a7182c88cde138d3deb2aa55d5e60896113efc92727",
       "compatibility_files": [
+        "libraries/roc-protobuf/package/main.roc",
+        "libraries/roc-protobuf/package/ProtobufScalar.roc",
+        "libraries/roc-protobuf/package/ProtobufWire.roc",
         "tests/grpc-wire/checks.sh",
         "tests/grpc-wire/verify.py",
         "tests/grpc-probe/requirements.txt",
@@ -260,6 +265,7 @@
         "tests/grpc-unary/regenerate.py",
         "tests/grpc-unary/test_generator.py",
         "tests/grpc-unary/service.proto",
+        "tools/protoc-gen-roc/protoc-gen-roc",
         "tools/protoc-gen-roc/requirements.txt",
         "tests/grpc-unary/generated/GreeterService.roc",
         "tests/grpc-unary/generated/Greeting.roc",
@@ -301,7 +307,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "abdf70f8bbfd382e2577267b51330d384ae94670da6111969394b09de63bd84b",
+      "compatibility_sha256": "a5309c3afa56eb3813fa955b6facdb7da9d89adb0562ce7ccd039c562a34d2bf",
       "max_unpacked_bytes": 65536
     }
   ]

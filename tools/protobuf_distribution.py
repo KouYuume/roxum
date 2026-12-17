@@ -22,7 +22,8 @@ TOOL = Path('tools/protoc-gen-roc')
 
 def compatibility(root=ROOT):
     value = json.loads((root / MANIFEST).read_text())
-    if value.get('schema_version') != 1:
+    schema_version = value.get('schema_version') if isinstance(value, dict) else None
+    if type(schema_version) is not int or schema_version != 1:
         raise ValueError('unsupported Protobuf compatibility schema')
     if not re.fullmatch(r'\d+\.\d+\.\d+', value['version']):
         raise ValueError('invalid Protobuf version')

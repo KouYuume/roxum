@@ -25,7 +25,17 @@ class Compatibility(unittest.TestCase):
             manifest = root / distribution.MANIFEST
             manifest.parent.mkdir(parents=True)
             (root / '.roc-revision').write_text(original['roc_revision'])
-            for field, value in [('schema_version', 2), ('version', 'invalid'),
+            # Only the integer 1 is supported, even when other JSON values compare equal.
+            schema_error = 'unsupported Protobuf compatibility schema'
+            for version in (0, 2, True, 1.0, '1', None):
+                manifest.write_text(json.dumps({**original, 'schema_version': version}))
+                with self.subTest(version=version), self.assertRaisesRegex(ValueError, schema_error):
+                    distribution.compatibility(root)
+            for document in ({}, []):
+                manifest.write_text(json.dumps(document))
+                with self.subTest(document=document), self.assertRaisesRegex(ValueError, schema_error):
+                    distribution.compatibility(root)
+            for field, value in [('version', 'invalid'),
                                  ('generator_version', '0.2.0'), ('roc_revision', 'old'), ('roc_release', ''),
                                  ('schema_subset', 'proto2'), ('max_unpacked_bytes', 0),
                                  ('max_unpacked_bytes', -1), ('max_unpacked_bytes', True)]:
