@@ -1612,10 +1612,7 @@ fn applyLimits(base: connection.Limits, limits: bridge.ListenLimits, threads: us
         diagnostics.startupFailed("Server.Limits.maximum_connections takes 1 to 65536 for each thread");
         return error.StartupFailed;
     }
-    if (limits.queue_timeout_milliseconds == 0) {
-        diagnostics.startupFailed("Server.Limits.queue_timeout_milliseconds must be at least 1");
-        return error.StartupFailed;
-    }
+    try checkTimeoutMilliseconds(limits.queue_timeout_milliseconds, "Server.Limits.queue_timeout_milliseconds" ++ timeout_range);
     switch (limits.request_memory) {
         MemoryLimit.auto => {},
         MemoryLimit.bytes => |bytes| if (bytes == 0) {
@@ -1639,12 +1636,20 @@ fn applyLimits(base: connection.Limits, limits: bridge.ListenLimits, threads: us
     return applied;
 }
 
-fn executionNanoseconds(milliseconds: ?u64) error{StartupFailed}!?u64 {
-    const value = milliseconds orelse return null;
-    if (value == 0 or value > std.math.maxInt(u64) / std.time.ns_per_ms) {
-        diagnostics.startupFailed("Server.ExecutionLimit.Milliseconds takes 1 to 18446744073709");
+const timeout_range = " must be at least 1 millisecond and at most {d} milliseconds";
+
+// Queue and HTTP/2 timers convert these durations to u64 nanoseconds.
+fn checkTimeoutMilliseconds(value: u64, comptime message: []const u8) error{StartupFailed}!void {
+    const maximum = std.math.maxInt(u64) / std.time.ns_per_ms;
+    if (value == 0 or value > maximum) {
+        diagnostics.startupFailed(std.fmt.comptimePrint(message, .{maximum}));
         return error.StartupFailed;
     }
+}
+
+fn executionNanoseconds(milliseconds: ?u64) error{StartupFailed}!?u64 {
+    const value = milliseconds orelse return null;
+    try checkTimeoutMilliseconds(value, "Server.ExecutionLimit.Milliseconds takes 1 to {d}");
     return value * std.time.ns_per_ms;
 }
 
@@ -1659,24 +1664,13 @@ test "HTTP/2 execution duration validates both millisecond boundaries" {
     }
 }
 
-/// Replaces the connection timeouts with the application's choice. A zero
-/// timeout would close every connection at once, so it stops startup.
+/// Validates all connection timeouts before any listener starts.
 fn applyTimeouts(
     base: connection.Limits,
     timeouts: bridge.Timeouts,
 ) error{StartupFailed}!connection.Limits {
-    const values = [_]u64{
-        timeouts.initial_request_milliseconds,
-        timeouts.keep_alive_idle_milliseconds,
-        timeouts.request_head_milliseconds,
-        timeouts.request_body_milliseconds,
-        timeouts.response_write_milliseconds,
-    };
-    for (values) |value| {
-        if (value == 0) {
-            diagnostics.startupFailed("every Server.Timeouts value must be at least 1 millisecond");
-            return error.StartupFailed;
-        }
+    inline for (@typeInfo(bridge.Timeouts).@"struct".field_names) |field| {
+        try checkTimeoutMilliseconds(@field(timeouts, field), "every Server.Timeouts value" ++ timeout_range);
     }
     var limits = base;
     limits.initial_request_timeout_milliseconds = timeouts.initial_request_milliseconds;
@@ -1744,7 +1738,7 @@ test "application timeouts replace only the timeout limits" {
     try std.testing.expectEqual(@as(usize, 7), applied.unread_body_maximum_bytes);
 }
 
-test "a zero timeout stops startup" {
+test "each connection timeout must fit in nanoseconds and be positive" {
     const valid = bridge.Timeouts{
         .initial_request_milliseconds = 1,
         .keep_alive_idle_milliseconds = 1,
@@ -1752,10 +1746,18 @@ test "a zero timeout stops startup" {
         .request_body_milliseconds = 1,
         .response_write_milliseconds = 1,
     };
-    _ = try applyTimeouts(.{}, valid);
-    var zero = valid;
-    zero.keep_alive_idle_milliseconds = 0;
-    try std.testing.expectError(error.StartupFailed, applyTimeouts(.{}, zero));
+    const maximum = std.math.maxInt(u64) / std.time.ns_per_ms;
+    inline for (@typeInfo(bridge.Timeouts).@"struct".field_names) |field| {
+        var timeouts = valid;
+        for ([_]u64{ 1, 2, maximum - 1, maximum }) |value| {
+            @field(timeouts, field) = value;
+            _ = try applyTimeouts(.{}, timeouts);
+        }
+        for ([_]u64{ 0, maximum + 1, std.math.maxInt(u64) }) |value| {
+            @field(timeouts, field) = value;
+            try std.testing.expectError(error.StartupFailed, applyTimeouts(.{}, timeouts));
+        }
+    }
 }
 
 test "every limit is at least 1 and replaces only itself" {
@@ -1782,9 +1784,17 @@ test "every limit is at least 1 and replaces only itself" {
             try std.testing.expectEqual(@as(usize, 7), applied.unread_body_maximum_bytes);
         }
     }
-    var no_timeout = valid;
-    no_timeout.queue_timeout_milliseconds = 0;
-    try std.testing.expectError(error.StartupFailed, applyLimits(base, no_timeout, 1));
+    // The queue duration is converted to nanoseconds before checking admission.
+    const maximum = std.math.maxInt(u64) / std.time.ns_per_ms;
+    var queued = valid;
+    for ([_]u64{ 1, 2, maximum - 1, maximum }) |value| {
+        queued.queue_timeout_milliseconds = value;
+        try std.testing.expectEqual(value, (try applyLimits(base, queued, 1)).queue_timeout_milliseconds);
+    }
+    for ([_]u64{ 0, maximum + 1, std.math.maxInt(u64) }) |value| {
+        queued.queue_timeout_milliseconds = value;
+        try std.testing.expectError(error.StartupFailed, applyLimits(base, queued, 1));
+    }
     // Up to 65,536 connections for each thread.
     for ([_]u64{ 0, 65_537 }) |value| {
         var connections = valid;

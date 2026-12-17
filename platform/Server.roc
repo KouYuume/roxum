@@ -7,8 +7,8 @@ Server :: [].{
 	## exist. Existing paths are never replaced; permissions follow the umask.
 	Endpoint := [Tcp({ address : Http.IpAddr, port : U16 }), Unix({ path : Str })]
 
-	## Connection time limits in milliseconds. Every value must be at least 1;
-	## the host refuses to start otherwise. Behind a load balancer, set
+	## Connection time limits in milliseconds. The host refuses to start if
+	## any value is outside 1 to 18,446,744,073,709 inclusive. Behind a load balancer, set
 	## `keep_alive_idle_milliseconds` longer than the balancer's idle timeout
 	## (60 s by default on AWS ALB) so the balancer never reuses a connection
 	## roxum has just closed.
@@ -88,6 +88,8 @@ Server :: [].{
 		## that waited longer than `queue_timeout_milliseconds` is answered 503
 		## without running its handler.
 		maximum_queued_requests : Server.Count ?? Server.Count.Auto,
+
+		## Queue wait in milliseconds, from 1 to 18,446,744,073,709 inclusive.
 		queue_timeout_milliseconds : U64 ?? 5_000,
 
 		## Requests the process has started and not finished, most of them

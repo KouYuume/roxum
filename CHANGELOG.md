@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- The server now rejects startup if any `Server.Timeouts` field or `Server.Limits.queue_timeout_milliseconds` exceeds 18,446,744,073,709 milliseconds, the largest whole millisecond duration that fits in a 64-bit unsigned nanosecond count.
 - The HTTP/2 request body timeout now starts when request metadata is complete. Time spent waiting for the connection lock or decoding headers no longer shortens the body timeout.
 - `Compression.layer` skips negotiation for 205 Reset Content responses, so rejecting all content codings no longer changes a 205 to a 406. HTTP/1 now sends 205 file responses with zero content length even when the file is nonempty.
 - A nested `OPTIONS *` route now receives no path parameters. Mounting it under a parameterized prefix no longer causes a router crash.

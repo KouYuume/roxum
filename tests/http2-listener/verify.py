@@ -702,21 +702,27 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
     print('PASS ' + ('request' if request_limits else 'configured') + ' HTTP/2 execution limit ' + ('Unix' if unix else 'TCP'))
 
 
-def verify_execution_config(executable):
+def verify_timeout_config(executable):
     with tempfile.TemporaryDirectory(prefix='roxum-h2-config-', dir='/tmp') as directory:
         config = pathlib.Path(directory) / 'config'
         config.mkdir()
         # First invalid values immediately outside the accepted duration range.
-        for value in (0, 18_446_744_073_710):
-            (config / 'local.toml').write_text(f'execution_milliseconds = {value}\n')
-            process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True, start_new_session=True)
-            try:
-                stdout, stderr = process.communicate(timeout=10)
-                assert process.returncode != 0 and not stdout, (stdout, stderr)
-                assert 'Server.ExecutionLimit.Milliseconds takes 1 to 18446744073709' in stderr, stderr
-            finally:
-                stop(process)
+        timeout_error = 'every Server.Timeouts value must be at least 1 millisecond and at most 18446744073709 milliseconds'
+        for key, diagnostic in (
+            ('execution_milliseconds', 'Server.ExecutionLimit.Milliseconds takes 1 to 18446744073709'),
+            ('body_milliseconds', timeout_error),
+            ('write_milliseconds', timeout_error),
+        ):
+            for value in (0, 18_446_744_073_710):
+                (config / 'local.toml').write_text(f'{key} = {value}\n')
+                process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, text=True, start_new_session=True)
+                try:
+                    stdout, stderr = process.communicate(timeout=10)
+                    assert process.returncode != 0 and not stdout, (key, value, stdout, stderr)
+                    assert diagnostic in stderr, (key, value, stderr)
+                finally:
+                    stop(process)
         # The setting must not impose an execution timeout on HTTP/1 handlers.
         (config / 'local.toml').write_text('execution_milliseconds = 1\nhttp1 = true\n')
         process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
@@ -737,7 +743,7 @@ def verify_execution_config(executable):
             stop(process)
             process.stdout.close()
             process.stderr.close()
-    print('PASS execution limit startup validation and HTTP/1 isolation')
+    print('PASS timeout startup validation and HTTP/1 execution limit isolation')
 
 
 def verify_stream_output(executable, unix):
@@ -1274,7 +1280,7 @@ if __name__ == '__main__':
     verify_execution_limit(executable, True, metadata=True)
     verify_early_reply_timeouts(executable, False)
     verify_early_reply_timeouts(executable, True)
-    verify_execution_config(executable)
+    verify_timeout_config(executable)
     verify_execution_limit(executable, False)
     verify_execution_limit(executable, True)
     verify_execution_limit(executable, False, request_limits=True)
