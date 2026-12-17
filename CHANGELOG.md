@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-http-client now rejects `HttpClient.configure!` after the first request even when all connections have closed. Set process-wide limits in `init!`.
 - roxum-http-client now defaults to `Accept-Encoding: identity` for range requests and returns 206 responses without decoding. Set `Accept-Encoding` explicitly to request ranges of compressed files.
 - HTTP/1 now skips the `Reply.stream` and `Reply.stream_with` callbacks for HEAD requests and 204, 205, and 304 responses, matching HTTP/2. Move required effects into the handler.
 - The server now rejects startup if any `Server.Timeouts` field or `Server.Limits.queue_timeout_milliseconds` exceeds 18,446,744,073,709 milliseconds, the largest whole millisecond duration that fits in a 64-bit unsigned nanosecond count.

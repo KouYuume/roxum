@@ -41,6 +41,8 @@ const default_idle_origin_connections = 100;
 const default_origin_idle_milliseconds = 90_000;
 /// `Tcp.configure_origins!` changes them, before the first origin pool.
 var origin_limits = OriginLimits{};
+/// Guarded by state_lock. Dropping the last pool does not reopen configuration.
+var origin_limits_frozen = false;
 /// The process's threads, which `Auto` origin limits scale with.
 var thread_count: usize = 1;
 var state_lock: sync.Mutex = .{};
@@ -483,15 +485,13 @@ fn bundleOf(tls_code: u8, ca_file: []const u8) error{CaUnavailable}!?*std.crypto
 }
 
 /// Sets the origin pools' limits for this process. Refused once an
-/// origin pool exists, or for a limit outside its range. The process's
+/// origin pool has been requested, or for a limit outside its range. The process's
 /// thread count is not known yet; `setThreads` checks a fixed count
 /// against it.
 pub fn hostedTcpConfigureOrigins(options: abi.HostTcpConfigure_originsArgs) callconv(std.builtin.CallingConvention.c) bool {
     state_lock.lock();
     defer state_lock.unlock();
-    for (origins.items) |item| {
-        if (item != null) return false;
-    }
+    if (origin_limits_frozen) return false;
     if (!options.connections_auto and options.connections_per_origin == 0) return false;
     if (options.idle_timeout_milliseconds == 0 or options.idle_timeout_milliseconds > 3_600_000) return false;
     const connections = if (options.connections_auto) null else std.math.cast(usize, options.connections_per_origin) orelse return false;
@@ -564,6 +564,7 @@ fn findOrigin(host: []const u8, port: u16, bundle: ?*std.crypto.Certificate.Bund
 }
 
 fn makeOrigin(host: []const u8, port: u16, bundle: ?*std.crypto.Certificate.Bundle) error{ OutOfMemory, TooMany }!FoundOrigin {
+    origin_limits_frozen = true;
     const index = for (origins.items, 0..) |item, index| {
         if (item == null) break index;
     } else blk: {
@@ -1076,6 +1077,26 @@ fn clearOrigins() void {
         dropOriginIfUnused(index);
     }
     origins.clearRetainingCapacity();
+    origin_limits_frozen = false;
+}
+
+test "origin limits stay fixed after the last pool is dropped" {
+    const previous = origin_limits;
+    defer origin_limits = previous;
+    defer clearOrigins();
+    const options = abi.HostTcpConfigure_originsArgs{
+        .connections_per_origin = 1,
+        .connections_auto = false,
+        .idle_connections = 0,
+        .idle_auto = false,
+        .idle_timeout_milliseconds = 1000,
+    };
+    try std.testing.expect(hostedTcpConfigureOrigins(options));
+    const found = try makeOrigin("a.example", 443, null);
+    try std.testing.expect(!hostedTcpConfigureOrigins(options));
+    dropOriginIfUnused(found.index);
+    try std.testing.expect(origins.items[found.index] == null);
+    try std.testing.expect(!hostedTcpConfigureOrigins(options));
 }
 
 test "origin pools are found by host, port, and CA, and dropped when empty" {
