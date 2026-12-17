@@ -81,6 +81,8 @@ def prepare(directory):
     (public / "app.js").write_text("console.log(1)")
     (public / "app.js.br").write_bytes(b"brotli-bytes")
     (public / "app.js.gz").write_bytes(b"gzip-bytes")
+    # A compressed variant alone cannot satisfy a request for the missing original.
+    (public / "missing.txt.br").write_bytes(b"brotli-bytes")
     (public / "plain.css").write_text("p{}")
     return public
 
@@ -190,6 +192,22 @@ def check_http_features(port, request=request):
         status, headers, body = request(port, f"{prefix}/sub/")
         check(f"{prefix}: a directory's index", (status, headers.get("content-type"), body), (200, "text/html; charset=utf-8", b"<p>index</p>"))
         check(f"{prefix}: a directory without an index", request(port, f"{prefix}/empty/")[0], 404)
+
+    # Redirects and failed lookups precede both validator replacement and variant selection.
+    for prefix, tag, modified in (("/typed", '"app"', "Thu, 01 Jan 1970 00:00:00 GMT"),
+                                  ("/pre", None, None)):
+        for path, expected in (("/sub", 301), ("/missing.txt", 404), ("/empty/", 404)):
+            status, headers, body = request(port, prefix + path, {"Accept-Encoding": "br", "If-None-Match": '"app"'})
+            check(f"{prefix}{path} before file selection",
+                  (status, headers.get("etag"), headers.get("last-modified"), headers.get("vary"),
+                   headers.get("location"), body),
+                  (expected, tag, modified, None, f"{prefix}/sub/" if expected == 301 else None, b""))
+
+    # Following the redirect selects the index even when no compressed variant exists.
+    status, headers, body = request(port, "/pre/sub/", {"Accept-Encoding": "br"})
+    check("precompressed root falls back to the original index",
+          (status, headers.get("vary"), headers.get("content-encoding"), body),
+          (200, "accept-encoding", None, b"<p>index</p>"))
 
     # The same file must send and evaluate the same validators despite app headers.
     _, original, _ = request(port, "/files/a.txt")

@@ -48,9 +48,10 @@ Either way:
   with the `/`. There are no directory listings
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
-- The response has an `ETag` and includes `Last-Modified` for file dates in years 1900 through 9999.
-  The selected file supplies both validators, including when serving a precompressed variant.
-  Values set with `Reply.with_headers` or `Reply.replace_headers` are ignored for these two fields.
+- Once roxum selects a file, it ignores any `ETag` and `Last-Modified` set with `Reply.with_headers` or
+  `Reply.replace_headers`. The selected file (including a precompressed variant) supplies the `ETag` and,
+  for file dates in years 1900 through 9999, `Last-Modified`. Responses to failed compression negotiation
+  (406) and unsatisfiable ranges (416) omit both validators.
   Prefer `If-None-Match` for revalidation. A match returns 304. The field accepts a standalone `*` or a list of quoted entity tags
   across one or more field lines. A comma inside a quoted tag is part of the tag. The weak ETag includes
   the size, modification and status change times at filesystem precision, and precompressed coding.
@@ -65,6 +66,10 @@ Either way:
 - The host reads the file in 64 KiB parts on threads of its own, so a slow disk does not hold other requests, and
   sends it with `Content-Length`. A file being sent counts as a stream in `Server.Limits.maximum_streams`
 
+A directory redirect (301), a missing file or index (404), or an initial open failure (500) occurs before
+file selection. These responses keep any validators the app supplied. The file handler adds neither
+file validators nor `Vary: Accept-Encoding`, even on a root with precompressed files.
+
 On HTTP/2, file responses use flow-controlled DATA frames. Ranges and
 precompressed files work on both protocols. Dynamic gzip for a file requires HTTP/1.
 
@@ -76,13 +81,19 @@ Compress the files when the app is built (`app.js.br`, `app.js.gz` beside `app.j
 Files.open_root_with!("public", Files.RootOptions.{ precompressed: [Files.Precompressed.Brotli, Files.Precompressed.Gzip] })
 ```
 
-A client that accepts Brotli then gets `app.js.br` with `content-encoding: br`, in the order you list them. Every
-response from such a root has `vary: accept-encoding`. Brotli is only served this way: roxum does not compress with
-it at run time.
+roxum first opens the original file. If `app.js` is missing, a request for it returns 404 even when
+`app.js.br` exists. After opening the original, roxum checks the encodings the client accepts in the
+order configured on the root. In this example, a client that accepts both Brotli and gzip gets
+`app.js.br` with `content-encoding: br` when both variants exist.
+
+Once variant selection begins, the response includes `Vary: Accept-Encoding`, even if the client
+gets the original file. Brotli is available only through precompressed files.
 
 If no acceptable precompressed file is available, the server falls back to the original.
 When enabled, [dynamic compression](#compressing-responses) then negotiates that file. If it has disappeared
 or become a directory before it can be reopened, the server returns 404. Other reopen failures return 500.
+Both reopen errors keep any app-supplied validators and include `Vary: Accept-Encoding` because
+the request's accepted encodings determined whether roxum needed to reopen the file.
 
 Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
 For example, a request with two field values, `*` and `gzip;q=0`, excludes gzip.
