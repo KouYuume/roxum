@@ -16,7 +16,9 @@ Use `--timing-jobs` to opt into concurrent timing variants.
 
 Checks that use Roc's shared cache (`roc test`, `roc check`, `zig build
 test`) run one at a time in a lane of their own, beside the builds. Zig-only
-checks run in another lane. Every job writes its output to
+checks run in another lane. Verifiers that depend on preparation wait for all
+test checks to finish, including those that update a shared environment.
+Every job writes its output to
 zig-out/check/logs/; a failed job's log ends the report.
 """
 import argparse
@@ -397,24 +399,30 @@ def main():
     # Beside the builds and the parallel verifies: the shared-cache lane and
     # the Zig lane. Both end before the timing tests, which need a quiet
     # machine.
-    cache_lane = [(f"{test.name}/checks-{index}", check, None) for test in tests for index, check in enumerate(test.checks)]
-    cache_lane += [(command.name, command.argv, command.env) for command in commands if command.lane == "cache"]
+    preparation = [(f"{test.name}/checks-{index}", check, None) for test in tests for index, check in enumerate(test.checks)]
+    cache_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "cache"]
     if not arguments.only and target in ("x64musl", "arm64mac"):
         cache_lane.append(("fuzz-router", ["zig", "build", "fuzz-router"], None))
     zig_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "zig"]
     pool_commands = [(command.name, command.argv, command.env) for command in commands if command.lane == "pool"]
 
     # The checks in the cache lane build apps too: give them a host first.
-    if any(test.checks for test in tests):
+    if preparation:
         install_host("arena")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as lanes:
-        cache_result = lanes.submit(run_lane, cache_lane)
-        zig_result = lanes.submit(run_lane, zig_lane)
+    with (concurrent.futures.ThreadPoolExecutor(max_workers=1) as cache,
+          concurrent.futures.ThreadPoolExecutor(max_workers=1) as zig):
+        prepared = cache.submit(run_lane, preparation)
+        cache_result = cache.submit(run_lane, cache_lane)
+        zig_result = zig.submit(run_lane, zig_lane)
         build_all(tests, target, arguments.jobs)
         quiet = [(test, allocator, opt) for test in tests if not test.timing for allocator, opt in variants(test)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.jobs) as pool:
             futures = [pool.submit(run_job, *job) for job in pool_commands]
-            futures.extend(pool.submit(verify, *item) for item in quiet)
+            futures.extend(pool.submit(verify, *item) for item in quiet if not item[0].checks)
+            # Several tests can update the same venv. Wait for the last setup,
+            # without blocking independent verifiers or waiting for cache commands.
+            prepared.result()
+            futures.extend(pool.submit(verify, *item) for item in quiet if item[0].checks)
             for future in futures:
                 future.result()
         cache_result.result()
