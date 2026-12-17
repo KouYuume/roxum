@@ -4,6 +4,7 @@ import errno
 import importlib.util
 import io
 import pathlib
+import subprocess
 import sys
 import tempfile
 import threading
@@ -53,8 +54,8 @@ class Schedule(unittest.TestCase):
         verification_started = threading.Event()
         observed = []
 
-        def run_job(name, *args, **kwargs):
-            if name == f'{step}/checks-{len(test.checks) - 1}':
+        def run_job(name, argv, *args, **kwargs):
+            if argv == test.checks[-1]:
                 if not builds_finished.wait(5):
                     raise AssertionError('build phase never finished')
                 # Let an incorrectly scheduled verifier expose the race. With
@@ -116,11 +117,85 @@ class Schedule(unittest.TestCase):
         self.assertCountEqual(observed, [test.name for test in tests])
         self.assertEqual(cache_jobs, ['dependent/checks-0', 'shared/checks-0', 'cache-command'])
 
-    def run_schedule(self, run_job, build_all, verify, *args):
+    def test_http2_setup_is_shared_only_within_one_run(self):
+        groups = ['test-sse-subscription', 'test-files', 'test-compression', 'test-inbound-tls', 'test-http2-listener']
+        for step in [None, *groups, 'test-m13b']:
+            with self.subTest(step=step):
+                setups = []
+
+                def run_job(name, argv, *args):
+                    if argv == ['bash', 'tests/http2-listener/setup.sh']:
+                        setups.append(name)
+                    return True
+
+                args = ['--only', step] if step else []
+                self.run_schedule(run_job, lambda *args: None, lambda *args: None, *args)
+                self.assertEqual(len(setups), 0 if step == 'test-m13b' else 1, setups)
+
+    def test_builds_use_the_selected_host_and_keep_distinct_logs(self):
+        for step, expected in [
+            ('test-files', ['arena', 'tracking', 'arena']),
+            ('test-protobuf-layouts', ['arena', 'tracking', 'arena']),
+            ('test-m13b', ['arena']),
+            ('test-abi', []),
+        ]:
+            with self.subTest(step=step):
+                hosts = []
+                names = []
+
+                def run_job(name, argv, *args, **kwargs):
+                    if argv[:3] == ['zig', 'build', 'host']:
+                        hosts.append('tracking' if '-Dcontract-alloc=true' in argv else 'arena')
+                        names.append(name)
+                    return True
+
+                builds = []
+
+                def build_app(test, app, allocator, opt, target):
+                    self.assertTrue(hosts, 'app build started before host installation')
+                    self.assertEqual(hosts[-1], allocator, f'{test.name}/{app}-{opt}')
+                    builds.append((app, allocator, opt))
+
+                with patch.object(check, 'build_app', build_app):
+                    self.run_schedule(run_job, check.build_all, lambda *args: None, '--only', step,
+                                      install_host=check.install_host)
+                self.assertCountEqual(builds, [
+                    (app, allocator, opt) for test in check.TESTS if test.name == step
+                    for app in test.apps for allocator in test.allocators for opt in test.opts
+                ])
+                self.assertEqual(hosts, expected)
+                self.assertEqual(len(set(names)), len(names), names)
+
+    def test_docs_cleanup_preserves_compiler_status(self):
+        guide = next(test for test in check.TESTS if test.name == 'test-m13b')
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            compiler = root / 'fake roc'
+            compiler.write_text("""#!/bin/bash
+set -eu
+[[ "$1" == docs && "$2" == platform/main.roc ]]
+out=${3#--output=}
+[[ -d "$out" && "$out" == "$TMPDIR"/* ]]
+echo "$out" > "$TMPDIR/observed"
+touch "$out/index.html"
+exit "$RESULT"
+""")
+            compiler.chmod(0o755)
+            for status in (0, 7):
+                with self.subTest(status=status):
+                    env = dict(check.os.environ, TMPDIR=directory, ROC_BIN=str(compiler), RESULT=str(status))
+                    result = subprocess.run(guide.checks[-1], cwd=ROOT, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    observed = root / 'observed'
+                    self.assertTrue(observed.exists(), 'the docs compiler did not run')
+                    self.assertFalse(pathlib.Path(observed.read_text().strip()).exists())
+                    observed.unlink()
+
+    def run_schedule(self, run_job, build_all, verify, *args, install_host=lambda allocator: None):
         with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
             for name, value in [('OUT', pathlib.Path(directory)), ('LOGS', pathlib.Path(directory) / 'logs'),
                                 ('run_job', run_job), ('build_all', build_all), ('verify', verify),
-                                ('install_host', lambda allocator: None), ('roc_target', lambda: 'arm64musl'),
+                                ('install_host', install_host), ('roc_target', lambda: 'arm64musl'),
                                 ('REPORT', check.Report())]:
                 stack.enter_context(patch.object(check, name, value))
             stack.enter_context(patch.dict(check.os.environ, {'ROC_SRC': ''}))
