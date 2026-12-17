@@ -85,6 +85,7 @@ def contract_verify(script, *apps):
     return ["python3", script, *[f"{{exe:{app}}}" for app in apps]]
 
 
+HTTP2_SETUP = ["bash", "tests/http2-listener/setup.sh"]
 CONTRACT_ENV = {"ROXUM_CONTRACT_ALLOC": "{contract}"}
 
 TESTS = [
@@ -104,7 +105,7 @@ TESTS = [
          checks=[["bash", "integrations/roxum-sse/example/checks.sh"]], timing=True),
     Test("test-sse-subscription", {"app": "tests/sse-subscription/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/sse-subscription/verify.py", "{exe:app}"],
-         checks=[["bash", "tests/http2-listener/setup.sh"]], env=CONTRACT_ENV, timing=True),
+         checks=[HTTP2_SETUP], env=CONTRACT_ENV, timing=True),
     Test("test-m9-1", {"app": "tests/middleware/app.roc"}, contract_verify("tests/middleware/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-stages", {"app": "tests/stages/app.roc"}, contract_verify("tests/stages/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-input", {"app": "tests/input/app.roc"}, contract_verify("tests/input/verify.py", "app"), env=CONTRACT_ENV, timing=True),
@@ -146,9 +147,9 @@ TESTS = [
                                "waiting": "tests/stream-limit/waiting-app.roc"},
          ["python3", "tests/stream-limit/verify.py", "{exe:app}", "{exe:zero}", "{exe:waiting}"]),
     Test("test-files", {"app": "tests/files/app.roc"}, ["zig-out/http2-listener/venv/bin/python", "tests/files/verify.py", "{exe:app}"],
-         env=CONTRACT_ENV, checks=[["bash", "tests/http2-listener/setup.sh"]]),
+         env=CONTRACT_ENV, checks=[HTTP2_SETUP]),
     Test("test-compression", {"app": "tests/compression/app.roc"}, ["zig-out/http2-listener/venv/bin/python", "tests/compression/verify.py", "{exe:app}"],
-         env=CONTRACT_ENV, checks=[["bash", "tests/http2-listener/setup.sh"]]),
+         env=CONTRACT_ENV, checks=[HTTP2_SETUP]),
     Test("test-file-secret", {"app": "tests/file-secret/app.roc"}, contract_verify("tests/file-secret/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-config", {"app": "tests/config/app.roc", "aligned": "tests/config/aligned-model.roc"},
          contract_verify("tests/config/verify.py", "app", "aligned"), env=CONTRACT_ENV,
@@ -164,10 +165,10 @@ TESTS = [
     Test("test-unix-socket", {"app": "tests/unix-socket/app.roc"}, contract_verify("tests/unix-socket/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-inbound-tls", {"app": "tests/inbound-tls/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/inbound-tls/verify-host.py", "--standard", "{exe:app}"],
-         timing=True, checks=[["bash", "tests/http2-listener/setup.sh"]]),
+         timing=True, checks=[HTTP2_SETUP]),
     Test("test-http2-listener", {"app": "tests/http2-listener/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/http2-listener/verify.py", "{exe:app}"],
-         env=CONTRACT_ENV, timing=True, checks=[["bash", "tests/http2-listener/setup.sh"]], tolerate_build_status=("app",), opts=SEVERAL_THREADS_OPTS),
+         env=CONTRACT_ENV, timing=True, checks=[HTTP2_SETUP], tolerate_build_status=("app",), opts=SEVERAL_THREADS_OPTS),
     Test("test-grpc-wire", {"app": "tests/grpc-wire/app.roc"},
          ["zig-out/grpc-wire/venv/bin/python", "tests/grpc-wire/verify.py", "{exe:app}"],
          env=CONTRACT_ENV, timing=True, checks=[["bash", "tests/grpc-wire/checks.sh"]], opts=SEVERAL_THREADS_OPTS),
@@ -212,7 +213,7 @@ TESTS = [
           '&& python3 tests/guide/verify.py middleware "$3" && python3 tests/guide/verify.py responses "$4"', "guide", "{exe:routing}", "{exe:extractors}", "{exe:middleware}", "{exe:responses}"],
          allocators=ARENA,
          checks=[[ROC, "test", "tests/guide/routing.roc"],
-                 ["bash", "-c", f'{ROC} docs platform/main.roc --output="$(mktemp -d)" >/dev/null']]),
+                 ["bash", "tests/guide/docs.sh"]]),
     Test("test-e2e", {"echo": "tests/e2e/app.roc"},
          ["zig", "build", "test-e2e", "-Dopt={opt}", "-Dcontract-alloc={contract_bool}", "-De2e-readiness=false"],
          env={"ROXUM_PREBUILT_EXE": "{exe:echo}"}, timing=True, alone=True),
@@ -307,9 +308,10 @@ def substitute(value, test, allocator, opt):
     return value
 
 
-def install_host(allocator):
+def install_host(allocator, *, restore=False):
     argv = ["zig", "build", "host"] + (["-Dcontract-alloc=true"] if allocator == "tracking" else [])
-    if not run_job(f"host-{allocator}", argv):
+    name = f"restore-host-{allocator}" if restore else f"host-{allocator}"
+    if not run_job(name, argv):
         raise SystemExit(f"the {allocator} host did not build; see {LOGS}")
 
 
@@ -322,10 +324,11 @@ def build_app(test, app, allocator, opt, target):
 
 
 def build_all(tests, target, jobs):
-    """Builds every app of `tests` against each host in turn."""
+    """Build each allocator in turn, starting with the arena host installed by main."""
     allocators = [allocator for allocator in BOTH if any(allocator in test.allocators for test in tests)]
     for allocator in allocators:
-        install_host(allocator)
+        if allocator != "arena":
+            install_host(allocator)
         builds = [(test, app, allocator, opt) for test in tests if allocator in test.allocators
                   for app in test.apps for opt in test.opts]
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -333,7 +336,7 @@ def build_all(tests, target, jobs):
             for future in futures:
                 future.result()
     if allocators and allocators[-1] != "arena":
-        install_host("arena")
+        install_host("arena", restore=True)
 
 
 def variants(test):
@@ -346,6 +349,16 @@ def verify(test, allocator, opt):
     argv = [substitute(part, test, allocator, opt) for part in test.verify]
     env = {key: substitute(value, test, allocator, opt) for key, value in test.env.items()}
     run_job(f"{test.name}/{allocator}-{opt}", argv, env)
+
+
+def preparation_jobs(tests):
+    jobs = {}
+    for test in tests:
+        for index, argv in enumerate(test.checks):
+            # Only the HTTP/2 environment is shared across test groups.
+            name = "setup-http2" if argv == HTTP2_SETUP else f"{test.name}/checks-{index}"
+            jobs.setdefault(name, (name, argv, None))
+    return list(jobs.values())
 
 
 def run_lane(jobs_list):
@@ -399,15 +412,15 @@ def main():
     # Beside the builds and the parallel verifies: the shared-cache lane and
     # the Zig lane. Both end before the timing tests, which need a quiet
     # machine.
-    preparation = [(f"{test.name}/checks-{index}", check, None) for test in tests for index, check in enumerate(test.checks)]
+    preparation = preparation_jobs(tests)
     cache_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "cache"]
     if not arguments.only and target in ("x64musl", "arm64mac"):
         cache_lane.append(("fuzz-router", ["zig", "build", "fuzz-router"], None))
     zig_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "zig"]
     pool_commands = [(command.name, command.argv, command.env) for command in commands if command.lane == "pool"]
 
-    # The checks in the cache lane build apps too: give them a host first.
-    if preparation:
+    # Preparation and the first build phase share the arena host.
+    if preparation or any("arena" in test.allocators for test in tests):
         install_host("arena")
     with (concurrent.futures.ThreadPoolExecutor(max_workers=1) as cache,
           concurrent.futures.ThreadPoolExecutor(max_workers=1) as zig):
