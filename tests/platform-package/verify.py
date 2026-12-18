@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 import os
+from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from roxum_process import read_port
 
 
 def request(port):
@@ -33,9 +37,7 @@ def main():
         start_new_session=True,
     )
     try:
-        # The supervisor prints the port once every worker is ready.
-        port = int(server.stdout.readline().strip())
-        request(port)
+        request(read_port(server))
         os.killpg(server.pid, signal.SIGTERM)
         stderr = server.communicate(timeout=6)[1]
         if server.returncode != 0:
