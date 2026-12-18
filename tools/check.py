@@ -67,8 +67,8 @@ class Test:
     checks: list = field(default_factory=list)
     timing: bool = False
     alone: bool = False
-    # Apps whose build may exit non-zero, as long as it writes the executable.
-    tolerate_build_status: tuple = ()
+    # Apps allowed to build with warnings (Roc exit status 2).
+    allow_build_warnings: tuple = ()
 
 
 @dataclass
@@ -168,7 +168,7 @@ TESTS = [
          timing=True, checks=[HTTP2_SETUP]),
     Test("test-http2-listener", {"app": "tests/http2-listener/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/http2-listener/verify.py", "{exe:app}"],
-         env=CONTRACT_ENV, timing=True, checks=[HTTP2_SETUP], tolerate_build_status=("app",), opts=SEVERAL_THREADS_OPTS),
+         env=CONTRACT_ENV, timing=True, checks=[HTTP2_SETUP], allow_build_warnings=("app",), opts=SEVERAL_THREADS_OPTS),
     Test("test-grpc-wire", {"app": "tests/grpc-wire/app.roc"},
          ["zig-out/grpc-wire/venv/bin/python", "tests/grpc-wire/verify.py", "{exe:app}"],
          env=CONTRACT_ENV, timing=True, checks=[["bash", "tests/grpc-wire/checks.sh"]], opts=SEVERAL_THREADS_OPTS),
@@ -203,7 +203,7 @@ TESTS = [
          contract_verify("integrations/roxum-proxy-headers/example/verify.py", "app", "untrusted"), env=CONTRACT_ENV,
          checks=[[ROC, "test", "integrations/roxum-proxy-headers/package/main.roc"]]),
     Test("test-m9b-4", {"app": "tests/debug/app.roc"}, contract_verify("tests/debug/verify.py", "app"), env=CONTRACT_ENV,
-         tolerate_build_status=("app",)),
+         allow_build_warnings=("app",)),
     Test("test-m9b-2", {"app": "tests/static/app.roc"}, contract_verify("tests/static/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-m9b-5", {"app": "examples/ddd/app.roc"}, ["python3", "tests/ddd/run.py", "{allocator}", "{exe:app}"],
          checks=[["bash", "tests/ddd/checks.sh"]]),
@@ -266,10 +266,8 @@ class Report:
 REPORT = Report()
 
 
-def run_job(name, argv, env=None, built=None):
-    """Runs one job with its output in its own log. True when it passed:
-    it exited 0, or, given `built`, that file exists (a build that warns
-    exits non-zero)."""
+def run_job(name, argv, env=None, *, built=None, allow_warnings=False):
+    """Record one job. A Roc build must also produce a fresh executable."""
     LOGS.mkdir(parents=True, exist_ok=True)
     log = LOGS / f"{name.replace('/', '-')}.log"
     started = time.monotonic()
@@ -277,13 +275,23 @@ def run_job(name, argv, env=None, built=None):
         output.write(f"$ {' '.join(argv)}\n")
         output.flush()
         try:
+            if built is not None:
+                built.unlink(missing_ok=True)
             result = subprocess.run(argv, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
                                     env={**os.environ, **(env or {})})
         except OSError as error:
             print(f"Could not run {argv[0]}: {error}", file=output)
             ok = False
         else:
-            ok = result.returncode == 0 if built is None else built.exists()
+            ok = result.returncode == 0
+            if built is not None:
+                # Roc may emit a binary even on errors. Only 2 means warnings alone.
+                ok = ok or (allow_warnings and result.returncode == 2)
+                if not ok:
+                    print(f"Roc build exited with status {result.returncode}", file=output)
+                elif not built.is_file() or not os.access(built, os.X_OK):
+                    print(f"Roc build did not produce an executable: {built}", file=output)
+                    ok = False
     REPORT.add(name, time.monotonic() - started, ok)
     return ok
 
@@ -320,11 +328,12 @@ def build_app(test, app, allocator, opt, target):
     path.parent.mkdir(parents=True, exist_ok=True)
     argv = [ROC, "build", "--no-cache", f"--opt={opt}", f"--target={target}", f"--output={path}", test.apps[app]]
     name = f"build/{test.name}/{app}-{allocator}-{opt}"
-    run_job(name, argv, built=path if app in test.tolerate_build_status else None)
+    return run_job(name, argv, built=path, allow_warnings=app in test.allow_build_warnings)
 
 
 def build_all(tests, target, jobs):
     """Build each allocator in turn, starting with the arena host installed by main."""
+    failed = set()
     allocators = [allocator for allocator in BOTH if any(allocator in test.allocators for test in tests)]
     for allocator in allocators:
         if allocator != "arena":
@@ -333,14 +342,18 @@ def build_all(tests, target, jobs):
                   for app in test.apps for opt in test.opts]
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             futures = [pool.submit(build_app, *item, target) for item in builds]
-            for future in futures:
-                future.result()
+            for (test, _, _, opt), future in zip(builds, futures, strict=True):
+                if not future.result():
+                    failed.add((test.name, allocator, opt))
     if allocators and allocators[-1] != "arena":
         install_host("arena", restore=True)
+    return failed
 
 
-def variants(test):
-    return [(allocator, opt) for allocator in test.allocators for opt in test.opts]
+def variants(test, failed_builds):
+    # Each verifier needs every app for its allocator and backend.
+    return [(allocator, opt) for allocator in test.allocators for opt in test.opts
+            if (test.name, allocator, opt) not in failed_builds]
 
 
 def verify(test, allocator, opt):
@@ -427,8 +440,9 @@ def main():
         prepared = cache.submit(run_lane, preparation)
         cache_result = cache.submit(run_lane, cache_lane)
         zig_result = zig.submit(run_lane, zig_lane)
-        build_all(tests, target, arguments.jobs)
-        quiet = [(test, allocator, opt) for test in tests if not test.timing for allocator, opt in variants(test)]
+        failed_builds = build_all(tests, target, arguments.jobs)
+        quiet = [(test, allocator, opt) for test in tests if not test.timing
+                 for allocator, opt in variants(test, failed_builds)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.jobs) as pool:
             futures = [pool.submit(run_job, *job) for job in pool_commands]
             futures.extend(pool.submit(verify, *item) for item in quiet if not item[0].checks)
@@ -441,14 +455,15 @@ def main():
         cache_result.result()
         zig_result.result()
 
-    timed = [(test, allocator, opt) for test in tests if test.timing and not test.alone for allocator, opt in variants(test)]
+    timed = [(test, allocator, opt) for test in tests if test.timing and not test.alone
+             for allocator, opt in variants(test, failed_builds)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.timing_jobs) as pool:
         futures = [pool.submit(verify, *item) for item in timed]
         for future in futures:
             future.result()
     for test in tests:
         if test.alone:
-            for allocator, opt in variants(test):
+            for allocator, opt in variants(test, failed_builds):
                 verify(test, allocator, opt)
     if not arguments.only or arguments.only == "test-e2e":
         run_job("test-e2e/readiness", ["python3", "tests/e2e/supervisor_readiness_test.py", shutil.which("zig") or "zig"])

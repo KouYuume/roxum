@@ -66,7 +66,7 @@ class Schedule(unittest.TestCase):
 
         def build_all(*args):
             builds_finished.set()
-            return True
+            return set()
 
         def verify(group, allocator, opt):
             ready = prepared.is_set()
@@ -113,7 +113,7 @@ class Schedule(unittest.TestCase):
                 verified.set()
 
         with patch.object(check, 'TESTS', tests), patch.object(check, 'COMMANDS', commands):
-            self.run_schedule(run_job, lambda *args: None, verify)
+            self.run_schedule(run_job, lambda *args: set(), verify)
         self.assertCountEqual(observed, [test.name for test in tests])
         self.assertEqual(cache_jobs, ['dependent/checks-0', 'shared/checks-0', 'cache-command'])
 
@@ -129,7 +129,7 @@ class Schedule(unittest.TestCase):
                     return True
 
                 args = ['--only', step] if step else []
-                self.run_schedule(run_job, lambda *args: None, lambda *args: None, *args)
+                self.run_schedule(run_job, lambda *args: set(), lambda *args: None, *args)
                 self.assertEqual(len(setups), 0 if step == 'test-m13b' else 1, setups)
 
     def test_builds_use_the_selected_host_and_keep_distinct_logs(self):
@@ -155,6 +155,7 @@ class Schedule(unittest.TestCase):
                     self.assertTrue(hosts, 'app build started before host installation')
                     self.assertEqual(hosts[-1], allocator, f'{test.name}/{app}-{opt}')
                     builds.append((app, allocator, opt))
+                    return True
 
                 with patch.object(check, 'build_app', build_app):
                     self.run_schedule(run_job, check.build_all, lambda *args: None, '--only', step,
@@ -165,6 +166,62 @@ class Schedule(unittest.TestCase):
                 ])
                 self.assertEqual(hosts, expected)
                 self.assertEqual(len(set(names)), len(names), names)
+
+    def test_roc_build_status_and_output(self):
+        # The pinned compiler can write a runnable file even with a type error.
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            root = pathlib.Path(directory)
+            compiler = root / 'fake roc'
+            compiler.write_text("""#!/bin/sh
+set -eu
+for arg in "$@"; do
+    case "$arg" in --output=*) output=${arg#--output=} ;; esac
+done
+if [ "$OUTPUT" != missing ]; then
+    touch "$output"
+    chmod "$OUTPUT" "$output"
+fi
+exit "$STATUS"
+""")
+            compiler.chmod(0o755)
+            for name, value in [('ROC', str(compiler)), ('OUT', root), ('LOGS', root / 'logs'),
+                                ('REPORT', check.Report())]:
+                stack.enter_context(patch.object(check, name, value))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            for step in ('test-m9b-4', 'test-http2-listener', 'test-replies'):
+                test = next(group for group in check.TESTS if group.name == step)
+                warnings_allowed = step != 'test-replies'
+                for status, output, expected in [
+                    (0, '755', True), (1, '755', False), (2, '755', warnings_allowed), (3, '755', False),
+                    (0, 'missing', False), (2, 'missing', False), (2, '644', False),
+                ]:
+                    with self.subTest(step=step, status=status, output=output), patch.dict(
+                            check.os.environ, STATUS=str(status), OUTPUT=output):
+                        # An old binary must not stand in for this invocation's output.
+                        path = check.executable(test, 'app', 'arena', 'dev')
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                        path.chmod(0o755)
+                        check.build_app(test, 'app', 'arena', 'dev', 'arm64mac')
+                        self.assertEqual(check.REPORT.rows[-1][2], expected)
+
+    def test_failed_build_skips_only_its_variant(self):
+        # A verifier needs all apps in the variant, including the second one.
+        test = check.Test('fixture', {'first': 'a', 'second': 'b'}, [], check.ARENA, ('dev', 'speed'))
+        observed = []
+
+        def run_job(name, *args, **kwargs):
+            passed = name != 'build/fixture/second-arena-dev'
+            check.REPORT.add(name, 0, passed)
+            return passed
+
+        def verify(group, allocator, opt):
+            observed.append(opt)
+
+        with patch.object(check, 'TESTS', [test]), self.assertRaises(SystemExit) as error:
+            self.run_schedule(run_job, check.build_all, verify, '--only', test.name)
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(observed, ['speed'])
 
     def test_docs_cleanup_preserves_compiler_status(self):
         guide = next(test for test in check.TESTS if test.name == 'test-m13b')
