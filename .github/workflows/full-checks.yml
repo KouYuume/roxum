@@ -38,155 +38,20 @@ jobs:
         run: |
           tools/install-roc.sh "$GITHUB_WORKSPACE/.roc-bin"
           echo "$GITHUB_WORKSPACE/.roc-bin" >> "$GITHUB_PATH"
-      - name: Verify Roc compiler and source revision
+      - name: Install PostgreSQL and TLS proxy build dependencies
+        run: |
+          brew list openssl@3 >/dev/null || brew install openssl@3
+          brew install postgresql@17
+          echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
+      - name: Run the release checks (arm64mac)
         env:
           ROC_SRC: ${{ github.workspace }}/.roc-src
           ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: tools/check-roc-toolchain.sh
-      - name: Verify generated Roc ABI glue
-        env:
-          ROC_SRC: ${{ github.workspace }}/.roc-src
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: tools/regen-glue.sh --check
-      - name: Run semantic Roc ABI sentinel
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-abi
+        run: tools/release-check.sh
       - name: Verify hosted narrow integer ABI
         env:
           ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
         run: tests/hosted-u8-abi/run.sh
-      - name: Run full Roc E2E in every backend and allocator mode
-        run: |
-          for opt in speed dev interpreter; do
-            zig build test-e2e -Dopt="$opt"
-            zig build test-e2e -Dopt="$opt" -Dcontract-alloc=true
-          done
-      - name: Run unit, differential, and incremental tests
-        run: zig build test
-      - name: Verify the internal HTTP/2 engine with an independent client
-        run: zig build test-http2-wire
-      - name: Verify real Roc HTTP/2 execution in every backend and allocator mode
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-http2-roc
-      - name: Verify production HTTP/2 TCP and Unix listeners
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-http2-listener
-      - name: Verify fixed-byte gRPC interoperability on TCP and Unix listeners
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-grpc-probe
-      - name: Verify typed Unary clients through direct and TLS proxy connections
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: |
-          brew list openssl@3 >/dev/null || brew install openssl@3
-          zig build test-grpc-unary
-          zig build test-grpc-example
-      - name: Verify generated server-streaming on TCP and Unix listeners
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-grpc-streaming
-      - name: Verify platform-dependent package boundary
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9p1
-      - name: Verify exact platform identity
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9p2
-      - name: Verify integration release manifest
-        run: zig build test-m9p3
-      - name: Verify roxum SSE integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: |
-          zig build test-m9p4
-          zig build test-sse-subscription
-      - name: Verify core Middleware contract
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-1
-      - name: Verify Router Middleware integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-2
-      - name: Verify SetHeader integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-3
-      - name: Verify RequestId and Trace integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-3b
-      - name: Verify NormalizePath integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-4a
-      - name: Verify CORS integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9-4b
-      - name: Verify configurable connection timeouts
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m11a
-      - name: Verify the per-process stream limit
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-stream-limit
-      - name: Verify file reads and injected secrets
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-file-secret
-      - name: Verify settings files
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-config
-      - name: Verify worker counts and listen options
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-listen-options
-      - name: Verify stopping with a drain
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-graceful-shutdown
-      - name: Verify admission limits
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-admission
-      - name: Verify the access log
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-observability
-      - name: Verify outbound TCP and TLS
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-tcp
-      - name: Verify roxum-http-client against local servers
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-http-client
-      - name: Install PostgreSQL for the roxum-postgres tests
-        run: brew install postgresql@17 && echo "$(brew --prefix postgresql@17)/bin" >> "$GITHUB_PATH"
-      - name: Verify roxum-postgres against PostgreSQL
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-postgres
-      - name: Verify the layered sample application
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-layered-app
-      - name: Verify the first goal end to end (M20d)
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-crud-service
-      - name: Verify trusted proxy headers integration
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m11b
       - name: Install pinned Caddy
         env:
           CADDY_VERSION: 2.8.4
@@ -208,32 +73,6 @@ jobs:
         env:
           ROC_SRC: ${{ github.workspace }}/.roc-src
         run: zig build test-contract
-      - name: Verify dbg / crash logs and debug mode
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9b-4
-      - name: Verify build-time page values
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9b-2
-      - name: Verify the DDD example and its layer boundary
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m9b-5
-      - name: Verify the release bundle
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m13a
-      - name: Verify the guide examples and the API reference
-        env:
-          ROC_BIN: ${{ github.workspace }}/.roc-bin/roc
-        run: zig build test-m13b
-      - name: Run typed Roc Router fuzzing
-        run: zig build fuzz-router
-      - name: Run optimized HTTP tests
-        run: zig build test-http1-release
-      - name: Run coverage-guided HTTP parser and chunked fuzzing
-        run: tools/fuzz.sh 10000
       - name: Verify pinned httparse outcomes
         run: >-
           cargo run --locked
