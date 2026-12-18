@@ -2,7 +2,6 @@
 import collections
 import json
 import pathlib
-import select
 import socket
 import subprocess
 import tempfile
@@ -12,7 +11,8 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
-from roxum_process import ready_workers, stop
+from roxum_process import read_port, ready_workers, stop
+from startup import read_address
 
 
 def verify_duplex(executable, unix):
@@ -26,12 +26,11 @@ def verify_duplex(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timeout'
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 workers = ready_workers(process)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(10)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 1024})
@@ -183,8 +182,7 @@ def verify_http1(executable):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timeout'
-                endpoint = int(process.stdout.readline().strip())
+                endpoint = read_port(process)
                 client = http.client.HTTPConnection('127.0.0.1', endpoint, timeout=5)
                 try:
                     client.request('POST', '/duplex', b'a')

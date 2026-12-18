@@ -2,7 +2,6 @@
 import collections
 import json
 import pathlib
-import select
 import socket
 import subprocess
 import tempfile
@@ -12,6 +11,7 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, StreamEnded, StreamReset
 from roxum_process import stop, ready_workers
+from startup import read_address
 
 
 def verify_incremental(executable, unix):
@@ -24,12 +24,11 @@ def verify_incremental(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timeout'
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 workers = ready_workers(process)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock, socket.socket() as marker:
                     sock.settimeout(10)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     marker.bind(('127.0.0.1', 0))
                     marker.listen()
                     marker.settimeout(5)

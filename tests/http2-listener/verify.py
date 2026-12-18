@@ -17,10 +17,29 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, TrailersReceived, ResponseReceived, StreamEnded, StreamReset, ConnectionTerminated
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import stop, STOP_TIMEOUT_SECONDS
+from roxum_process import read_port, stop, STOP_TIMEOUT_SECONDS
+from startup import read_address
 from incremental import verify_incremental
 from half_close import verify_half_close
 from duplex import verify_duplex, verify_http1
+
+
+def verify_startup_timeout():
+    # A valid address without a newline must not signal readiness while stdout stays open.
+    for path, line in [('', '8080'), ('/tmp/http.sock', 'unix:/tmp/http.sock')]:
+        script = "import select, sys; print(sys.argv[1], end='', flush=True); select.select([sys.stdin], [], [], 3)"
+        with subprocess.Popen([sys.executable, '-c', script, line], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as process:
+            try:
+                assert select.select([process.stdout], [], [], 3)[0], 'missing partial address'
+                try:
+                    read_address(process, path, timeout=0.05)
+                except RuntimeError as error:
+                    assert 'within' in str(error), error
+                else:
+                    raise AssertionError('partial address accepted before readiness')
+            finally:
+                process.stdin.close()
 
 
 def verify(executable, unix, debug=False):
@@ -33,12 +52,10 @@ def verify(executable, unix, debug=False):
             process = subprocess.Popen([executable] + (["--debug"] if debug else []), cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
-                assert endpoint, 'startup failed'
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(10)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     sock.sendall(client.data_to_send())
@@ -174,7 +191,7 @@ def verify(executable, unix, debug=False):
                     for _ in range(256):
                         with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as invalid:
                             invalid.settimeout(5)
-                            invalid.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                            invalid.connect(address)
                             invalid.sendall(b'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n')
                             while invalid.recv(65536):
                                 pass
@@ -186,7 +203,7 @@ def verify(executable, unix, debug=False):
                         upstream.listen()
                         with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as abandoned:
                             abandoned.settimeout(5)
-                            abandoned.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                            abandoned.connect(address)
                             other = H2Connection()
                             other.initiate_connection()
                             other.send_headers(1, [(':method', 'POST'), (':scheme', 'http'),
@@ -279,7 +296,7 @@ def verify(executable, unix, debug=False):
                     # the first HPACK field arrives (empty header block).
                     with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as unfinished:
                         unfinished.settimeout(5)
-                        unfinished.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                        unfinished.connect(address)
                         partial_client = H2Connection()
                         partial_client.initiate_connection()
                         unfinished.sendall(partial_client.data_to_send() + bytes.fromhex('000000010000000001'))
@@ -289,7 +306,7 @@ def verify(executable, unix, debug=False):
                     # a bodyless peer still completes on that same connection.
                     with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as limited:
                         limited.settimeout(5)
-                        limited.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                        limited.connect(address)
                         slow = H2Connection()
                         slow.initiate_connection()
                         slow.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 0})
@@ -389,12 +406,10 @@ def verify_early_reply_timeouts(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
-                assert endpoint, 'startup failed'
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(5)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     ended, reset, headers, trailers = set(), set(), {}, {}
@@ -466,12 +481,10 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
-                assert endpoint, 'startup failed'
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(3)  # Less than the fixture's 10-second body/write limits.
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     headers, bodies, ended, reset = {}, collections.defaultdict(bytes), set(), set()
@@ -728,8 +741,7 @@ def verify_timeout_config(executable):
         process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
-            assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-            port = int(process.stdout.readline())
+            port = read_port(process)
             for route, expected in (('/sleep', b'42|wrong-version|'), ('/execution-unavailable', b'unavailable'), ('/stream-finish-http1', b'unavailable')):
                 with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
                     sock.sendall(f'GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'.encode())
@@ -756,11 +768,10 @@ def verify_stream_output(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(10)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 5})
@@ -1005,15 +1016,14 @@ def verify_large_stream_output(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0], 'startup timed out'
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 # A fresh process gives both socket-pressure writers their full quota.
                 # Both writers have ample HTTP/2 credit; a small socket receive
                 # buffer makes their multi-megabyte output wait on transport writes.
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as slow:
                     slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
                     slow.settimeout(10)
-                    slow.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    slow.connect(address)
                     streaming = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     streaming.initiate_connection()
                     streaming.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 16 * 1024 * 1024})
@@ -1046,7 +1056,7 @@ def verify_large_stream_output(executable, unix):
                     assert not finished
                     with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as peer:
                         peer.settimeout(2)
-                        peer.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                        peer.connect(address)
                         independent = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                         independent.initiate_connection()
                         independent.send_headers(1, [(':method', 'GET'), (':scheme', 'http'),
@@ -1095,11 +1105,10 @@ def verify_completion_timeout(executable, unix):
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0]
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(5)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection()
                     client.initiate_connection()
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 5})
@@ -1168,11 +1177,10 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
             try:
-                assert select.select([process.stdout], [], [], 30)[0]
-                endpoint = process.stdout.readline().strip()
+                address = read_address(process, path)
                 with socket.socket(socket.AF_UNIX if unix else socket.AF_INET) as sock:
                     sock.settimeout(8)
-                    sock.connect(path if unix else ('127.0.0.1', int(endpoint)))
+                    sock.connect(address)
                     client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
                     client.initiate_connection()
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: window})
@@ -1252,6 +1260,7 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
 
 if __name__ == '__main__':
     executable = str(pathlib.Path(sys.argv[1]).resolve())
+    verify_startup_timeout()
     verify_http1(executable)
     verify_duplex(executable, False)
     verify_duplex(executable, True)

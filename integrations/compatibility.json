@@ -34,9 +34,10 @@
       "requires_platform_sha256": "2deaa7dd5737a6da046b4171eb2a45f3cd9c80cf9902364516a7bbef65a4dd7b",
       "compatibility_files": [
         "tests/platform-package/run.sh",
-        "tests/platform-package/verify.py"
+        "tests/platform-package/verify.py",
+        "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "6a0674a10f839f3910b4a049906138927bf0d3935c7be840e69ad4a3e099f6ac",
+      "compatibility_sha256": "1402834754834f2ef94694beac1e07907dcd9018d4b73a09b05d4a24cc15b4a7",
       "max_unpacked_bytes": 65536
     },
     {
