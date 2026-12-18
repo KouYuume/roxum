@@ -53,6 +53,10 @@ FALLBACK = [
     ("GET", "/missing", 404, b"not found", ["second"], None),
     # A 405 runs the path's layers; the fallback's reply gets Allow.
     ("POST", "/items/1", 405, b"methods 2", ["second", "first"], "GET, HEAD"),
+    # A supplied Allow must remain the only field, including on an Err reply.
+    ("POST", "/items/lower", 405, b"methods 2", ["second", "first"], "GET"),
+    ("POST", "/items/title", 405, b"methods 2", ["second", "first"], "GET"),
+    ("POST", "/items/mixed", 405, b"methods 2", ["second", "first"], "GET"),
     # An Err from the fallback is a reply too.
     ("GET", "/items/%FF", 400, b"bad path", ["second", "first"], None),
 ]
@@ -77,8 +81,10 @@ def run(executable, cases, contract_alloc):
                 raise RuntimeError(f"{label}: body {data!r}, expected {body!r}")
             if actual != stages:
                 raise RuntimeError(f"{label}: stages {actual!r}, expected {stages!r}")
-            if allow is not None and response.getheader("allow") != allow:
-                raise RuntimeError(f"{label}: Allow {response.getheader('allow')!r}, expected {allow!r}")
+            fields = response.headers.get_all("allow", [])
+            expected = [] if allow is None else [allow]
+            if fields != expected:
+                raise RuntimeError(f"{label}: Allow {fields!r}, expected {expected!r}")
         os.killpg(server.pid, signal.SIGTERM)
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")

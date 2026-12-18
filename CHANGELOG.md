@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- The router now preserves a fallback's `Allow` header on 405 responses regardless of header name casing, without adding a second field.
 - `Path.new` now rejects malformed route patterns, including a non-final catch-all, and patterns containing consecutive slashes. `Path.url` rejects values the router would refuse, including `a//b`, and accepts a single trailing slash in catch-all values.
 - roxum-http-client now rejects `HttpClient.configure!` after the first request even when all connections have closed. Set process-wide limits in `init!`.
 - roxum-http-client now defaults to `Accept-Encoding: identity` for range requests and returns 206 responses without decoding. Set `Accept-Encoding` explicitly to request ranges of compressed files.

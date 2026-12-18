@@ -116,7 +116,8 @@ other method it does not know with `501` before Roc code runs, so no route can h
   [Middleware](middleware.md#applying-layers))
 - `Router.fallback(router, answer!)` answers when no handler can be called. It gets the reason
   (`Router.Unmatched.NotFound`, `MethodNotAllowed(methods)`, or `BadPath`), the model, and the request's metadata; the
-  body is not received. `Allow` is added to a `405` that has none
+  body is not received. For `MethodNotAllowed`, the router adds `Allow` to a `405` only if the fallback omitted it.
+  Header names are compared without regard to ASCII case.
 - `Router.before_routing(router, check!)` runs for every request before the route is found, so it may change the path
   that is matched (see [Middleware](middleware.md#before-routing))
 

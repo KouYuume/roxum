@@ -33,11 +33,18 @@ routes =
 		.route("/items/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("ok"))))
 		.layer(tag("first"))
 		.fallback(
-			|reason, _model, _head|
+			|reason, _model, head|
 				match reason {
 					Router.Unmatched.NotFound => Ok(Reply.text("not found").with_status(404))
-					# Leaves out Allow, which the router adds.
-					Router.Unmatched.MethodNotAllowed(methods) => Ok(Reply.text("methods ${methods.len().to_str()}").with_status(405))
+					Router.Unmatched.MethodNotAllowed(methods) => {
+						reply = Reply.text("methods ${methods.len().to_str()}").with_status(405)
+						match head.path {
+							"/items/lower" => Ok(reply.with_headers([ResponseHeader.{ name: HeaderName.("allow"), value: "GET" }]))
+							"/items/title" => Ok(reply.with_headers([ResponseHeader.{ name: HeaderName.("Allow"), value: "GET" }]))
+							"/items/mixed" => Err(reply.with_headers([ResponseHeader.{ name: HeaderName.("aLLoW"), value: "GET" }]))
+							_ => Ok(reply)
+						}
+					}
 					Router.Unmatched.BadPath => Err(Reply.text("bad path").with_status(400))
 				},
 		)

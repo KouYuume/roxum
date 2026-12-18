@@ -768,7 +768,7 @@ bad_path! = |fallbacks, model, head|
 ## RFC 9110 requires `Allow` on a 405; a fallback that left it out gets it.
 with_allow = |reply, endpoints| {
 	response = Respond.to_response(reply)
-	has_allow = List.any(response.headers, |header| header.name == Http.HeaderName.("allow"))
+	has_allow = List.any(response.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("allow"))
 	if response.status == 405 and !has_allow {
 		Reply.with_headers(reply, (method_not_allowed(endpoints)).headers)
 	} else {
