@@ -1,4 +1,5 @@
 import PercentEncoding
+import RoutePattern
 
 ## A route's pattern as a value, for registering the route and building links to
 ## it from one place:
@@ -12,9 +13,12 @@ import PercentEncoding
 Path :: Str.{
 	## Makes a path from `pattern`, written as for `Router.route`. Crashes on a
 	## malformed one, which at the top level fails when the app is built.
+	## Use a slash-prefixed pattern with unique parameter names and any
+	## catch-all at the end. A link cannot contain consecutive slashes.
+	## The OPTIONS target `*` is not a path.
 	new : Str -> Path
 	new = |text|
-		match parts_of(text) {
+		match link_pattern(text) {
 			Ok(_) => Path.(text)
 			Err(_) => crash "roxum Path: invalid route pattern `${text}`"
 		}
@@ -28,7 +32,8 @@ Path :: Str.{
 	## percent-encoded, so one cannot add a segment; the slashes of a `{*rest}` value
 	## separate segments. Fails for a parameter with no value (`MissingParam`), a
 	## value for no parameter (`UnknownParam`), or a value the router would refuse:
-	## empty, `.`, or `..` (`InvalidValue`).
+	## an empty value, NUL, a leading or repeated slash, or a `.` or `..` segment
+	## (`InvalidValue`). A single trailing slash is allowed.
 	url : Path, params -> Try(Str, [MissingParam(Str), UnknownParam(Str), InvalidValue(Str)])
 		where [params.encoder_for : Path.Format -> (params, Path.Values -> Try(Path.Values, []))]
 	url = |path, params| {
@@ -90,75 +95,48 @@ Path :: Str.{
 	}
 }
 
+# The HTTP host rejects empty segments before routing. A link beginning
+# with two slashes would also be interpreted as a reference to another host.
+link_pattern = |text|
+	if Str.contains(text, "//") {
+		Err(InvalidPattern(text))
+	} else {
+		RoutePattern.parse(text)
+	}
+
 fill : Path, List((Str, Str)) -> Try(Str, [MissingParam(Str), UnknownParam(Str), InvalidValue(Str)])
 fill = |path, values| {
 	text = Path.pattern(path)
-	parts = match parts_of(text) {
+	parsed = match link_pattern(text) {
 		Ok(found) => found
 		Err(_) => crash "roxum Path: invalid route pattern `${text}`"
 	}
 	for (name, _) in values {
-		known = List.any(parts, |part| part == Param(name) or part == Rest(name))
-		if !known { return Err(UnknownParam(name)) }
+		if !List.contains(parsed.names, name) { return Err(UnknownParam(name)) }
 	}
 	var $built = ""
-	for part in parts {
+	for part in parsed.parts {
 		piece = match part {
 			Literal(value) => value
-			Param(name) => {
+			Param(name) | Rest(name) => {
 				value = value_of(values, name)?
-				encode_segment(value, name)?
-			}
-			Rest(name) => {
-				value = value_of(values, name)?
-				var $encoded = []
-				for segment in Str.split_on(value, "/") {
-					$encoded = List.append($encoded, encode_segment(segment, name)?)
+				if !RoutePattern.is_safe_param(value) { return Err(InvalidValue(name)) }
+				if part == Rest(name) {
+					Str.join_with(List.map(Str.split_on(value, "/"), PercentEncoding.encode), "/")
+				} else {
+					PercentEncoding.encode(value)
 				}
-				Str.join_with($encoded, "/")
 			}
 		}
 		$built = "${$built}/${piece}"
 	}
-	Ok(if Str.is_empty($built) { "/" } else { $built })
-}
-
-parts_of = |text| {
-	if !Str.starts_with(text, "/") { return Err(Invalid) }
-	var $parts = []
-	for segment in List.drop_first(Str.split_on(text, "/"), 1) {
-		if Str.starts_with(segment, "{*") and Str.ends_with(segment, "}") {
-			$parts = List.append($parts, Rest(name_between(segment, 2)))
-		} else if Str.starts_with(segment, "{") and Str.ends_with(segment, "}") {
-			$parts = List.append($parts, Param(name_between(segment, 1)))
-		} else if Str.contains(segment, "{") or Str.contains(segment, "}") {
-			return Err(Invalid)
-		} else if segment != "" {
-			$parts = List.append($parts, Literal(segment))
-		} else if $parts != [] {
-			# A trailing slash stays significant.
-			$parts = List.append($parts, Literal(""))
-		}
-	}
-	Ok($parts)
-}
-
-name_between = |segment, skip| {
-	bytes = List.drop_first(segment.to_utf8(), skip)
-	Str.from_utf8_lossy(List.take_first(bytes, List.len(bytes) - 1))
+	Ok($built)
 }
 
 value_of = |values, name|
 	match List.find_first(values, |(key, _)| key == name) {
 		Ok((_, value)) => Ok(value)
 		Err(_) => Err(MissingParam(name))
-	}
-
-encode_segment = |value, name|
-	if value == "" or value == "." or value == ".." {
-		Err(InvalidValue(name))
-	} else {
-		Ok(PercentEncoding.encode(value))
 	}
 
 article = Path.new("/articles/{id}")
@@ -189,3 +167,19 @@ expect Path.url(Path.new("/users/"), {}) == Ok("/users/")
 expect Path.url(Path.new("/orgs/{org}/users/{id}"), { id: 2.U64, org: "a" }) == Ok("/orgs/a/users/2")
 expect Path.url(Path.new("/files/{*rest}"), { rest: "a b/c" }) == Ok("/files/a%20b/c")
 expect Path.url(Path.new("/files/{*rest}"), { rest: "a/../b" }) == Err(InvalidValue("rest"))
+
+# Check the decoded value before encoding slashes or splitting a catch-all.
+expect Path.url(article, { id: "/a" }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: "a/./b" }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: "a/.." }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: "a\u(0)" }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: "a/" }) == Ok("/articles/a%2F")
+expect Path.url(article, { id: "a//" }) == Err(InvalidValue("id"))
+expect Path.url(Path.new("/files/{*rest}"), { rest: "" }) == Err(InvalidValue("rest"))
+expect Path.url(Path.new("/files/{*rest}"), { rest: "a//b" }) == Err(InvalidValue("rest"))
+expect Path.url(Path.new("/files/{*rest}"), { rest: "a/b/" }) == Ok("/files/a/b/")
+expect Path.url(Path.new("/%61/{id}/"), { id: 1.U8 }) == Ok("/%61/1/")
+
+# Only the root and a single trailing slash may have an empty segment.
+expect List.all(["//docs/{id}", "/docs//{id}", "/docs/{id}//"], |pattern|
+	link_pattern(pattern) == Err(InvalidPattern(pattern)))

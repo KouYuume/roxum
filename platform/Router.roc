@@ -12,6 +12,7 @@ import Reply
 import RouteContext
 import RouteError
 import RouteProbe
+import RoutePattern
 import Routes
 import Respond
 
@@ -339,69 +340,16 @@ Router(model, tag, provided) :: {
 parse_pattern = |pattern|
 	if pattern == "*" {
 		Ok({ segments: [Segment.Asterisk], param_names: [], asterisk: Bool.True })
-	} else if !Str.starts_with(pattern, "/") {
-		Err(InvalidPattern(pattern))
 	} else {
-		parse_segments(List.drop_first(Str.split_on(pattern, "/"), 1), pattern)
+		parsed = RoutePattern.parse(pattern)?
+		segments = List.map(parsed.parts, |part|
+			match part {
+				Literal(value) => Segment.Static(normalize_segment(value))
+				Param(_) => Segment.Param
+				Rest(_) => Segment.CatchAll
+			})
+		Ok({ segments, param_names: parsed.names, asterisk: Bool.False })
 	}
-
-parse_segments = |parts, pattern| {
-	var $segments = []
-	var $names = []
-	var $index = 0
-	while $index < List.len(parts) {
-		part = list_get(parts, $index)
-		match parse_segment(part) {
-			Err(_) => return Err(InvalidPattern(pattern))
-			Ok(Static(value)) => { $segments = List.append($segments, Segment.Static(value)) }
-			Ok(ParamName(name)) => {
-				if List.any($names, |existing| existing == name) { return Err(DuplicateParameter(name)) }
-				$segments = List.append($segments, Segment.Param)
-				$names = List.append($names, name)
-			}
-			Ok(CatchAllName(name)) => {
-				if $index + 1 != List.len(parts) { return Err(CatchAllMustBeLast(pattern)) }
-				if List.any($names, |existing| existing == name) { return Err(DuplicateParameter(name)) }
-				$segments = List.append($segments, Segment.CatchAll)
-				$names = List.append($names, name)
-			}
-		}
-		$index = $index + 1
-	}
-	Ok({ segments: $segments, param_names: $names, asterisk: Bool.False })
-}
-
-parse_segment = |segment|
-	if Str.starts_with(segment, "{") and Str.ends_with(segment, "}") {
-		bytes = Str.to_utf8(segment)
-		inner_bytes = List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 })
-		if List.first(inner_bytes) == Ok(42) {
-			name = Str.from_utf8_lossy(List.drop_first(inner_bytes, 1))
-			if valid_name(name) { Ok(CatchAllName(name)) } else { Err(Invalid) }
-		} else {
-			name = Str.from_utf8_lossy(inner_bytes)
-			if valid_name(name) { Ok(ParamName(name)) } else { Err(Invalid) }
-		}
-	} else if Str.starts_with(segment, "{") or Str.ends_with(segment, "}") {
-		Err(Invalid)
-	} else if segment == "." or segment == ".." {
-		Err(Invalid)
-	} else {
-		Ok(Static(normalize_segment(segment)))
-	}
-
-valid_name = |name| {
-	bytes = Str.to_utf8(name)
-	if List.is_empty(bytes) {
-		Bool.False
-	} else {
-		first = list_get(bytes, 0)
-		(is_ascii_alpha(first) or first == 95)
-			and List.all(List.drop_first(bytes, 1), |byte| is_ascii_alpha(byte) or (byte >= 48 and byte <= 57) or byte == 95)
-	}
-}
-
-is_ascii_alpha = |byte| (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
 
 add_route = |router, pattern, parsed, methods| {
 	if List.is_empty(methods) { return Err(InvalidPattern(pattern)) }
@@ -901,7 +849,7 @@ decode_params = |names, captures| {
 	var $index = 0
 	while $index < List.len(names) {
 		decoded = percent_decode(list_get(captures, $index))?
-		if !is_safe_param(decoded) { return Err(UnsafeParam) }
+		if !RoutePattern.is_safe_param(decoded) { return Err(UnsafeParam) }
 		$params = List.append($params, PathParam.{ name: list_get(names, $index), value: decoded })
 		$index = $index + 1
 	}
@@ -930,20 +878,6 @@ percent_decode = |value| {
 		Ok(text) => Ok(text)
 		Err(_) => Err(InvalidUtf8)
 	}
-}
-
-## A decoded value a handler can join under a base directory: no NUL, and
-## once split on `/`, no `.` or `..` segment and no empty segment except a
-## trailing one. A leading `/` (from `%2F`) would make the value an absolute
-## path, which many path joins put in place of the base.
-is_safe_param = |value| {
-	if !Str.contains(value, "/") {
-		return value != "." and value != ".." and !Str.contains(value, "\u(0)")
-	}
-	parts = Str.split_on(value, "/")
-	!List.contains(Str.to_utf8(value), 0)
-		and !List.any(parts, |part| part == "." or part == "..")
-		and !List.any(List.drop_last(parts, 1), Str.is_empty)
 }
 
 ## Rewrites percent-encoding to one form so a static segment matches every
@@ -1097,18 +1031,6 @@ expect normalize_segment("%ff") == "%ff"
 expect normalize_segment("50%") == "50%"
 expect normalize_segment("5%2") == "5%2"
 expect normalize_segment("a%zz") == "a%zz"
-
-expect is_safe_param("a.b")
-expect is_safe_param("..a/b..")
-expect !is_safe_param(".")
-expect !is_safe_param("..")
-expect !is_safe_param("a/../b")
-expect !is_safe_param("a\u(0)")
-# A leading `/` or an empty segment inside; a trailing `/` is kept.
-expect !is_safe_param("/etc")
-expect !is_safe_param("a//b")
-expect is_safe_param("a/")
-expect is_safe_param("a/b")
 
 probe_handler = Handler.static(|{}| Reply.empty)
 

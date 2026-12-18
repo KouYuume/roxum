@@ -1,6 +1,7 @@
 app [program] { pf: platform "../../platform/main.roc" }
 
 import pf.Method
+import pf.Path
 import pf.PathParam
 import pf.RouteProbe
 import pf.Handler
@@ -76,3 +77,20 @@ param = |context, name|
 expect Router.probe(routes, Method.GET, "/users/me") == RouteProbe.Found([])
 expect Router.probe(routes, Method.GET, "/users/42") == RouteProbe.Found([PathParam.{ name: "id", value: "42" }])
 expect Router.probe(routes, Method.POST, "/users/42") == RouteProbe.MethodNotAllowed("GET, HEAD, DELETE")
+
+# A slash within a parameter stays encoded. A catch-all keeps segment separators.
+user_path = Path.new("/users/{id}")
+file_path = Path.new("/files/{*rest}")
+
+round_trip = |url, name, value|
+	match url {
+		Ok(path) => Router.probe(routes, Method.GET, path) == RouteProbe.Found([PathParam.{ name, value }])
+		Err(_) => Bool.False
+	}
+
+expect round_trip(Path.url(user_path, { id: "a/b" }), "id", "a/b")
+expect round_trip(Path.url(user_path, { id: "a/" }), "id", "a/")
+expect round_trip(Path.url(user_path, { id: "%2F" }), "id", "%2F")
+expect round_trip(Path.url(file_path, { rest: "a b/c" }), "rest", "a b/c")
+expect round_trip(Path.url(file_path, { rest: "a/b/" }), "rest", "a/b/")
+expect Path.url(user_path, { id: "a//b" }) == Err(InvalidValue("id"))

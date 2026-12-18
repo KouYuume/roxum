@@ -42,3 +42,4 @@ run_negative fallback-conflict.roc "two custom fallbacks answer for the same pat
 run_negative merged-fallback.roc "the right router in a merge cannot have its own fallback"
 run_negative nested-before-routing.roc "a nested router cannot have before_routing checks"
 run_negative merged-before-routing.roc "the right router in a merge cannot have before_routing checks"
+run_negative path-catchall-nonterminal.roc "roxum Path: invalid route pattern"
