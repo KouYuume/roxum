@@ -174,8 +174,6 @@ pub const PendingOutput = struct {
     deadline: net.Deadline,
 };
 
-const pending_allocator = std.heap.smp_allocator;
-
 pub const continue_response = request_reader.continue_response;
 
 pub const BodyPrefetch = enum {
@@ -592,10 +590,9 @@ pub const Session = struct {
         return outcome_after;
     }
 
-    /// Transfers the unwritten response bytes, if any, to the caller. The
-    /// caller frees them with `std.heap.smp_allocator`.
-    /// The allocation is handed over whole: shrinking it could fail, and a
-    /// shorter slice must not be freed in place of the original.
+    /// Transfers ownership of any unwritten response bytes to the caller.
+    /// The caller writes only `allocation[0..length]` and passes the full
+    /// `allocation` to `raw_bytes.free` so it can recover the backing capacity.
     pub fn takePendingOutput(self: *Session) ?PendingOutput {
         if (self.pending_length == 0) return null;
         const output = PendingOutput{
