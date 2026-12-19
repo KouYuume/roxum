@@ -65,6 +65,24 @@ test "synthetic headers cover omitted close and keep-alive connection policy" {
     }
 }
 
+test "streaming Connection follows chunked framing or stands alone without a body" {
+    var buffer: [2]framing.Header = undefined;
+    const regular = framing.RequestSemantics.regular;
+    const closing = try framing.planStreaming(200, framing.HttpVersion.http_1_1, framing.ResponseConnection.close, regular);
+    const chunked = closing.syntheticHeaders(&buffer);
+    try std.testing.expectEqual(@as(usize, 2), chunked.len);
+    try std.testing.expectEqualStrings("Transfer-Encoding", chunked[0].name);
+    try std.testing.expectEqualStrings("chunked", chunked[0].value);
+    try std.testing.expectEqualStrings("Connection", chunked[1].name);
+    try std.testing.expectEqualStrings("close", chunked[1].value);
+
+    const reusable = try framing.planStreaming(204, framing.HttpVersion.http_1_0, framing.ResponseConnection.keep_alive, regular);
+    const bodyless = reusable.syntheticHeaders(&buffer);
+    try std.testing.expectEqual(@as(usize, 1), bodyless.len);
+    try std.testing.expectEqualStrings("Connection", bodyless[0].name);
+    try std.testing.expectEqualStrings("keep-alive", bodyless[0].value);
+}
+
 test "statuses without message content reject body length boundaries" {
     const informational_statuses = [_]u16{ 100, 101, 198, 199 };
     for (informational_statuses) |status| {
