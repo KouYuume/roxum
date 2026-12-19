@@ -76,11 +76,14 @@ Fallback(model, tag, provided) := {
 ## `.` or `..`. A trailing slash is not removed: `/users` and `/users/` are
 ## different routes.
 ##
-## Static segments are compared after normalizing percent-encoding (RFC 3986
-## §6.2.2) on both sides: an encoded unreserved character is decoded and other
-## escapes use uppercase hex. So `/%61dmin` matches the static route `/admin`,
-## and the route's layers run for it. `%2F` stays encoded and never separates
-## segments.
+## For static matches, the router decodes percent escapes in both the pattern
+## and the request, including reserved characters and UTF-8 sequences.
+## For example, `/users/%40me` matches `/users/@me` and runs its layers.
+## Encoded slashes and percent signs stay escaped as `%2F` and `%25`, so an
+## encoded slash never splits a segment.
+## If decoding would produce invalid UTF-8, the original segment is used.
+## Static matching preserves malformed escapes in patterns and paths passed
+## to `Router.probe`. The HTTP server rejects malformed escapes before routing.
 ##
 ## Dispatch first picks a path, then a method. At each segment a static match
 ## is tried before a parameter, and a parameter before a catch-all; a branch
