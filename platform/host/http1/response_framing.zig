@@ -42,19 +42,7 @@ pub const Plan = struct {
             count += 1;
         }
 
-        const connection_value: ?[]const u8 = switch (self.response_connection) {
-            ResponseConnection.omit => null,
-            ResponseConnection.close => "close",
-            ResponseConnection.keep_alive => "keep-alive",
-        };
-        if (connection_value) |value| {
-            output[count] = .{
-                .name = "Connection",
-                .value = value,
-            };
-            count += 1;
-        }
-        return output[0..count];
+        return finishHeaders(output, count, self.response_connection);
     }
 };
 
@@ -81,21 +69,19 @@ pub const StreamingPlan = struct {
             count += 1;
         }
 
-        const connection_value: ?[]const u8 = switch (self.response_connection) {
-            ResponseConnection.omit => null,
-            ResponseConnection.close => "close",
-            ResponseConnection.keep_alive => "keep-alive",
-        };
-        if (connection_value) |value| {
-            output[count] = .{
-                .name = "Connection",
-                .value = value,
-            };
-            count += 1;
-        }
-        return output[0..count];
+        return finishHeaders(output, count, self.response_connection);
     }
 };
+
+fn finishHeaders(output: *[2]Header, count: usize, connection: ResponseConnection) []const Header {
+    const value = switch (connection) {
+        ResponseConnection.omit => return output[0..count],
+        ResponseConnection.close => "close",
+        ResponseConnection.keep_alive => "keep-alive",
+    };
+    output[count] = .{ .name = "Connection", .value = value };
+    return output[0 .. count + 1];
+}
 
 pub fn validateApplicationHeader(name: []const u8) Error!void {
     if (std.ascii.eqlIgnoreCase(name, "content-length") or
