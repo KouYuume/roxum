@@ -59,10 +59,19 @@ A trailing slash counts: `/users` and `/users/` are different paths, and `/files
 `/files/{*rest}`. [`roxum-normalize-path`](../../integrations/roxum-normalize-path/README.md) removes trailing slashes
 before routing, for an app that wants that.
 
-Static segments are compared after normalizing percent-encoding: an escaped unreserved character (`A-Z a-z 0-9 - .
-_ ~`) is decoded and other escapes use uppercase hex. So `/%61dmin` reaches the static route `/admin`, including its
-layers, rather than a `/{page}` route. `%2F` is never decoded for matching, so it cannot split a segment. A static
-pattern segment cannot be `.` or `..`. The pattern `*` matches only `OPTIONS *`; `/*` is an ordinary path.
+The router splits paths on `/` before comparing static segments. It decodes percent escapes in both the pattern
+and the request, including reserved characters such as `%40` (`@`) and `%3A` (`:`) and UTF-8 sequences such as
+`%C3%A9` (`é`). For example, `/users/%40me` reaches the static route `/users/@me` and runs its layers even when
+`/users/{id}` also matches.
+
+Two escapes stay encoded in uppercase hex during matching. An encoded slash (`%2F`) cannot split a segment,
+and an encoded percent sign (`%25`) stays distinct from a literal `%`. If decoding would produce invalid UTF-8
+(for example, `%FF`), the router uses the original segment for static matching.
+
+Static patterns and paths passed to `Router.probe` retain malformed escapes such as `%GG` during static matching.
+The HTTP server rejects request targets containing malformed escapes before routing.
+
+A static pattern segment cannot be `.` or `..`. The pattern `*` matches only `OPTIONS *`. The pattern `/*` is an ordinary path.
 
 `Router.route` crashes on an invalid or conflicting pattern. Because `routes` is a top-level value, that crash is a
 compile-time error that shows the message. `Router.try_route` returns the error instead.
