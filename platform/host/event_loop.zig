@@ -158,8 +158,8 @@ pub const Connection = struct {
     /// connection or hand over an incomplete head for a 408, or when to give
     /// up on a pending response write.
     timeout: net.Deadline = undefined,
-    /// Response bytes left for the loop to write: the first `output_length`
-    /// bytes of `output`, an `std.heap.smp_allocator` allocation freed whole.
+    /// The loop writes `output[output_sent..output_length]` and releases
+    /// the full buffer with `raw_bytes.free`.
     output: []u8 = &.{},
     output_length: usize = 0,
     output_sent: usize = 0,
