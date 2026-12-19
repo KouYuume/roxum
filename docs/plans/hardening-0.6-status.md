@@ -1,6 +1,8 @@
 # 0.6 hardening review status
 
-The [non-performance review](#verification-on-december-16-2026) is complete for `7cee838` on all three supported targets.
+The [follow-up on `13996e7`](#verification-on-december-19-2026) still needs
+x64musl release checks. The [December 16 review](#verification-on-december-16-2026)
+covered all three supported targets at `7cee838`.
 
 ## Baseline on December 4, 2026
 
@@ -893,3 +895,39 @@ The reviewed fixes and verification results meet the
 [non-performance review criteria](hardening-0.6.md#5-triage-verify-and-decide)
 for `7cee838`. No release blocker remains in the reviewed scope.
 Recheck subsequent code changes before applying this conclusion to another candidate.
+
+## Verification on December 19, 2026
+
+The [changes since the December 16 review](https://github.com/KouYuume/roxum/compare/7cee838...13996e7)
+include the first round of fixes in #259–#270 and twelve follow-ups to
+`428313c` in #271–#282. The follow-ups cover HTTP/1 response handling,
+HTTP client range responses and pool limits, route generation and matching,
+and the build and integration checks.
+
+The merge at `13996e7` has tree `ee7c970c08463b64b0f90704cd0ebff825f09ebe`.
+Local checks used Roc 0.1.0-RC2, Zig 0.17.1 and Python 3.13.15 with `ROC_SRC` set.
+
+| Target | Evidence |
+|---|---|
+| arm64mac | `python3 tools/check.py` passed 668 jobs on `eb6382f`, whose tree matches the merge. The hosted U8 ABI and Caddy 2.8.4 checks also passed on the merge. |
+| arm64musl | `tools/release-check.sh --jobs 3` passed 667 jobs on `13996e7` in an isolated Docker checkout. This included ThreadSanitizer. The router and Protobuf fuzz jobs ran only on arm64mac. |
+| x64musl | Full release checks remain unverified on `13996e7`. The December 16 run predates these fixes. |
+
+On arm64mac, the execution-model contracts passed and all 21 pinned
+httparse outcomes matched. The axum comparison found seven expected
+differences in 70 requests. The generated httparse mutations were not rerun.
+
+[Fast CI](https://github.com/KouYuume/roxum/actions/runs/50438882343) and
+[dependency checks](https://github.com/KouYuume/roxum/actions/runs/50438882339)
+passed on `13996e7`.
+
+### Intermittent gRPC Echo failure
+
+In one run of [#264](https://github.com/KouYuume/roxum/pull/264), the client
+received no Echo trailers after a stream reset through the Unix socket proxy.
+On arm64mac,
+all ten repetitions of [the pressure and cancellation check](../../tests/grpc-streaming/pressure.py)
+passed on the merged tree with the tracking allocator and interpreter.
+The cause remains unknown. If it recurs, the gRPC maintainers should capture
+the Echo status, whether the worker is still running and the proxy diagnostics
+from the same trial.
