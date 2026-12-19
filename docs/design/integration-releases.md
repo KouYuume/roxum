@@ -12,6 +12,12 @@ generate TLS certificates with a shell script. The gRPC tests use the Protobuf
 generator and wire package. These inputs affect the digest but do not count
 toward the integration package size.
 
+`tools/check-integration-coverage.py` checks the repository-relative Python
+and shell scripts named in each application's `checks` and `verify` commands
+in `tools/check.py`. List their external inputs explicitly, including negative
+fixtures and the modules those fixtures import. The coverage check does not
+follow imports or nested commands.
+
 Set `max_unpacked_bytes` to a positive integer. Both the manifest checker
 and release packager accept a package whose expanded size equals the limit.
 Each integration name must be unique. Two entries cannot use the same package root file, even through different paths.

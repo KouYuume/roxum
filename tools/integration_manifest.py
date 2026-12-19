@@ -1,4 +1,12 @@
-"""Read integration package limits from the compatibility manifest."""
+"""Shared integration package inputs and size limits."""
+
+
+def package_files(package_root):
+    return sorted(
+        path
+        for path in package_root.parent.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    )
 
 
 def unpacked_size_limit(integration):

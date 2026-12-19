@@ -33,11 +33,16 @@
       "platform_versions": "^0.5",
       "requires_platform_sha256": "2deaa7dd5737a6da046b4171eb2a45f3cd9c80cf9902364516a7bbef65a4dd7b",
       "compatibility_files": [
+        "tests/platform-package/checks.sh",
+        "tests/platform-package/negative/private-api/main.roc",
+        "tests/platform-package/negative/private-api/PrivateApi.roc",
+        "tests/platform-package/negative/purity/main.roc",
+        "tests/platform-package/negative/purity/PurityViolation.roc",
         "tests/platform-package/run.sh",
         "tests/platform-package/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "1402834754834f2ef94694beac1e07907dcd9018d4b73a09b05d4a24cc15b4a7",
+      "compatibility_sha256": "5da3dfaf6178c474ee6b1c22135e7cfd8a5952dace28368f3f47e1443163b48d",
       "max_unpacked_bytes": 65536
     },
     {
@@ -50,12 +55,13 @@
       "platform_versions": "^0.5",
       "requires_platform_sha256": "2deaa7dd5737a6da046b4171eb2a45f3cd9c80cf9902364516a7bbef65a4dd7b",
       "compatibility_files": [
+        "integrations/roxum-sse/example/checks.sh",
         "integrations/roxum-sse/example/unsafe-event.roc",
         "integrations/roxum-sse/example/run.sh",
         "integrations/roxum-sse/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "ec84f5572f3d34561117ff422de78085c2bfe58789198088975dc32831d7b524",
+      "compatibility_sha256": "45468d9ddef7d74c915bc151227d75242af764ce39b3c69665f3c19d331c5471",
       "max_unpacked_bytes": 65536
     },
     {
