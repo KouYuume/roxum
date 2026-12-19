@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from integration_manifest import unpacked_size_limit
+from integration_manifest import package_files, unpacked_size_limit
 
 
 PLATFORM_DEPENDENCY = re.compile(r'\bpf\s*:\s*platform\s*"([^"]+)"')
@@ -51,14 +51,6 @@ def files_for_globs(root, patterns):
             fail(f"platform source glob matched no files: {pattern!r}")
         files.update(matches)
     return sorted(files)
-
-
-def package_files(package_root):
-    return sorted(
-        path
-        for path in package_root.parent.rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts
-    )
 
 
 def digest_files(root, paths, prefix=None):

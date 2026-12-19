@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,41 @@ def expect_invalid(name, manifest, expected, *, refresh):
         raise RuntimeError(f"{name}: missing {expected!r}: {result.stderr}")
 
 
+def check_script_coverage():
+    sys.path.insert(0, str(ROOT / "tools"))
+    coverage = runpy.run_path(str(ROOT / "tools/check-integration-coverage.py"))
+    runner = coverage["load_runner"]()
+    # A refreshed digest alone cannot reveal that a script was left out.
+    for name, path in (
+        ("roxum-platform-spike", "tests/platform-package/checks.sh"),
+        ("roxum-sse", "integrations/roxum-sse/example/checks.sh"),
+        ("roxum-http-client", "tests/http-client/variant.sh"),
+        ("roxum-grpc", "tests/grpc-streaming/verify.py"),
+    ):
+        entries = copy.deepcopy(BASE["integrations"])
+        entry = next(item for item in entries if item["name"] == name)
+        entry["compatibility_files"].remove(path)
+        problems = list(coverage["application_problems"](entries, runner))
+        if problems != [f"{name}: missing verification script in compatibility_files: {path}"]:
+            raise RuntimeError(f"unexpected coverage result without {path}: {problems}")
+
+    # The same external verifier can be reached through the package directory.
+    sse = next(test for test in runner.TESTS if test.name == "test-m9p4")
+    verifier = "integrations/roxum-sse/example/verify.py"
+    sse.verify[sse.verify.index(verifier)] = "integrations/roxum-sse/package/../example/verify.py"
+    entry = copy.deepcopy(next(item for item in BASE["integrations"] if item["name"] == "roxum-sse"))
+    entry["compatibility_files"].remove(verifier)
+    problems = list(coverage["application_problems"]([entry], runner))
+    if len(problems) != 1 or "verify.py" not in problems[0]:
+        raise RuntimeError(f"missing verifier through package directory: {problems}")
+    entry["compatibility_files"].append("./" + verifier)
+    problems = list(coverage["application_problems"]([entry], runner))
+    if problems:
+        raise RuntimeError(f"equivalent verifier paths rejected: {problems}")
+
+
 def main():
+    check_script_coverage()
     for refresh in (False, True):
         for version in (1, 3, 2.0, "2"):
             expect_invalid(
@@ -173,6 +208,14 @@ def main():
     )
     # Dropping any external input must invalidate the recorded E2E digest.
     for name, paths in {
+        "roxum-platform-spike": [
+            "tests/platform-package/checks.sh",
+            "tests/platform-package/negative/private-api/main.roc",
+            "tests/platform-package/negative/private-api/PrivateApi.roc",
+            "tests/platform-package/negative/purity/main.roc",
+            "tests/platform-package/negative/purity/PurityViolation.roc",
+        ],
+        "roxum-sse": ["integrations/roxum-sse/example/checks.sh"],
         "roxum-http-client": ["tests/http-client/config/base.toml", "tests/http-client/variant.sh"],
         "roxum-grpc": [
             "tools/protoc-gen-roc/protoc-gen-roc",
