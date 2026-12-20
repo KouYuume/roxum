@@ -24,9 +24,9 @@ import pf.Tcp
 ## })?
 ## ```
 ##
-## - One client sends to any URL. The worker's clients share the
-##   connections: at most 64 in use at once per origin, idle ones close
-##   after 90 seconds, and at most 100 stay idle
+## - One client sends to any URL. The worker's clients share the connections.
+##   By default, each thread adds 64 slots per origin and 100 idle slots
+##   across all origins. The default idle timeout is 90 seconds.
 ## - A 4xx or 5xx response is `Ok`; look at its status
 ## - A malformed status code or one outside 100..599 returns `HttpClientInvalidResponse`
 ## - Redirects are followed up to `maximum_redirects`. Switching to GET

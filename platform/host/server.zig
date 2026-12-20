@@ -160,9 +160,12 @@ fn serveAcceptor(
 ) !noreturn {
     const listen_options = ready.options;
     const application_limits = ready.settings.limits;
-    tcp_effect.setThreads(ready.settings.threads) catch {
-        diagnostics.startupFailed("Tcp.OriginLimits (or HttpClient.Limits) takes up to 1024 connections per origin and 65536 idle connections for each thread");
-        return error.StartupFailed;
+    tcp_effect.setThreads(ready.settings.threads) catch |err| switch (err) {
+        error.OriginLimitsTooLarge => {
+            diagnostics.startupFailed("Tcp.OriginLimits (or HttpClient.Limits) takes up to 1024 connections per origin and 65536 idle connections for each thread");
+            return error.StartupFailed;
+        },
+        error.OutOfMemory => return err,
     };
     handoff.* = try event_loop.Handoff.init(application_limits.maximum_connections);
     handoff.limits = application_limits;

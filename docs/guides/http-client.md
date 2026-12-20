@@ -162,14 +162,17 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
   and `http://example.com:80` share idle connections and the same limit. Each request keeps
   the host spelling from its URL in the `Host` header. Different hosts, ports, schemes, or TLS
   trust settings use separate pools.
-- At most 64 connections for each thread to one origin are in use at once. A request that finds them all in use
-  waits for one, and gets `HttpClientBusy` if none comes back before its deadline
-- Idle connections are reused, close after 90 seconds, and at most 100 for each thread stay idle across all origins
+- With `Auto`, a process with `N` threads can use up to `64 × N` connections at once per origin and keep
+  up to `100 × N` idle across all origins.
+  A request that finds all slots in use waits for one and gets `HttpClientBusy` if none comes back before its deadline.
+- During `init!`, `Auto` counts one thread. For example, if `init!` makes a request and returns a two-thread
+  configuration, the same pool can then serve 128 concurrent requests and reuse the connection opened in `init!`.
 - A regular `Connection` header containing `close` prevents reuse after the response. A `Connection` header
   sent through `secret_headers` always prevents reuse because the client cannot inspect its value.
   Other secret headers, such as `Authorization`, do not affect reuse.
 - All clients and threads in a process share these limits. Call `HttpClient.configure!` during `init!` before
-  the first outbound request. `Fixed` sets a total for the process.
+  the first outbound request. `Fixed` sets a process-wide count. In this example each origin gets up to
+  512 connections and all origins together can keep up to 800 idle connections.
 
   ```roc
   HttpClient.configure!(HttpClient.Limits.{
@@ -178,8 +181,12 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
   }).map_err(|_| StartupErr("invalid HTTP client limits"))?
   ```
 
-  The third limit, `idle_timeout_milliseconds`, defaults to 90 seconds. With `N` threads, startup fails
-  if a fixed count exceeds `1,024 × N` connections per origin or `65,536 × N` idle connections overall.
+  The third limit, `idle_timeout_milliseconds`, defaults to 90 seconds. The host closes expired connections
+  before expanding pools at startup and when acquiring or returning a connection. An expired connection
+  can stay open until the next check.
+
+  With `N` threads, startup fails if a fixed count exceeds `1,024 × N` connections per origin or
+  `65,536 × N` idle connections overall.
 
   The limits become final when `init!` returns or the host first tries to create an origin pool, whichever comes first.
   Later calls return `HttpClientInvalidConfig`, even if no outbound connection has opened or all have closed.
