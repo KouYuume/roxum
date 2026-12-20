@@ -206,10 +206,12 @@ def main(executable, certificates, contract_alloc):
                 # the app may already have answered: wait for the one connection.
                 wait_for(lambda: echo.counts()[0] == 1, "the echo server to count the first connection")
                 accepts, _ = echo.counts()
+                check("plain zero-byte read", get(port, "/zero-read/plain"), "ok")
+                check("TLS connections after plain zero-byte read", secure.counts()[0], 0)
                 for _ in range(10):
                     check("ping", get(port, "/line/plain/PING"), "PONG")
                 check("reuse", echo.counts()[0], accepts)
-                requests += 12
+                requests += 13
 
                 # Requests waiting for the server do not hold the worker.
                 echo.reset_max()
@@ -283,7 +285,10 @@ def main(executable, certificates, contract_alloc):
                 check("replaced", echo.counts()[0], accepts + 1)
                 requests += 1
 
+                check("TLS zero-byte read", get(port, "/zero-read/tls"), "ok")
+                check("TLS zero-byte read connection", secure.counts()[0], 1)
                 check("tls", get(port, "/line/tls/PING"), "PONG")
+                check("TLS reuse after zero-byte read", secure.counts()[0], 1)
                 check("tls reuse", get(port, "/line/tls/hello"), "ECHO hello")
                 check("TLS EOF without close_notify", get(port, "/line/tls/CLOSE"), "TcpFailed")
                 echo.close_on_upgrade.set()
@@ -295,7 +300,7 @@ def main(executable, certificates, contract_alloc):
                 check("refused", get(port, "/line/refused/PING"), "TcpConnectFailed")
                 check("secret", get(port, "/secret"), "GOT SECRET")
                 check("secret received", echo.secrets, [SECRET])
-                requests += 10
+                requests += 11
             finally:
                 stop(server)
             stderr.seek(0)

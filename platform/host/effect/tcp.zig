@@ -830,12 +830,13 @@ fn hostedTcpReadInner(handle: u64, maximum_bytes: u64, timeout_milliseconds: u64
         warnOverloaded();
         return received(.Overloaded);
     }
+    if (maximum_bytes == 0) return receivedBytes(abi.RocListWith(u8, false).empty());
     const deadline = tcp.Deadline.afterMilliseconds(timeout_milliseconds) catch {
         connection.broken = true;
         return received(.Failed);
     };
     var buffer: [maximum_read_bytes]u8 = undefined;
-    const limit = @max(1, @min(buffer.len, std.math.cast(usize, maximum_bytes) orelse buffer.len));
+    const limit: usize = @intCast(@min(buffer.len, maximum_bytes));
     const count: usize = if (connection.session) |session| blk: {
         session.setDeadline(deadline);
         break :blk session.read(buffer[0..limit]) catch |err| {
@@ -862,8 +863,12 @@ fn hostedTcpReadInner(handle: u64, maximum_bytes: u64, timeout_milliseconds: u64
         connection.broken = true;
         return received(.Failed);
     };
+    return receivedBytes(list);
+}
+
+fn receivedBytes(list: abi.RocListWith(u8, false)) abi.HostTcpReceived {
     var result: abi.HostTcpReceived = undefined;
-    result.tag = .Bytes;
+    result.tag = abi.HostTcpReceivedTag.Bytes;
     const payload: *abi.RocListWith(u8, false) = @ptrCast(@alignCast(&result.payload));
     payload.* = list;
     return result;
@@ -993,6 +998,29 @@ test "TCP lease registration failure passes the wake to the next waiter" {
     const handle = try beginLease(&pool, 0, &connections[0]);
     defer connections[0].close();
     try std.testing.expectEqual(&connections[0], leaseOf(handle).?.connection);
+}
+
+test "a zero-byte TCP read needs a live lease and memory headroom but no socket" {
+    defer clearOrigins();
+    const found = try makeOrigin("a.example", 443, null);
+    const connection = &found.pool.connections[0];
+    const handle = try beginLease(found.pool, maximum_pools + found.index, connection);
+
+    const result = hostedTcpRead(handle, 0, 0);
+    try std.testing.expectEqual(abi.HostTcpReceivedTag.Bytes, result.tag);
+    try std.testing.expectEqual(abi.RocListWith(u8, false).empty(), result.payload_bytes());
+    try std.testing.expect(!connection.broken);
+
+    const saved = request_memory.limit();
+    defer request_memory.setLimit(saved);
+    // Suppress the expected overload warning without changing the next test's rate limit.
+    const last_warning = last_overload_warning.swap(std.math.maxInt(u64), std.builtin.AtomicOrder.monotonic);
+    defer last_overload_warning.store(last_warning, std.builtin.AtomicOrder.monotonic);
+    request_memory.setLimit(request_memory.current());
+    try std.testing.expectEqual(abi.HostTcpReceivedTag.Overloaded, hostedTcpRead(handle, 0, 0).tag);
+    try std.testing.expect(connection.broken);
+    hostedTcpRelease(handle);
+    try std.testing.expectEqual(abi.HostTcpReceivedTag.Released, hostedTcpRead(handle, 0, 0).tag);
 }
 
 test "TCP lease registration is removed when opening an origin connection fails" {
