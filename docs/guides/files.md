@@ -136,6 +136,17 @@ the offsets. If the client rejects identity for an eligible 206, the layer retur
 without `Content-Range`. A handler that ignores `Range` and returns a whole in-memory body with
 status 200 can still use gzip.
 
+Dynamic gzip changes the response bytes, so the layer turns a strong `ETag` such as `"one"`
+into `W/"one"`. It keeps `"one"` for identity and preserves existing weak tags. This also
+applies to HEAD responses and to [trailers on buffered HTTP/2 responses](responses.md#finite-http2-trailers).
+Allow two extra bytes for `W/` in the header or trailer size limit.
+
+If your handler returns 304 itself, send the same `ETag` and `Vary` that a 200 would carry
+for that request. The layer leaves a handler's 304 unchanged. For example, if you only need
+weak comparison for `If-None-Match`, you can set `ETag: W/"one"` on both responses and
+include `Vary: Accept-Encoding` on the 304. A weak tag cannot satisfy a tag comparison
+in `If-Match`.
+
 The layer negotiates before invoking a stream writer or evaluating file validators and ranges. For eligible files,
 206, 304, 406 and 416 responses carry the same `Vary: Accept-Encoding` as the corresponding 200 response.
 The 406 and 416 responses omit both file validators and preserve unrelated application headers. An accepted

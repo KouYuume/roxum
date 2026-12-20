@@ -12,6 +12,7 @@ import pf.MethodRouter
 import pf.Reply
 import pf.ResponseHeader
 import pf.ResponseWriter
+import pf.RouteContext
 import pf.Router
 import pf.IpAddr
 import pf.Server
@@ -55,12 +56,29 @@ init! = |{}| {
 compressed : Handler(Model, [], {}) -> MethodRouter(Model, [], {})
 compressed = |handler| MethodRouter.get(handler).layer(Compression.layer(Compression.Options.{}))
 
+tagged_body : Str
+tagged_body = repeat("01234567", 16)
+
+strong_tag : ResponseHeader
+strong_tag = header("ETag", "\"one\"")
+
+trailing_etag : RouteContext({}) -> Try(Reply, Reply)
+trailing_etag = |context| {
+	param = List.first(context.path_params).map_err(|_| Reply.status(400))?
+	length = U64.from_str(param.value).map_err(|_| Reply.status(400))?
+	if length > 16_384 {
+		return Err(Reply.status(400))
+	}
+	opaque = Str.from_utf8_lossy(List.repeat('x', length))
+	Ok(Reply.text(tagged_body).with_trailers([header("ETag", "\"${opaque}\"")]))
+}
+
 partial_body : Str
 partial_body = repeat("01234567", 8)
 
 partial : Reply -> Reply
 partial = |reply|
-	reply.with_status(206).with_headers([header("Content-Range", "bytes 0-63/128"), header("x-test", "kept")])
+	reply.with_status(206).with_headers([header("Content-Range", "bytes 0-63/128"), header("x-test", "kept"), strong_tag])
 
 multipart_body : Str
 multipart_body = Str.join_with(
@@ -89,6 +107,13 @@ routes =
 	Router.new
 		.route("/json", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "application/json"))))
 		.route("/large", compressed(Handler.static(|{}| Reply.text(repeat("roxum compresses this line. ", 16)))))
+		.route("/etag", compressed(Handler.static(|{}| Reply.text(tagged_body).with_headers([strong_tag]))))
+		.route("/etag/weak", compressed(Handler.static(|{}| Reply.text(tagged_body).with_headers([header("etag", "W/\"two\"")]))))
+		.route("/etag/trailer/{length}", compressed(Handler.pure(trailing_etag)))
+		.route(
+			"/etag/stream",
+			compressed(Handler.static(|{}| Reply.stream(|writer| ResponseWriter.write!(writer, tagged_body.to_utf8())).with_headers([strong_tag]))),
+		)
 		.route("/partial", compressed(Handler.static(|{}| partial(Reply.text(partial_body)))))
 		.route(
 			"/multipart",
@@ -101,7 +126,7 @@ routes =
 		.route("/small", compressed(Handler.static(|{}| Reply.text("short"))))
 		.route("/image", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "image/png"))))
 		.route("/svg", compressed(Handler.static(|{}| Reply.text(json).replace_headers([header("content-type", "image/svg+xml")]))))
-		.route("/encoded", compressed(Handler.static(|{}| Reply.text(json).with_headers([header("content-encoding", "br")]))))
+		.route("/encoded", compressed(Handler.static(|{}| Reply.text(json).with_headers([header("content-encoding", "br"), strong_tag]))))
 		.route("/error", compressed(Handler.pure(|_context| Err(Reply.error(HttpError.bad_request(json))))))
 		.route(
 			"/narrow",
