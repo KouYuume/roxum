@@ -28,6 +28,8 @@ init! = |{}| Ok({ model: {}, listen: { endpoint: Server.Endpoint.Tcp({ address: 
 
 article = Path.new("/articles/{id}")
 
+doc = Path.new("/docs/a?b/{id}")
+
 route = |path, reply| MethodRouter.get(Handler.static(|{}| reply(path)))
 
 or_500 = |result|
@@ -67,7 +69,9 @@ routes =
 		.route("/lines", route({}, |_| Reply.json_lines(|lines| write_lines!(lines))))
 		.route("/lines-empty", route({}, |_| Reply.json_lines(|_lines| Ok({}))))
 		.route(Path.pattern(article), route({}, |_| Reply.text("article")))
-		.route("/link-number", route(42.U64, |id| or_500(numbered_link(id))))
+		.route(Path.pattern(doc), route({}, |_| Reply.text("doc")))
+		.route("/link-number", route(42.U64, |id| or_500(numbered_link(article, id))))
+		.route("/link-doc", route(42.U64, |id| or_500(numbered_link(doc, id))))
 		.route(
 			"/link/{id}",
 			MethodRouter.get(
@@ -85,9 +89,9 @@ routes =
 			),
 		)
 
-numbered_link : U64 -> Try(Reply, [BadLink])
-numbered_link = |id|
-	match Path.url(article, { id: id }) {
+numbered_link : Path, U64 -> Try(Reply, [BadLink])
+numbered_link = |path, id|
+	match Path.url(path, { id: id }) {
 		Ok(url) => Ok(Reply.text(url))
 		Err(_) => Err(BadLink)
 	}

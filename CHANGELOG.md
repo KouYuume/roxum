@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Path.url` now percent-encodes characters such as `?`, `#`, and spaces in static route segments while preserving existing escapes. `Path.new` rejects malformed escapes and segments that cannot be encoded without changing which route matches. Write a literal percent sign as `%25` in a pattern.
 - `Tcp.read!` with `maximum_bytes` set to zero now returns `Ok([])` without waiting or consuming a byte. Pass `1` to read one byte.
 - roxum-http-client and `Tcp.with_origin!` now apply the full `Auto` limit of 64 connections per thread to pools opened during `init!`. A two-thread process can use 128 connections to each such origin. To cap every origin at 64 connections per process, set `HttpClient.Limits.maximum_requests_per_host` or `Tcp.OriginLimits.connections_per_origin` to `Server.Count.Fixed(64)` before the first outbound request. This also caps origins first used after startup.
 - roxum-http-client now shares idle connections and the per-origin connection limit across ASCII case variations of a host name. The `Host` header keeps the spelling from each request URL. Update exact matches on the `origin` label in TCP pool metrics to use lowercase HTTP client host names.

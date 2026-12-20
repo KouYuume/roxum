@@ -15,6 +15,9 @@ Path :: Str.{
 	## malformed one, which at the top level fails when the app is built.
 	## Use a slash-prefixed pattern with unique parameter names and any
 	## catch-all at the end. A link cannot contain consecutive slashes.
+	## Write a literal percent sign as `%25`. Every escape must have two
+	## hexadecimal digits. A segment that decodes to invalid UTF-8 must
+	## already be fully encoded because the router matches it verbatim.
 	## The OPTIONS target `*` is not a path.
 	new : Str -> Path
 	new = |text|
@@ -23,14 +26,16 @@ Path :: Str.{
 			Err(_) => crash "roxum Path: invalid route pattern `${text}`"
 		}
 
-	## The pattern, for `Router.route`.
+	## The original pattern, for `Router.route`.
 	pattern : Path -> Str
 	pattern = |Path.(text)| text
 
-	## The path with each parameter filled in from the record `params`, whose
-	## fields hold a `Str`, an integer, a `Dec`, or a `Bool`. Values are
-	## percent-encoded, so one cannot add a segment; the slashes of a `{*rest}` value
-	## separate segments. Fails for a parameter with no value (`MissingParam`), a
+	## The path with each parameter filled in from the record `params`.
+	## Static segments keep existing escapes and encode characters such as
+	## `?` and `#` as path data. Fields hold a `Str`, an integer, a `Dec`, or
+	## a `Bool`. Values are percent-encoded, so one cannot add a segment.
+	## The slashes of a `{*rest}` value separate segments.
+	## Fails for a parameter with no value (`MissingParam`), a
 	## value for no parameter (`UnknownParam`), or a value the router would refuse:
 	## an empty value, NUL, a leading or repeated slash, or a `.` or `..` segment
 	## (`InvalidValue`). A single trailing slash is allowed.
@@ -97,17 +102,33 @@ Path :: Str.{
 
 # The HTTP host rejects empty segments before routing. A link beginning
 # with two slashes would also be interpreted as a reference to another host.
-link_pattern = |text|
+link_pattern = |text| {
 	if Str.contains(text, "//") {
-		Err(InvalidPattern(text))
-	} else {
-		RoutePattern.parse(text)
+		return Err(InvalidPattern(text))
+	}
+	parsed = RoutePattern.parse(text)?
+	if !List.all(parsed.parts, linkable) {
+		return Err(InvalidPattern(text))
+	}
+	Ok(parsed)
+}
+
+linkable = |part|
+	match part {
+		Param(_) | Rest(_) => Bool.True
+		Literal(value) =>
+			match PercentEncoding.decode(value) {
+				Ok(_) => Bool.True
+				# The router falls back to exact spelling for this segment.
+				Err(InvalidUtf8) => PercentEncoding.encode_literal(value) == value
+				Err(InvalidHex) | Err(InvalidPercentEncoding) => Bool.False
+			}
 	}
 
 fill : Path, List((Str, Str)) -> Try(Str, [MissingParam(Str), UnknownParam(Str), InvalidValue(Str)])
 fill = |path, values| {
 	text = Path.pattern(path)
-	parsed = match link_pattern(text) {
+	parsed = match RoutePattern.parse(text) {
 		Ok(found) => found
 		Err(_) => crash "roxum Path: invalid route pattern `${text}`"
 	}
@@ -117,7 +138,7 @@ fill = |path, values| {
 	var $built = ""
 	for part in parsed.parts {
 		piece = match part {
-			Literal(value) => value
+			Literal(value) => PercentEncoding.encode_literal(value)
 			Param(name) | Rest(name) => {
 				value = value_of(values, name)?
 				if !RoutePattern.is_safe_param(value) { return Err(InvalidValue(name)) }
@@ -179,6 +200,24 @@ expect Path.url(Path.new("/files/{*rest}"), { rest: "" }) == Err(InvalidValue("r
 expect Path.url(Path.new("/files/{*rest}"), { rest: "a//b" }) == Err(InvalidValue("rest"))
 expect Path.url(Path.new("/files/{*rest}"), { rest: "a/b/" }) == Ok("/files/a/b/")
 expect Path.url(Path.new("/%61/{id}/"), { id: 1.U8 }) == Ok("/%61/1/")
+
+# A literal is one path segment, even when it contains URL delimiters.
+docs = Path.new("/docs/a?b/{id}")
+expect Path.pattern(docs) == "/docs/a?b/{id}"
+expect Path.url(docs, { id: 42.U64 }) == Ok("/docs/a%3Fb/42")
+expect Path.url(Path.new("/a#b/鵬 x"), {}) == Ok("/a%23b/%E9%B5%AC%20x")
+expect Path.url(Path.new("/[x]\\y/\u(0)\t"), {}) == Ok("/%5Bx%5D%5Cy/%00%09")
+# Keep valid segment punctuation and the original spelling of escapes.
+expect Path.url(Path.new("/!$&'()*+,;=:@-._~"), {}) == Ok("/!$&'()*+,;=:@-._~")
+expect Path.url(Path.new("/%2f%25%3F?/{id}"), { id: "%2f?" }) == Ok("/%2f%25%3F%3F/%252f%3F")
+expect Path.url(Path.new("/%ff/?"), {}) == Ok("/%ff/%3F")
+expect Path.url(Path.new("/%FF%3F"), {}) == Ok("/%FF%3F")
+
+# Incomplete escapes and non-hex digits cannot appear in an HTTP target.
+expect List.all(["/%", "/%2", "/%2G", "/%GG/{id}", "/%20%/"], |pattern|
+	link_pattern(pattern) == Err(InvalidPattern(pattern)))
+# The router compares an invalid UTF-8 segment verbatim, so it cannot be rewritten.
+expect link_pattern("/%FF?") == Err(InvalidPattern("/%FF?"))
 
 # Only the root and a single trailing slash may have an empty segment.
 expect List.all(["//docs/{id}", "/docs//{id}", "/docs/{id}//"], |pattern|
