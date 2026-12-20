@@ -66,6 +66,7 @@ routes =
 	Router.new
 		.route("/fast", MethodRouter.get(Handler.static(|{}| Reply.text("fast\n"))))
 		.route("/line/{pool}/{line}", MethodRouter.get(Handler.effectful(line!)))
+		.route("/zero-read/{pool}", MethodRouter.get(Handler.effectful(zero_read!)))
 		.route("/new", MethodRouter.get(Handler.effectful(new!)))
 		.route("/discard", MethodRouter.get(Handler.effectful(discard!)))
 		.route("/fail-after-ping", MethodRouter.get(Handler.effectful(fail_after_ping!)))
@@ -97,10 +98,49 @@ exchange! = |connection, text| {
 	Ok(Str.from_utf8(bytes) ?? "?")
 }
 
+## A zero-byte read must succeed before the peer sends anything and
+## leave every byte of its reply for the next one-byte read.
+zero_read! : Model, RouteContext({}) => Try(Reply, Reply)
+zero_read! = |model, context| {
+	pool = if param(context, "pool") == "tls" {
+		model.tls
+	} else {
+		model.plain
+	}
+	answer = Tcp.with!(
+		pool,
+		|connection| {
+			if Tcp.read!(connection, 0, 0)? != [] {
+				return Err(ClientRefused)
+			}
+			Tcp.write!(connection, "PING\n".to_utf8(), 1_000)?
+			for expected in "PONG\n".to_utf8() {
+				if Tcp.read!(connection, 0, 1_000)? != [] {
+					return Err(ClientRefused)
+				}
+				if Tcp.read!(connection, 1, 1_000)? != [expected] {
+					return Err(ClientRefused)
+				}
+			}
+			Ok("ok")
+		},
+	)
+	Ok(Reply.text("${describe(answer)}\n"))
+}
+
 ## Whether the pool opened the connection for this request.
 new! : Model, RouteContext({}) => Try(Reply, Reply)
 new! = |model, _context| {
-	answer = Tcp.with!(model.plain, |connection| Ok(if Tcp.is_new!(connection) { "new" } else { "reused" }))
+	answer = Tcp.with!(
+		model.plain,
+		|connection| Ok(
+			if Tcp.is_new!(connection) {
+				"new"
+			} else {
+				"reused"
+			},
+		),
+	)
 	Ok(Reply.text("${describe(answer)}\n"))
 }
 
