@@ -161,7 +161,9 @@ readinessProbe:
 - `route` is the route pattern, as in the access log; `""` for a 405, the default 404, and answers the app did not
   give. An app with more than 512 route patterns gets `""` for all of them, with a warning at startup.
 - `status` is the exact code, and `outcome` is as in the access log.
-- `origin` is the pool's `host:port`. Past 64 origins, in the order first used, the rest are counted as `other`.
+- `origin` is the pool's `host:port`. For `HttpClient`, the host uses lowercase ASCII, so requests to
+  `https://EXAMPLE.com` and `https://example.com` both count toward `example.com:443` in the wait and hold
+  histograms. Past 64 origins, in the order first used, the rest are counted as `other`.
 - `worker` is the worker's number, from `0`. A worker is one of the processes the supervisor runs
   (`Server.ListenOptions.processes`, 1 by default); its gauges add up all its threads. A restarted worker keeps its
   number, so restarts do not add series.

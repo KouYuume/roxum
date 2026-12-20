@@ -87,7 +87,8 @@ HttpClient := [].{
 	## in flight at once per origin (`Auto`: 64 for each thread; `Fixed`
 	## takes 1 to 1024 for each thread), idle connections kept across all
 	## origins (`Auto`: 100 for each thread; `Fixed` takes 0 to 65536 for
-	## each thread), and how long one may stay idle.
+	## each thread), and how long one may stay idle. Host names that differ
+	## only in ASCII case share the same pool for the same port and TLS settings.
 	Limits := {
 		maximum_requests_per_host : Server.Count ?? Server.Count.Auto,
 		maximum_idle_connections : Server.Count ?? Server.Count.Auto,
@@ -343,7 +344,8 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 		Http => Tcp.Tls.Off
 		Https => client.tls
 	}
-	origin = Tcp.Origin.{ host: hop.url.host, port: hop.url.port, tls, reuse_idle }
+	# Match HttpUrl.same_origin while retaining the URL's authority for Host.
+	origin = Tcp.Origin.{ host: hop.url.host.with_ascii_lowercased(), port: hop.url.port, tls, reuse_idle }
 	Tcp.with_origin!(
 		origin,
 		remaining_milliseconds!(started, timeout)?,
