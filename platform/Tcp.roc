@@ -134,10 +134,11 @@ Tcp := [].{
 	## known only at run time. The host makes a pool for an origin when it is
 	## first used and drops it when it has no connections left.
 	##
-	## - At most 64 connections per origin are in use at once; a request that
-	##   finds them all in use waits for one
-	## - Idle connections close after 90 seconds, and at most 100 stay idle
-	##   across all origins; beyond that the oldest closes
+	## By default, each thread adds 64 slots per origin and 100 idle slots
+	## across all origins to the shared limits. A request waits when all
+	## slots for its origin are in use. The default idle timeout is 90 seconds.
+	## Expired connections close at the next pool check. When the idle limit
+	## is exceeded, the oldest idle connection closes.
 	##
 	## `timeout_milliseconds` bounds waiting for a connection, resolving,
 	## connecting, and the TLS handshake together. `TcpBusy` can mean the pool
@@ -166,6 +167,8 @@ Tcp := [].{
 	## `Fixed` takes 1 to 1024 for each thread), idle connections kept across
 	## all origins (`Auto`: 100 for each thread; `Fixed` takes 0 to 65536 for
 	## each thread), and how long one may stay idle (1 ms to one hour).
+	## `Auto` counts one thread during `init!`. Startup applies the final
+	## thread count to all pools, including those opened in `init!`.
 	OriginLimits := {
 		connections_per_origin : Server.Count ?? Server.Count.Auto,
 		idle_connections : Server.Count ?? Server.Count.Auto,

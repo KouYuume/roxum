@@ -504,17 +504,40 @@ pub fn hostedTcpConfigureOrigins(options: abi.HostTcpConfigure_originsArgs) call
 
 /// Freeze the validated limits before handlers run, even if `init!`
 /// never opened an origin pool.
-pub fn setThreads(threads: usize) error{OriginLimitsTooLarge}!void {
+pub fn setThreads(threads: usize) error{ OriginLimitsTooLarge, OutOfMemory }!void {
+    return setThreadsAt(threads, tcp.monotonicNanoseconds() catch null);
+}
+
+fn setThreadsAt(threads: usize, now: ?u64) error{ OriginLimitsTooLarge, OutOfMemory }!void {
     state_lock.lock();
     defer state_lock.unlock();
     if ((origin_limits.connections_per_origin orelse 0) > maximum_connections_per_pool * threads) return error.OriginLimitsTooLarge;
     if ((origin_limits.idle_connections orelse 0) > 65_536 * threads) return error.OriginLimitsTooLarge;
+
+    // Auto pools created in init! start with one thread's slots. Only here,
+    // between init! and the first request, can the slots move without
+    // invalidating a lease's pointer to a connection.
+    std.debug.assert(leases.count() == 0);
+    const count = connectionsPerOrigin(threads);
+    if (count > connectionsPerOrigin(thread_count)) {
+        // The last init! request may have finished long before init! returned.
+        // A pool with no unexpired connections needs no additional slots.
+        if (now) |value| closeExpiredIdle(value);
+    }
+    for (origins.items) |item| {
+        const pool = item orelse continue;
+        const previous = pool.connections.len;
+        if (previous == count) continue;
+        std.debug.assert(previous < count and pool.waiters.items.len == 0);
+        pool.connections = try std.heap.smp_allocator.realloc(pool.connections, count);
+        @memset(pool.connections[previous..], .{});
+    }
     thread_count = threads;
     origin_limits_frozen = true;
 }
 
-fn connectionsPerOrigin() usize {
-    return origin_limits.connections_per_origin orelse default_connections_per_origin * thread_count;
+fn connectionsPerOrigin(threads: usize) usize {
+    return origin_limits.connections_per_origin orelse default_connections_per_origin * threads;
 }
 
 fn idleOriginConnections() usize {
@@ -573,7 +596,7 @@ fn makeOrigin(host: []const u8, port: u16, bundle: ?*std.crypto.Certificate.Bund
     };
     const pool = try std.heap.smp_allocator.create(Pool);
     errdefer std.heap.smp_allocator.destroy(pool);
-    const connections = try std.heap.smp_allocator.alloc(Connection, connectionsPerOrigin());
+    const connections = try std.heap.smp_allocator.alloc(Connection, connectionsPerOrigin(thread_count));
     errdefer std.heap.smp_allocator.free(connections);
     @memset(connections, .{});
     const stored_host = try std.heap.smp_allocator.dupe(u8, host);
@@ -605,10 +628,9 @@ fn dropOriginIfUnused(index: usize) void {
     origins.items[index] = null;
 }
 
-/// Closes origin connections idle for longer than the limit. Runs when an
-/// origin connection is lent or returned, so an idle connection may stay
-/// open past the limit while no origin traffic happens; the check before
-/// lending replaces one the server has closed.
+/// Check idle time before growing origin pools at startup and when lending
+/// or returning an origin connection. An expired socket can remain open
+/// until the next check.
 fn closeExpiredIdle(now: u64) void {
     for (origins.items, 0..) |item, index| {
         const pool = item orelse continue;
@@ -1103,6 +1125,84 @@ test "startup freezes automatic origin limits without explicit configuration" {
     try std.testing.expectEqual(@as(usize, 200), idleOriginConnections());
 }
 
+test "startup scales automatic origin pools retained from init to the same size as new pools" {
+    const previous_threads = thread_count;
+    const now = 1_000 * std.time.ns_per_s;
+    for ([_]usize{ 1, 2 }) |threads| {
+        defer thread_count = previous_threads;
+        defer clearOrigins();
+
+        // A closed origin can leave a gap between two pools with idle connections.
+        const first = try testIdleOrigin("a.example", &.{now - 1});
+        const gap = try makeOrigin("b.example", 443, null);
+        const last = try testIdleOrigin("c.example", &.{now});
+        dropOriginIfUnused(gap.index);
+        var sockets: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &sockets));
+        defer tcp.closeSocket(sockets[1]);
+        first.pool.connections[0].socket = sockets[0];
+
+        try std.testing.expectEqual(@as(usize, 64), first.pool.connections.len);
+        try setThreadsAt(threads, now);
+        try std.testing.expect(origins.items[gap.index] == null);
+
+        const fresh = try makeOrigin("d.example", 443, null);
+        try std.testing.expectEqual(64 * threads, fresh.pool.connections.len);
+        for ([_]FoundOrigin{ first, last }, now - 1..) |found, since| {
+            const pool = poolAt(maximum_pools + found.index).?;
+            try std.testing.expectEqual(found.pool, pool);
+            try std.testing.expectEqual(fresh.pool.connections.len, pool.connections.len);
+            try std.testing.expectEqual(State.idle, pool.connections[0].state);
+            try std.testing.expectEqual(since, pool.connections[0].idle_since);
+            for (pool.connections[64..]) |slot| {
+                try std.testing.expectEqual(State.empty, slot.state);
+                try std.testing.expectEqual(@as(tcp.Socket, -1), slot.socket);
+                try std.testing.expect(slot.session == null);
+            }
+        }
+
+        const deadline = tcp.Deadline.fromNow(0, 1);
+        state_lock.lock();
+        const result = lend(first.pool, maximum_pools + first.index, deadline, deadline, true);
+        try std.testing.expectEqual(abi.HostTcpAcquiredTag.Lent, result.tag);
+        try std.testing.expectEqual(sockets[0], first.pool.connections[0].socket);
+        try std.testing.expect(!first.pool.connections[0].new);
+        hostedTcpRelease(first.pool.connections[0].handle);
+    }
+}
+
+test "startup drops expired origins before growth and preserves unexpired connections" {
+    const previous_threads = thread_count;
+    defer thread_count = previous_threads;
+    defer clearOrigins();
+
+    const now = 1_000 * std.time.ns_per_s;
+    const cutoff = now - origin_limits.idle_nanoseconds;
+    const expired = try testIdleOrigin("a.example", &.{ cutoff - 1, cutoff });
+    const mixed = try testIdleOrigin("b.example", &.{ cutoff, cutoff + 1 });
+    try setThreadsAt(2, now);
+
+    try std.testing.expect(origins.items[expired.index] == null);
+    try std.testing.expectEqual(@as(usize, 128), mixed.pool.connections.len);
+    try std.testing.expectEqual(State.empty, mixed.pool.connections[0].state);
+    try std.testing.expectEqual(State.idle, mixed.pool.connections[1].state);
+    try std.testing.expectEqual(cutoff + 1, mixed.pool.connections[1].idle_since);
+}
+
+test "startup keeps fixed origin limits for pools retained from init" {
+    const previous = origin_limits;
+    const previous_threads = thread_count;
+    defer origin_limits = previous;
+    defer thread_count = previous_threads;
+    defer clearOrigins();
+
+    try std.testing.expect(hostedTcpConfigureOrigins(fixedOriginLimits(1, 1)));
+    const found = try testIdleOrigin("a.example", &.{1});
+    try setThreads(2);
+    try std.testing.expectEqual(@as(usize, 1), found.pool.connections.len);
+    try std.testing.expectEqual(@as(usize, 1), idleOriginConnections());
+}
+
 test "startup validates and freezes fixed origin limits before the first pool" {
     const previous = origin_limits;
     const previous_threads = thread_count;
@@ -1129,7 +1229,7 @@ test "startup validates and freezes fixed origin limits before the first pool" {
             try setThreads(threads);
             try std.testing.expect(!hostedTcpConfigureOrigins(fixedOriginLimits(1, 0)));
             try std.testing.expect(!hostedTcpConfigureOrigins(fixedOriginLimits(connections + 1, idle + 1)));
-            try std.testing.expectEqual(case.connections, connectionsPerOrigin());
+            try std.testing.expectEqual(case.connections, connectionsPerOrigin(thread_count));
             try std.testing.expectEqual(case.idle, idleOriginConnections());
         }
     }
