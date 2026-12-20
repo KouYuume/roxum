@@ -95,8 +95,11 @@ HttpClient := [].{
 		idle_timeout_milliseconds : U64 ?? 90_000,
 	}
 
-	## Changes the process's connection limits. Call it in `init!`, before the
-	## first request; later, or with a limit outside its range, it fails.
+	## Changes the process's connection limits. Call it during `init!` before
+	## the first outbound request. It returns `HttpClientInvalidConfig` for
+	## a late call, a fixed request limit of zero, or an invalid idle timeout.
+	## Startup fails if a fixed count exceeds the limit for the final
+	## number of threads.
 	configure! : HttpClient.Limits => Try({}, [HttpClientInvalidConfig])
 	configure! = |HttpClient.Limits.({ maximum_requests_per_host, maximum_idle_connections, idle_timeout_milliseconds })|
 		Tcp.configure_origins!(

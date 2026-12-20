@@ -363,6 +363,12 @@ def main(executable, certificates, contract_alloc):
             try:
                 port = read_port(server)
 
+                # The first handler runs after startup, before any origin pool exists.
+                check("configure before the first outbound request", get(port, "/configure-late/plain/hello"),
+                      "HttpClientInvalidConfig")
+                check("no connection after rejected configuration", plain.counts(), 0)
+                requests += 1
+
                 # Even a later secret header must be checked before opening a connection.
                 for target in ("refused", "plain"):
                     check("invalid second secret", get(port, f"/bad-secret/{target}/hello"),

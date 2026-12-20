@@ -172,9 +172,11 @@ Tcp := [].{
 		idle_timeout_milliseconds : U64 ?? 90_000,
 	}
 
-	## Sets the origin pools' limits for this process. Call it in `init!`,
-	## before the first `with_origin!`; later, or with a limit outside its
-	## range, it is `TcpInvalidOriginLimits`.
+	## Sets the process's origin pool limits. Call it during `init!` before
+	## the first `with_origin!`. It returns `TcpInvalidOriginLimits` for a
+	## late call, a fixed connection limit of zero, or an invalid idle timeout.
+	## Startup fails if a fixed count exceeds the limit for the final
+	## number of threads.
 	configure_origins! : Tcp.OriginLimits => Try({}, [TcpInvalidOriginLimits])
 	configure_origins! = |Tcp.OriginLimits.({ connections_per_origin, idle_connections, idle_timeout_milliseconds })| {
 		(connections_auto, connections) = count_parts(connections_per_origin)

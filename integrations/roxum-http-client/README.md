@@ -39,7 +39,8 @@ The app names roc-lang/http by the same URL as this package, so that both use th
 - One client sends to any URL. The process's clients, on all its threads, share the connections: at most 64 for each
   thread in use at once per origin (scheme, host, port; a request that finds them all in use waits, then gets
   `HttpClientBusy`), idle ones close after 90 seconds, and at most 100 for each thread stay idle across origins.
-  `HttpClient.configure!` in `init!` changes them
+  Call `HttpClient.configure!` during `init!` before the first outbound request. After `init!` returns,
+  calls return `HttpClientInvalidConfig` even when no connections have opened
 - Host names that differ only in ASCII case share the same pool and connection limit.
   Each request keeps its URL's host spelling in the `Host` header. Different ports, schemes,
   and TLS trust settings use separate pools
