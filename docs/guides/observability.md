@@ -63,6 +63,10 @@ Each worker then writes one JSON line on stderr per response:
 
 When an `AfterHandler` stage replaces an answering route's reply, the log and metrics keep the answering route pattern. This also applies to a custom fallback and to a route whose parameter was rejected.
 
+For HTTP/1 streams, the access log and metrics keep the route and count each completed body write,
+even if the client disconnects or the writer crashes. The count excludes chunk framing. For gzip it
+includes the compressed bytes and the gzip trailer when a stream finishes, including during a graceful drain.
+
 Bodies, headers, cookies, query strings, and the client's address are never written. The path is left out by default
 because some apps put personal data or tokens in paths; the route pattern carries none and has few values, so it is
 the field to group and count by.

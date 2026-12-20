@@ -103,7 +103,6 @@ const Written = struct {
     chunked: bool = false,
     transmit_body: bool = false,
     reuse: bool = false,
-    body_bytes: u64 = 0,
     /// For a body of a known length: the bytes still to write. The
     /// connection closes when the body ends short of it.
     remaining: ?u64 = null,
@@ -122,6 +121,12 @@ const Written = struct {
         failed,
     };
 };
+
+// A cancelled writer never returns its route through rocHandle.
+fn setWrittenRoute(context: *anyopaque, route: []const u8) void {
+    const self: *Session = @ptrCast(@alignCast(context));
+    if (access_log.enabled()) self.access.route.set(route);
+}
 
 fn startWrittenThunk(context: *anyopaque, response: *const bridge.HttpResponse, keep_alive_milliseconds: u64, keep_alive_bytes: []const u8, ends_on_drain: bool, content_length: ?u64, gzip_body: bool) bool {
     const self: *Session = @ptrCast(@alignCast(context));
@@ -492,16 +497,23 @@ pub const Session = struct {
             .persistence = persistence_decision,
             .body_stream = if (body_stream_active) &body_stream else null,
         };
-        response_writer.activate(.{ .context = @ptrCast(self), .start = startWrittenThunk, .write = writeWrittenThunk, .abort = abortWrittenThunk });
+        response_writer.activate(.{
+            .context = @ptrCast(self),
+            .route = setWrittenRoute,
+            .start = startWrittenThunk,
+            .write = writeWrittenThunk,
+            .abort = abortWrittenThunk,
+        });
         const answered = bridge.rocHandle(
             model_root.retainForHandle(),
             roc_request,
         );
         response_writer.deactivate();
-        if (access_log.enabled()) self.access.route.set(answered.route.asSlice());
+        const started = self.written.?.state != Written.State.not_started;
+        if (!started and access_log.enabled()) self.access.route.set(answered.route.asSlice());
         answered.route.decref(roc_host);
         const response = answered.response;
-        if (self.written.?.state != Written.State.not_started) {
+        if (started) {
             // The handler wrote the body; the response is only its head.
             response.decref(roc_host);
             if (body_stream_active and !self.written.?.body_closed) body_effect.deactivate();
@@ -845,12 +857,7 @@ pub const Session = struct {
     /// connection then closes, as the request is abandoned.
     fn endThunk(context: *anyopaque) void {
         const self: *Session = @ptrCast(@alignCast(context));
-        const written = &self.written.?;
-        if (written.state != Written.State.writing) return;
-        if (access_log.enabled()) {
-            self.access.body_bytes = written.body_bytes;
-            self.access.outcome = access_log.Outcome.drained;
-        }
+        if (self.written.?.state != Written.State.writing) return;
         if (!self.endCompression()) return;
         _ = self.writeTerminator();
     }
@@ -903,7 +910,8 @@ pub const Session = struct {
         self.guard.writing = true;
         defer self.guard.writing = false;
         bridge.writeBodyPart(@ptrCast(&write_context), writeIovecs, bytes, written.chunked) catch return self.failWritten();
-        written.body_bytes += bytes.len;
+        // Count completed writes even if cancellation skips finishWritten.
+        if (access_log.enabled()) self.access.body_bytes += bytes.len;
         self.guard.last_write_at = net.monotonicNanoseconds() catch self.guard.last_write_at;
         return true;
     }
@@ -935,7 +943,6 @@ pub const Session = struct {
         defer if (written.counted) {
             _ = self.active_streams.?.fetchSub(1, std.builtin.AtomicOrder.monotonic);
         };
-        if (access_log.enabled()) self.access.body_bytes = written.body_bytes;
         switch (written.state) {
             Written.State.not_started => unreachable,
             // The host's answer closes the connection.
@@ -953,9 +960,8 @@ pub const Session = struct {
         return if (written.reuse) Outcome.reuse else Outcome.close;
     }
 
-    /// After the request's Roc code crashed: whether the head of a
-    /// written body went out, so no error response can follow. Gives back
-    /// the stream's place.
+    /// After a crash or cancellation, release the stream's place and report
+    /// whether the head went out, so no error response can follow.
     pub fn abandonWritten(self: *Session) bool {
         var written = self.written orelse return false;
         dropCompressor(&written);
