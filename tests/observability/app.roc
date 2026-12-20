@@ -1,6 +1,7 @@
 app [program] { pf: platform "../../platform/main.roc" }
 
 import "config/base.toml" as base_text : Str
+import pf.Compression
 import pf.Config
 import pf.Handler
 import pf.Instant
@@ -14,6 +15,7 @@ import pf.RouteContext
 import pf.Router
 import pf.IpAddr
 import pf.Server
+import pf.Sleep
 import pf.Tcp
 
 ## One worker with the access log mode and the queue timeout from the
@@ -75,6 +77,12 @@ routes =
 		.nest("/api/{tenant}", Router.new.route("/items/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("item\n")))))
 		.route("/teapot", MethodRouter.get(Handler.pure(teapot)))
 		.route("/stream", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| write_chunks!(writer, 2)))))
+		.route("/stream-crash/{id}", MethodRouter.get(Handler.static(|{}| Reply.stream(crash_after_chunk!))))
+		.route(
+			"/stream/{id}",
+			MethodRouter.get(Handler.static(|{}| Reply.stream_with(ResponseWriter.Options.{ ends_on_drain: Bool.True }, write_and_wait!)))
+				.layer(Compression.layer(Compression.Options.{})),
+		)
 		# A layer that answers with a new reply after the handler: the route
 		# still answered.
 		.route("/replaced", MethodRouter.get(Handler.static(|{}| Reply.text("inner\n"))).layer([Middleware.Stage.AfterHandler(|_model, _head, _reply| Reply.text("replaced\n"))]))
@@ -105,6 +113,20 @@ write_chunks! = |writer, remaining|
 		ResponseWriter.write!(writer, "abc".to_utf8())?
 		write_chunks!(writer, remaining - 1)
 	}
+
+crash_after_chunk! : ResponseWriter => Try({}, [StreamClosed])
+crash_after_chunk! = |writer| {
+	write_chunks!(writer, 1)?
+	crash "stream writer crash"
+}
+
+## Keep the writer suspended until the client disconnects or the worker drains.
+write_and_wait! : ResponseWriter => Try({}, [StreamClosed])
+write_and_wait! = |writer| {
+	write_chunks!(writer, 2)?
+	Sleep.millis!(60_000)
+	Ok({})
+}
 
 milliseconds_of : RouteContext({}) -> U64
 milliseconds_of = |context|

@@ -8,6 +8,8 @@ without running the app included:
   custom fallback as `fallback`, one a route's layer replaced after its
   handler), status, body bytes (none for HEAD, every chunk of a stream), and
   queue wait
+- a writer crash or disconnect preserves the completed chunks and route, and a
+  drained gzip stream counts the compressed body through its trailer
 - a 405, a malformed request (400), a crash (500), and a request refused
   after waiting past the queue timeout (503) name their outcome
 - the path is written without its query, only with `JsonLinesWithPath`
@@ -36,6 +38,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import children, read_port, stop  # noqa: E402
@@ -293,6 +296,72 @@ def wait_for(condition, label, timeout=15):
     raise RuntimeError(f"timed out waiting for {label}")
 
 
+def interrupted_streams(executable, directory):
+    port = free_port()
+    server = Server(executable, directory, "json_lines", metrics_port=port)
+    client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    crash_route = "/stream-crash/{id}"
+    route = "/stream/{id}"
+    body = b"abcabc"
+    try:
+        # Once the first chunk has gone out, a crash cannot replace the response with a 500.
+        client.request("GET", "/stream-crash/1")
+        with client.getresponse() as response:
+            check("status before writer crash", response.status, 200)
+            try:
+                response.read()
+            except http.client.IncompleteRead as exc:
+                check("chunk before writer crash", exc.partial, b"abc")
+            else:
+                raise RuntimeError("a crashed writer sent a complete response")
+        client.close()
+
+        client.request("GET", "/stream/1")
+        with client.getresponse() as response:
+            check("stream before disconnect", (response.status, response.read(len(body))), (200, body))
+        client.close()
+        # Both interrupted requests must be recorded before starting the drain.
+        wait_for(lambda: scrape(port).get(("roxum_queue_wait_seconds_count", ())) == 2, "the crash and disconnect", timeout=5)
+        samples = scrape(port)
+
+        client.request("GET", "/stream/2", headers={"Accept-Encoding": "gzip"})
+        with client.getresponse() as response:
+            check("stream before drain", (response.status, response.getheader("Content-Encoding")), (200, "gzip"))
+            decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            text = b""
+            encoded_bytes = 0
+            while len(text) < len(body):
+                part = response.read1(65536)
+                if not part:
+                    raise RuntimeError("gzip response ended before both chunks arrived")
+                encoded_bytes += len(part)
+                text += decoder.decompress(part)
+            check("gzip before drain", (text, decoder.eof), (body, False))
+            server.process.terminate()
+            tail = response.read()
+            encoded_bytes += len(tail)
+            check("gzip end", (decoder.decompress(tail), decoder.eof, decoder.unused_data), (b"", True, b""))
+        lines, other = server.finish(signaled=True)
+    finally:
+        client.close()
+        stop(server.process)
+        server.stderr.close()
+
+    observed = [(line.get("route"), line["status"], line["outcome"], line["body_bytes"]) for line in lines]
+    check("stream logs", observed, [
+        (crash_route, 200, "crashed", 3),
+        (route, 200, "client_closed", len(body)),
+        (route, 200, "drained", encoded_bytes),
+    ])
+    check("writer crash diagnostic", other, [
+        f"Roc crashed: pid={lines[0]['pid']} GET /stream-crash/1 request_id={lines[0]['request_id']}: stream writer crash",
+    ])
+    check("writer crash count", samples.get(requests_total(crash_route, "GET", "200", "crashed")), 1)
+    check("writer crash bytes", samples.get(("roxum_http_response_body_bytes_total", (("route", crash_route),))), 3)
+    check("disconnect count", samples.get(requests_total(route, "GET", "200", "client_closed")), 1)
+    check("disconnect bytes", samples.get(("roxum_http_response_body_bytes_total", (("route", route),))), len(body))
+
+
 def metrics(executable, directory):
     delay = DelayServer()
     port = free_port()
@@ -374,7 +443,7 @@ def metrics(executable, directory):
 
 def main(executable):
     with tempfile.TemporaryDirectory(prefix="roxum-observability-") as directory:
-        for case in [with_path, without_path, off, metrics]:
+        for case in [with_path, without_path, off, interrupted_streams, metrics]:
             case(executable, directory)
             print(f"  {case.__name__}: ok")
 
