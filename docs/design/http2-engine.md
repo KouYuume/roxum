@@ -331,9 +331,18 @@ trailers; serialization alone does not complete a write. Submitted responses ret
 through flow-control or socket stalls. An unfinished header block closes the connection because decoding spans the
 connection; body/write timeouts reset the stream. A blocked socket that cannot
 deliver that reset closes. These are I/O deadlines, not generic
-RPC execution deadlines. Request IDs retain the configured policy. Response access
-entries are recorded after terminal frame bytes leave the owner buffer; disconnect
-records pending entries as client-closed.
+RPC execution deadlines. Request IDs retain the configured policy.
+
+If protocol close comes first, the owner retains the access entry and its write
+deadline until the transport consumes the last response byte, even after the
+stream slot is reused. If an early finite reply has already been sent, the owner
+records it when input closes, independently of output pending on other streams.
+Streamed responses are recorded at terminal consumption, before the owner
+resets any unread input.
+If a write deadline expires, the owner marks the affected response as `timeout`
+before resetting the stream or closing the connection. A peer reset or disconnect
+records unfinished responses as `client_closed`. Both paths preserve failures
+already recorded for the stream.
 
 Drain sends GOAWAY with the engine's last processed stream ID. Existing admitted
 streams may finish, including those still receiving a body. Once no stream or

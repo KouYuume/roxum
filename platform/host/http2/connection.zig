@@ -1,5 +1,6 @@
 //! HTTP/2 connection state, accessed only under its worker connection lock.
 const std = @import("std");
+const access_log = @import("../access_log.zig");
 const engine = @import("engine.zig");
 const transport = @import("owner.zig");
 const input = @import("input.zig");
@@ -23,6 +24,11 @@ pub const Execution = struct {
     waiter: ?struct { target: *fiber.Fiber, serial: u64, body_limit: ?u64 = null, output: bool = false, completion: bool = false, ends_on_drain: bool = false } = null,
 };
 
+const CompletedAccess = struct {
+    entry: access_log.Entry,
+    write_deadline: u64,
+};
+
 pub const Connection = struct {
     owner: transport.Owner = undefined,
     budget: input.Budget = .{ .backing = std.heap.smp_allocator, .limit = 16 * 1024 * 1024 },
@@ -43,9 +49,9 @@ pub const Connection = struct {
     write_timeout: u64 = 0,
     execution_limit: ?u64 = null,
     finite_body_limit: u64 = 0,
-    completed_access: [16]@import("../access_log.zig").Entry = undefined,
+    completed_access: [16]CompletedAccess = undefined,
     completed_access_count: usize = 0,
-    access: [16]?@import("../access_log.zig").Entry = @splat(null),
+    access: [16]?access_log.Entry = @splat(null),
 
     pub fn create(socket: net.Socket, readiness: *poller.Poller, token: u64, limits: @import("../connection.zig").Limits) !*Connection {
         const self = try worker_memory.allocator().create(Connection);
@@ -112,7 +118,7 @@ pub const Connection = struct {
             const id = self.streams.leases.runningStream(ticket) orelse continue;
             const count = self.owner.engine.writeKeepAlive(id) catch |err| {
                 if (err != error.Closed) {
-                    if (self.access[ticket.slot]) |*entry| entry.outcome = @import("../access_log.zig").Outcome.encode_failed;
+                    if (self.access[ticket.slot]) |*entry| entry.outcome = access_log.Outcome.encode_failed;
                     self.cancelTimedOut(id);
                 }
                 continue;
@@ -176,15 +182,14 @@ pub const Connection = struct {
         self.owner.terminal = true;
         for (&self.access) |*entry| {
             if (entry.*) |*value| {
-                if (value.outcome == @import("../access_log.zig").Outcome.handled) value.outcome = @import("../access_log.zig").Outcome.client_closed;
-                @import("../access_log.zig").record(value, self.now);
+                failPending(value, access_log.Outcome.client_closed);
+                access_log.record(value, self.now);
             }
             entry.* = null;
         }
-        for (self.completed_access[0..self.completed_access_count]) |*entry| {
-            const Outcome = @import("../access_log.zig").Outcome;
-            if (entry.outcome == Outcome.handled or entry.outcome == Outcome.drained) entry.outcome = Outcome.client_closed;
-            @import("../access_log.zig").record(entry, self.now);
+        for (self.completed_access[0..self.completed_access_count]) |*completed| {
+            failPending(&completed.entry, access_log.Outcome.client_closed);
+            access_log.record(&completed.entry, self.now);
         }
         self.completed_access_count = 0;
         self.streams.disconnect();
@@ -204,8 +209,16 @@ pub const Connection = struct {
             return;
         }
         self.terminal_write_deadline = 0;
-        for (self.completed_access[0..self.completed_access_count]) |*entry| @import("../access_log.zig").record(entry, self.now);
+        for (self.completed_access[0..self.completed_access_count]) |*completed| access_log.record(&completed.entry, self.now);
         self.completed_access_count = 0;
+    }
+
+    fn failPending(entry: *access_log.Entry, outcome: access_log.Outcome) void {
+        if (entry.outcome == access_log.Outcome.handled or entry.outcome == access_log.Outcome.drained) entry.outcome = outcome;
+    }
+
+    fn markDrained(self: *Connection, ticket: streams.Ticket, entry: *access_log.Entry) void {
+        if (self.streams.entries[ticket.slot].drain_completion and entry.outcome == access_log.Outcome.handled) entry.outcome = access_log.Outcome.drained;
     }
 
     pub fn expire(self: *Connection, now: u64) void {
@@ -214,13 +227,14 @@ pub const Connection = struct {
         for (self.streams.entries, 0..) |entry, index| {
             const ticket = entry.ticket orelse continue;
             if (!self.streams.leases.executionExpired(ticket)) continue;
-            if (self.access[index]) |*value| {
-                if (value.outcome == @import("../access_log.zig").Outcome.handled) value.outcome = @import("../access_log.zig").Outcome.timeout;
-            }
+            if (self.access[index]) |*value| failPending(value, access_log.Outcome.timeout);
         }
         if ((self.header_deadline != 0 and now >= self.header_deadline) or
             (self.terminal_write_deadline != 0 and now >= self.terminal_write_deadline))
         {
+            for (self.completed_access[0..self.completed_access_count]) |*completed| {
+                if (now >= completed.write_deadline) failPending(&completed.entry, access_log.Outcome.timeout);
+            }
             self.failed = true;
             self.owner.runnable = true;
         }
@@ -229,7 +243,7 @@ pub const Connection = struct {
             if (body_deadline.* != 0 and now >= body_deadline.*) {
                 body_deadline.* = 0;
                 if (self.streams.entries[slot].ticket) |ticket| {
-                    if (self.access[slot]) |*entry| entry.outcome = @import("../access_log.zig").Outcome.timeout;
+                    if (self.access[slot]) |*entry| failPending(entry, access_log.Outcome.timeout);
                     if (self.streams.leases.stream(ticket)) |id| self.cancelTimedOut(id);
                 }
             }
@@ -238,6 +252,7 @@ pub const Connection = struct {
             deadline.* = 0;
             if (self.owner.watching_writable) self.failed = true;
             const ticket = self.streams.entries[slot].ticket orelse continue;
+            if (self.access[slot]) |*entry| failPending(entry, access_log.Outcome.timeout);
             if (self.streams.leases.stream(ticket)) |id| self.cancelTimedOut(id);
         }
     }
@@ -357,7 +372,7 @@ pub const Connection = struct {
                 self.deadlines[ticket.slot] = self.now +| self.write_timeout;
                 self.writing[ticket.slot] = true;
                 if (self.access[ticket.slot]) |*entry| {
-                    entry.outcome = @import("../access_log.zig").Outcome.timeout;
+                    entry.outcome = access_log.Outcome.timeout;
                     entry.status = response.status;
                     entry.body_bytes = response.body.len;
                 }
@@ -427,13 +442,22 @@ pub const Connection = struct {
     }
     fn responseSent(ptr: *anyopaque, id: engine.StreamId) void {
         const self = from(ptr);
+        // The same owner step can fail on read after consuming the last byte.
+        // A closed stream's slot may already have been reused.
+        if (self.completed_access_count != 0) self.recordCompleted();
         if (self.streams.leases.find(id)) |ticket| {
             self.deadlines[ticket.slot] = 0;
             self.writing[ticket.slot] = false;
-            // Streamed completion closes unread input. Its reset can wait for
-            // the next owner turn; a body timeout must not overwrite completion.
+            // An input-side reset can fail after the whole stream was written.
             // Finite early replies still wait for input under their body deadline.
-            if (self.terminals[ticket.slot].selection != terminal.Selection.open) self.body_deadlines[ticket.slot] = 0;
+            if (self.terminals[ticket.slot].selection != terminal.Selection.open) {
+                self.body_deadlines[ticket.slot] = 0;
+                if (self.access[ticket.slot]) |*entry| {
+                    self.markDrained(ticket, entry);
+                    access_log.record(entry, self.now);
+                    self.access[ticket.slot] = null;
+                }
+            }
             if (self.execution(ticket)) |execution_value| {
                 if (execution_value.finishing and self.terminals[ticket.slot].selection == terminal.Selection.normal) execution_value.response_complete = true;
             }
@@ -443,22 +467,26 @@ pub const Connection = struct {
     fn streamClosed(ptr: *anyopaque, id: engine.StreamId) void {
         const self = from(ptr);
         if (self.streams.leases.find(id)) |ticket| {
-            const deadline = self.deadlines[ticket.slot];
-            if (self.writing[ticket.slot] and self.owner.engine.close_error == 0 and !self.owner.engine.close_peer_reset and deadline != 0) {
+            const reset = self.owner.engine.close_error != 0 or self.owner.engine.close_peer_reset;
+            const deadline = if (!reset and self.writing[ticket.slot]) self.deadlines[ticket.slot] else 0;
+            if (deadline != 0) {
                 if (self.terminal_write_deadline == 0 or deadline < self.terminal_write_deadline) self.terminal_write_deadline = deadline;
             }
-            if (self.owner.engine.close_error != 0 or self.owner.engine.close_peer_reset or self.terminals[ticket.slot].selection != terminal.Selection.normal) self.terminals[ticket.slot].deinit();
+            if (reset or self.terminals[ticket.slot].selection != terminal.Selection.normal) self.terminals[ticket.slot].deinit();
             self.body_deadlines[ticket.slot] = 0;
             self.writing[ticket.slot] = false;
             self.deadlines[ticket.slot] = 0;
             if (self.access[ticket.slot]) |*entry| {
-                if (self.owner.engine.close_error != 0 or self.owner.engine.close_peer_reset or entry.status == 0) {
-                    if (entry.outcome == @import("../access_log.zig").Outcome.handled) entry.outcome = @import("../access_log.zig").Outcome.client_closed;
-                    @import("../access_log.zig").record(entry, self.now);
+                if (reset or entry.status == 0) {
+                    failPending(entry, access_log.Outcome.client_closed);
+                } else {
+                    self.markDrained(ticket, entry);
+                }
+                // Input EOF can close an early reply while another stream still has output.
+                if (deadline == 0 or entry.status == 0) {
+                    access_log.record(entry, self.now);
                 } else if (self.completed_access_count < self.completed_access.len) {
-                    const Outcome = @import("../access_log.zig").Outcome;
-                    if (self.streams.entries[ticket.slot].drain_completion and entry.outcome == Outcome.handled) entry.outcome = Outcome.drained;
-                    self.completed_access[self.completed_access_count] = entry.*;
+                    self.completed_access[self.completed_access_count] = .{ .entry = entry.*, .write_deadline = deadline };
                     self.completed_access_count += 1;
                 } else {
                     self.failed = true;
@@ -495,7 +523,7 @@ test "execution expiry records timeout and preserves running cleanup" {
     connection.expire(anchor + 10);
     try std.testing.expect(connection.owner.runnable);
     try std.testing.expect(connection.streams.runningInput(work.ticket) == null);
-    try std.testing.expectEqual(@import("../access_log.zig").Outcome.timeout, connection.access[work.ticket.slot].?.outcome);
+    try std.testing.expectEqual(access_log.Outcome.timeout, connection.access[work.ticket.slot].?.outcome);
     try std.testing.expectEqual(work.id, connection.streams.next().?.cancel);
     try std.testing.expect(connection.streams.next() == null);
     try connection.owner.cancel(work.id);
@@ -655,6 +683,7 @@ test "timeout reset allocation failure schedules connection termination" {
         const work = connection.streams.nextMetadata().?.execute;
         defer _ = connection.streams.finish(work.ticket);
         const deadline = work.headers_at + 10;
+        connection.access[work.ticket.slot] = .{};
         if (!body_timeout) {
             connection.body_deadlines[work.ticket.slot] = 0;
             connection.deadlines[work.ticket.slot] = deadline;
@@ -666,6 +695,7 @@ test "timeout reset allocation failure schedules connection termination" {
         connection.expire(deadline);
         try std.testing.expect(connection.failed);
         try std.testing.expect(connection.owner.runnable);
+        try std.testing.expectEqual(access_log.Outcome.timeout, connection.access[work.ticket.slot].?.outcome);
         try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[work.ticket.slot]);
         try std.testing.expectEqual(@as(u64, 0), connection.deadlines[work.ticket.slot]);
         connection.expire(deadline + 1);
@@ -674,8 +704,9 @@ test "timeout reset allocation failure schedules connection termination" {
 }
 
 test "early response write deadline ends only after the final output byte" {
-    const Form = enum { empty, body, trailers };
-    for ([_]Form{ Form.empty, Form.body, Form.trailers }) |form| {
+    const Outcome = access_log.Outcome;
+    const Form = enum { empty, body, trailers, stream_limit };
+    for (std.enums.values(Form)) |form| {
         for ([_]bool{ false, true }) |finish_output| {
             var pair: [2]c_int = undefined;
             try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
@@ -695,9 +726,14 @@ test "early response write deadline ends only after the final output byte" {
                 "\x00\x00\x0e\x01\x04\x00\x00\x00\x01\x83\x86\x84\x01\x09localhost");
             const work = connection.streams.nextMetadata().?.execute;
             const slot = work.ticket.slot;
-            try connection.owner.engine.respondWithTrailers(work.id, 403, &.{}, if (form == Form.empty) "" else "denied", if (form == Form.trailers) &.{.{ .name = "x-result", .value = "done" }} else &.{});
+            const quota = form == Form.stream_limit;
+            const status: u16 = if (quota) 503 else 403;
+            const body = if (form == Form.empty or quota) "" else "denied";
+            try connection.owner.engine.respondWithTrailers(work.id, status, &.{}, body, if (form == Form.trailers) &.{.{ .name = "x-result", .value = "done" }} else &.{});
             const write_deadline = work.headers_at + 10;
             const body_deadline = work.headers_at + connection.body_timeout;
+            const initial = if (quota) Outcome.stream_limit else Outcome.handled;
+            connection.access[slot] = .{ .status = status, .outcome = initial };
             connection.deadlines[slot] = write_deadline;
             connection.writing[slot] = true;
             try std.testing.expect(connection.streams.finish(work.ticket));
@@ -714,6 +750,7 @@ test "early response write deadline ends only after the final output byte" {
                 try connection.owner.engine.consumeOutput(bytes.len);
             }
             connection.expire(write_deadline - 1);
+            try std.testing.expectEqual(initial, connection.access[slot].?.outcome);
             try std.testing.expectEqual(write_deadline, connection.deadlines[slot]);
             try std.testing.expect(connection.writing[slot]);
             if (finish_output) {
@@ -721,8 +758,17 @@ test "early response write deadline ends only after the final output byte" {
                 try std.testing.expectEqual(@as(u64, 0), connection.deadlines[slot]);
                 try std.testing.expect(!connection.writing[slot]);
             }
-            connection.expire(write_deadline);
-            connection.expire(write_deadline + 1);
+            if (quota) {
+                // The timer may first observe both deadlines in the same tick.
+                connection.expire(body_deadline);
+                try std.testing.expectEqual(Outcome.stream_limit, connection.access[slot].?.outcome);
+                try std.testing.expectError(error.Closed, connection.owner.engine.checkDispatchable(work.id));
+                continue;
+            }
+            for ([_]u64{ write_deadline, write_deadline + 1 }) |now| {
+                connection.expire(now);
+                try std.testing.expectEqual(if (finish_output) Outcome.handled else Outcome.timeout, connection.access[slot].?.outcome);
+            }
             try std.testing.expectEqual(body_deadline, connection.body_deadlines[slot]);
             try std.testing.expect(!connection.failed);
             try std.testing.expectError(if (finish_output) error.InvalidState else error.Closed, connection.owner.engine.checkDispatchable(work.id));
@@ -735,6 +781,96 @@ test "early response write deadline ends only after the final output byte" {
                 try std.testing.expectEqual(@as(u64, 0), connection.body_deadlines[slot]);
             }
         }
+    }
+}
+
+test "terminal write expiry records the cause after protocol close" {
+    const Outcome = access_log.Outcome;
+    const End = enum { sent, read_failure, header_timeout, timeout, late_timeout, draining, prior_failure };
+    for (std.enums.values(End)) |ending| {
+        var capture: access_log.TestCapture = .{};
+        capture.start();
+        defer capture.stop();
+        var pair: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
+        defer net.closeSocket(pair[1]);
+        try net.setListenerNonBlocking(pair[0]);
+        var readiness = try poller.Poller.init();
+        defer readiness.deinit();
+        const connection = try Connection.create(pair[0], &readiness, 1, .{});
+        defer {
+            connection.disconnect();
+            connection.destroy();
+        }
+        try connection.owner.engine.receive("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" ++
+            "\x00\x00\x00\x04\x00\x00\x00\x00\x00" ++
+            "\x00\x00\x0e\x01\x04\x00\x00\x00\x01\x83\x86\x84\x01\x09localhost");
+        // Send an early response whose input will finish during the next stream's write.
+        const early = connection.streams.nextMetadata().?.execute;
+        connection.access[early.ticket.slot] = .{ .status = 403 };
+        connection.deadlines[early.ticket.slot] = early.headers_at + 10;
+        connection.writing[early.ticket.slot] = true;
+        try connection.owner.engine.respond(early.id, 403, &.{}, "denied");
+        connection.discardInput(early.ticket);
+        try std.testing.expect(connection.streams.finish(early.ticket));
+        while (connection.writing[early.ticket.slot]) {
+            const bytes = try connection.owner.engine.output();
+            try std.testing.expect(bytes.len > 0);
+            try connection.owner.engine.consumeOutput(bytes.len);
+            connection.recordCompleted();
+        }
+        try std.testing.expectEqual(@as(usize, 0), capture.count());
+        try connection.owner.engine.receive("\x00\x00\x0e\x01\x05\x00\x00\x00\x03\x83\x86\x84\x01\x09localhost");
+        const work = connection.streams.nextMetadata().?.execute;
+        const slot = work.ticket.slot;
+        const deadline = work.headers_at + 10;
+        const status: u16 = if (ending == End.prior_failure) 503 else 200;
+        try connection.owner.engine.respond(work.id, status, &.{}, if (ending == End.prior_failure) "" else "body");
+        connection.access[slot] = .{ .status = status, .outcome = if (ending == End.prior_failure) Outcome.stream_limit else Outcome.handled };
+        connection.streams.entries[slot].drain_completion = ending == End.draining;
+        connection.deadlines[slot] = deadline;
+        connection.writing[slot] = true;
+        try std.testing.expect(connection.streams.finish(work.ticket));
+        while (true) {
+            const bytes = try connection.owner.engine.output();
+            try std.testing.expect(bytes.len > 0);
+            if (connection.owner.engine.pending_response_end != null) {
+                try connection.owner.engine.consumeOutput(bytes.len - 1);
+                break;
+            }
+            try connection.owner.engine.consumeOutput(bytes.len);
+        }
+        try connection.owner.engine.receive("\x00\x00\x00\x00\x01\x00\x00\x00\x01");
+        connection.recordCompleted();
+        try std.testing.expectEqual(@as(usize, 1), capture.count());
+        try std.testing.expectEqual(@as(u16, 403), capture.entry(0).status);
+        try std.testing.expectEqual(Outcome.handled, capture.entry(0).outcome);
+        try std.testing.expect(connection.access[slot] == null);
+        try std.testing.expectEqual(@as(usize, 1), connection.completed_access_count);
+        // An unrelated header deadline can close the connection before this write expires.
+        const first_deadline = if (ending == End.header_timeout) deadline - 1 else deadline;
+        if (ending == End.header_timeout) connection.header_deadline = first_deadline;
+        connection.expire(first_deadline - 1);
+        try std.testing.expect(!connection.failed);
+        try std.testing.expectEqual(@as(usize, 1), capture.count());
+        if (ending == End.sent or ending == End.read_failure) {
+            try connection.owner.engine.consumeOutput(1);
+            if (ending == End.sent) connection.recordCompleted();
+        }
+        // A failed read closes the owner before the normal post-step accounting.
+        if (ending != End.read_failure) {
+            connection.expire(if (ending == End.late_timeout) deadline + 1 else first_deadline);
+            try std.testing.expectEqual(ending != End.sent, connection.failed);
+        }
+        connection.disconnect();
+        try std.testing.expectEqual(@as(usize, 2), capture.count());
+        try std.testing.expectEqual(status, capture.entry(1).status);
+        try std.testing.expectEqual(switch (ending) {
+            End.sent, End.read_failure => Outcome.handled,
+            End.header_timeout => Outcome.client_closed,
+            End.timeout, End.late_timeout, End.draining => Outcome.timeout,
+            End.prior_failure => Outcome.stream_limit,
+        }, capture.entry(1).outcome);
     }
 }
 
@@ -1049,10 +1185,13 @@ test "expiry response discards unread engine input after execution becomes inval
     try std.testing.expectError(error.Closed, connection.owner.engine.requestReady(work.id));
 }
 
-test "streamed completion retires input deadline before reset serialization" {
-    const Form = enum { streamed, drained, expiry, finite };
-    const Outcome = @import("../access_log.zig").Outcome;
+test "streamed completion records the outcome and retires input deadline before reset serialization" {
+    const Form = enum { streamed, drained, expiry, reset_failure, finite };
+    const Outcome = access_log.Outcome;
     for (std.enums.values(Form)) |form| {
+        var capture: access_log.TestCapture = .{};
+        capture.start();
+        defer capture.stop();
         var pair: [2]c_int = undefined;
         try std.testing.expectEqual(@as(c_int, 0), std.c.socketpair(std.c.AF.UNIX, std.c.SOCK.STREAM, 0, &pair));
         defer net.closeSocket(pair[1]);
@@ -1094,18 +1233,42 @@ test "streamed completion retires input deadline before reset serialization" {
             const bytes = try connection.owner.engine.output();
             if (bytes.len == 0) break;
             const last = connection.owner.engine.pending_response_end != null;
+            if (last and form == Form.reset_failure) {
+                // Only the input-side reset still needs an allocation.
+                connection.owner.engine.memory.limit = connection.owner.engine.memory.used;
+                try std.testing.expectError(error.OutOfMemory, connection.owner.engine.consumeOutput(bytes.len));
+                connection.disconnect();
+                try std.testing.expectEqual(@as(usize, 1), capture.count());
+                try std.testing.expectEqual(Outcome.handled, capture.entry(0).outcome);
+                break;
+            }
             try connection.owner.engine.consumeOutput(bytes.len);
             if (last) {
                 consumed = true;
                 break;
             }
         }
+        if (form == Form.reset_failure) {
+            try std.testing.expect(connection.closed);
+            continue;
+        }
         try std.testing.expect(consumed);
         // No output() call may serialize the queued reset before these checks.
         for ([_]u64{ deadline - 1, deadline, deadline + 1 }) |now| {
             connection.expire(now);
-            const expected = if (form == Form.expiry or (form == Form.finite and now >= deadline)) Outcome.timeout else Outcome.handled;
-            try std.testing.expectEqual(expected, connection.access[work.ticket.slot].?.outcome);
+            if (form == Form.finite) {
+                try std.testing.expectEqual(@as(usize, 0), capture.count());
+                try std.testing.expectEqual(if (now >= deadline) Outcome.timeout else Outcome.handled, connection.access[work.ticket.slot].?.outcome);
+            } else {
+                try std.testing.expect(connection.access[work.ticket.slot] == null);
+                try std.testing.expectEqual(@as(usize, 1), capture.count());
+                try std.testing.expectEqual(switch (form) {
+                    Form.streamed => Outcome.handled,
+                    Form.drained => Outcome.drained,
+                    Form.expiry => Outcome.timeout,
+                    Form.finite, Form.reset_failure => unreachable,
+                }, capture.entry(0).outcome);
+            }
             try std.testing.expect(!connection.failed);
         }
         if (form != Form.finite) {
@@ -1124,10 +1287,7 @@ test "streamed completion retires input deadline before reset serialization" {
                 }
                 try connection.owner.engine.consumeOutput(bytes.len);
             }
-            if (form == Form.drained) {
-                try std.testing.expectEqual(@as(usize, 1), connection.completed_access_count);
-                try std.testing.expectEqual(Outcome.drained, connection.completed_access[0].outcome);
-            }
+            try std.testing.expectEqual(@as(usize, 1), capture.count());
             try std.testing.expectEqual(@as(usize, 1), resets);
             try std.testing.expectEqual(@as(usize, 0), connection.owner.engine.activeStreams());
         }

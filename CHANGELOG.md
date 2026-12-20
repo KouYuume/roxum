@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- HTTP/2 access logs and metrics now report `timeout` when the server's response write deadline interrupts a reply. Completed replies keep their outcome when another stream times out. Requests previously counted as `client_closed` can move to `timeout` or `handled` with the same status.
 - HTTP/1 access logs and metrics now keep the route and count completed body writes when a stream is interrupted. A graceful drain also counts the final gzip bytes. Per-route request and byte totals can increase.
 - `Path.url` now percent-encodes characters such as `?`, `#`, and spaces in static route segments while preserving existing escapes. `Path.new` rejects malformed escapes and segments that cannot be encoded without changing which route matches. Write a literal percent sign as `%25` in a pattern.
 - `Tcp.read!` with `maximum_bytes` set to zero now returns `Ok([])` without waiting or consuming a byte. Pass `1` to read one byte.
