@@ -111,10 +111,11 @@ routes =
 		.layer(Compression.layer(Compression.Options.{}))
 ```
 
-A response is eligible for dynamic gzip when its body is over `above_bytes` (32 by default), it
-has no `content-encoding` yet, and it is not an image (but SVG), gRPC, or server-sent events, as tower-http's
-`CompressionLayer` does. Each such response gets `vary: accept-encoding`, whether or not this client accepts gzip; a
-body at or under `above_bytes` is sent as it is, without `vary`. The host compresses off the request threads.
+The layer negotiates a content coding for in-memory bodies and files larger than `above_bytes`
+(32 by default). It skips the size check for streams because their length is unknown when the
+writer starts. It excludes responses with a `Content-Encoding` field, images other than SVG,
+gRPC, and server-sent events. Each eligible response gets `Vary: Accept-Encoding`, even when
+the client declines gzip. The host compresses off the request threads.
 
 For eligible responses, `Compression.layer` uses gzip when available and accepted. Otherwise it sends the
 body uncompressed if the client allows identity. If neither option is acceptable, the layer returns an empty
@@ -123,16 +124,24 @@ The layer skips negotiation for responses that already have status 204, 205, or 
 
 | Eligible response | HTTP/1 | HTTP/2 |
 |---|---|---|
-| In-memory body | gzip or identity | gzip or identity |
-| Stream or file without a range | gzip or identity | identity only |
+| Whole in-memory body | gzip or identity | gzip or identity |
+| Whole stream | gzip or identity | identity only |
+| Handler-supplied 206, buffered or streamed | identity only | identity only |
+| File requested without `Range` | gzip or identity | identity only |
 | File with any `Range` field, even if ignored | identity only | identity only |
+
+For example, if a handler returns 206 with `Content-Range: bytes 0-63/128`, the layer sends
+those 64 bytes unchanged even when the client accepts gzip. Compressing the slice would invalidate
+the offsets. If the client rejects identity for an eligible 206, the layer returns an empty 406
+without `Content-Range`. A handler that ignores `Range` and returns a whole in-memory body with
+status 200 can still use gzip.
 
 The layer negotiates before invoking a stream writer or evaluating file validators and ranges. For eligible files,
 206, 304, 406 and 416 responses carry the same `Vary: Accept-Encoding` as the corresponding 200 response.
 The 406 and 416 responses omit both file validators and preserve unrelated application headers. An accepted
 [precompressed file](#precompressed-files) remains available on both protocols.
 
-- On HTTP/1, the host compresses each `Reply.stream` write and sends it immediately. Keep-alive bytes
+- When gzip is selected on HTTP/1, the host compresses each `Reply.stream` write and sends it immediately. Keep-alive bytes
   belong to the same gzip stream. When an HTTP/1.1 stream finishes normally or ends on drain, the
   terminal chunk follows the gzip trailer with no intervening keep-alive bytes
 - On HTTP/1, a dynamically compressed file uses chunked transfer because its encoded length is unknown. A range is not

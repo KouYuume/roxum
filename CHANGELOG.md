@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.layer` no longer applies dynamic gzip to 206 Partial Content responses. If an eligible 206 cannot use identity, the layer returns an empty 406 without `Content-Range`. Ranges of precompressed files keep their original encoding.
 - The router now preserves a fallback's `Allow` header on 405 responses regardless of header name casing, without adding a second field.
 - `Path.new` now rejects malformed route patterns, including a non-final catch-all, and patterns containing consecutive slashes. `Path.url` rejects values the router would refuse, including `a//b`, and accepts a single trailing slash in catch-all values.
 - roxum-http-client now rejects `HttpClient.configure!` after the first request even when all connections have closed. Set process-wide limits in `init!`.

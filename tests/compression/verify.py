@@ -46,6 +46,7 @@ def request(port, path, headers=None, method="GET"):
 
 GZIP = {"Accept-Encoding": "gzip, br"}
 STREAM_BODY = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
+PACKED_BODY = b"0123456789abcdefghijklmnopqrstuvwxyz" * 4
 
 
 def check_streams(port):
@@ -88,6 +89,33 @@ def check_variant_fallback(port, request, page, dynamic_gzip):
 
 
 def check_negotiation(port, send, page_size):
+    # A handler has already sliced the representation. The range describes
+    # these exact bytes, even when the client also accepts gzip.
+    partial = (206, "bytes 0-63/128", b"01234567" * 8)
+    refused = (406, None, b"")
+    for path in ("/partial", "/stream/206"):
+        for accept, expected in (("identity", partial), ("gzip", partial),
+                                 ("gzip, identity;q=0", refused), ("*;q=0", refused)):
+            status, headers, body = send(port, path, {"accept-encoding": accept, "range": "bytes=0-63"})
+            check(f"{path} with {accept}", (status, headers.get("content-range"), body), expected)
+            check(f"{path} headers with {accept}",
+                  (headers.get("content-encoding"), headers.get("vary"), headers.get("x-test")),
+                  (None, "accept-encoding", "kept"))
+
+    # Multipart 206 responses carry Content-Range only inside each part.
+    multipart = (b"--roxum\r\nContent-Type: text/plain\r\nContent-Range: bytes 0-1/128\r\n\r\n01\r\n"
+                 b"--roxum\r\nContent-Type: text/plain\r\nContent-Range: bytes 126-127/128\r\n\r\n67\r\n"
+                 b"--roxum--\r\n")
+    status, headers, body = send(port, "/multipart", {"accept-encoding": "gzip", "range": "bytes=0-1,126-127"})
+    check("multipart ranges", (status, headers.get("content-type"), headers.get("content-range"), body),
+          (206, "multipart/byteranges; boundary=roxum", None, multipart))
+    check("multipart coding", (headers.get("content-encoding"), headers.get("vary")), (None, "accept-encoding"))
+
+    # A handler that ignores Range can still compress the whole representation.
+    status, headers, body = send(port, "/large", {"accept-encoding": "gzip", "range": "bytes=0-63"})
+    check("whole response to a range request", (status, headers.get("content-encoding"), gzip.decompress(body)),
+          (200, "gzip", b"roxum compresses this line. " * 16))
+
     # Statuses that forbid a body skip negotiation even if no coding is acceptable.
     for code in (204, 205, 304):
         for accept in ("gzip", "*;q=0", "gzip, identity;q=0"):
@@ -142,7 +170,12 @@ def check_negotiation(port, send, page_size):
     # An accepted sibling remains available even when dynamic gzip is unavailable.
     status, headers, body = send(port, "/pre/packed.html", {"accept-encoding": "gzip, identity;q=0"})
     check("precompressed gzip", (status, headers.get("content-encoding"), gzip.decompress(body)),
-          (200, "gzip", b"packed" * 16))
+          (200, "gzip", PACKED_BODY))
+    # The range is selected from the encoded file itself.
+    encoded = body
+    status, headers, body = send(port, "/pre/packed.html", {"accept-encoding": "gzip, identity;q=0", "range": "bytes=0-1"})
+    check("precompressed range", (status, headers.get("content-encoding"), headers.get("content-range"), body),
+          (206, "gzip", f"bytes 0-1/{len(encoded)}", encoded[:2]))
 
 
 def check_files(port, public):
@@ -283,8 +316,12 @@ def main(executable):
     (public.parent / "config").mkdir()
     (public.parent / "config" / "local.toml").write_text("")
     (public / "page.html").write_bytes(b"<p>a page that compresses well</p>\n" * 2000)
-    (public / "packed.html").write_bytes(b"packed" * 16)
-    (public / "packed.html.gz").write_bytes(gzip.compress(b"packed" * 16))
+    # Content-Encoding must exclude the selected file even above the size threshold.
+    packed = gzip.compress(PACKED_BODY, mtime=0)
+    if len(packed) <= 32:
+        raise RuntimeError("packed.html.gz must exceed the default compression threshold")
+    (public / "packed.html").write_bytes(PACKED_BODY)
+    (public / "packed.html.gz").write_bytes(packed)
     # HEAD revalidates with Last-Modified, which represents whole seconds.
     os.utime(public / "page.html", (1_700_000_000, 1_700_000_000))
     (public / "photo.png").write_bytes(b"\x89PNG" + b"\x00" * 4000)
