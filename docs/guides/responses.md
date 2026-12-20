@@ -24,6 +24,8 @@ before the writer or file operation runs. An empty list keeps ordinary behavior.
 
 Names are normalized to lowercase. Final fields have a separate 64-field and
 16 KiB budget, counting name bytes, value bytes, and 32 bytes per field. The host
+checks the final size after [dynamic gzip](files.md#compressing-responses) adds
+two bytes to a strong `ETag`. Exceeding the budget resets the stream. The host
 rejects pseudo-fields, connection-specific fields, framing fields, `host`,
 `trailer`, `content-type`, `content-encoding`, `content-range`, and authentication
 fields. Values must satisfy HTTP field syntax and cannot have leading/trailing whitespace.

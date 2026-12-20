@@ -4,7 +4,7 @@ import time
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
-from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset
+from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
 
 
@@ -29,9 +29,13 @@ class FileClient:
             raise RuntimeError("HTTP/2 connection closed during file response")
         return self.client.receive_data(data)
 
-    def request(self, _port, path, headers=None, method="GET"):
+    def request(self, port, path, headers=None, method="GET"):
+        return self.request_with_trailers(port, path, headers, method)[:3]
+
+    def request_with_trailers(self, _port, path, headers=None, method="GET"):
         stream = self.send(path, headers, method)
         fields = {}
+        trailers = []
         body = bytearray()
         while True:
             events = self.receive()
@@ -47,6 +51,8 @@ class FileClient:
                     fields = dict(event.headers)
                     if "vary" in fields:
                         fields["vary"] = ", ".join(v for k, v in event.headers if k == "vary")
+                elif isinstance(event, TrailersReceived):
+                    trailers.extend(event.headers)
                 elif isinstance(event, DataReceived):
                     body.extend(event.data)
                     self.client.acknowledge_received_data(event.flow_controlled_length, stream)
@@ -56,7 +62,7 @@ class FileClient:
                     ended = True
             self.sock.sendall(self.client.data_to_send())
             if ended:
-                return int(fields[":status"]), fields, bytes(body)
+                return int(fields[":status"]), fields, bytes(body), trailers
 
 
 def verify(port, public, check_http_features, transfer_sizes):

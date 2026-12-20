@@ -26,6 +26,8 @@ import Reply
 ## An eligible 206 can only use identity because the byte ranges have
 ## already been selected. If no available coding is acceptable, the layer
 ## returns an empty 406 without `Content-Range` before starting a writer.
+## Dynamic gzip weakens a strong ETag in the headers or trailers. Weak
+## ETags and tags on responses the layer leaves uncompressed are unchanged.
 ## The host compresses off the request threads.
 ##
 ## Do not compress responses that put a secret and text from the request
@@ -141,7 +143,7 @@ Compression := [].{
 		}
 		varied = ContentCoding.vary_on_accept_encoding(response.headers)
 		if coding == Gzip {
-			Ok({ headers: with_header(varied, "content-encoding", "gzip"), gzip: Bool.True })
+			Ok({ headers: gzip_headers(varied), gzip: Bool.True })
 		} else {
 			Ok({ headers: varied, gzip: Bool.False })
 		}
@@ -195,19 +197,37 @@ encoded_response = |response, accepted, compressed| {
 	if List.is_empty(compressed) {
 		{ ..response, headers: varied }
 	} else {
-		{ ..response, headers: with_header(varied, "content-encoding", "gzip"), body: Http.ResponseBody.Bytes(compressed) }
+		{
+			..response,
+			headers: gzip_headers(varied),
+			trailers: List.map(response.trailers, weaken_etag),
+			body: Http.ResponseBody.Bytes(compressed),
+		}
+	}
+}
+
+gzip_headers : List(Http.ResponseHeader) -> List(Http.ResponseHeader)
+gzip_headers = |headers|
+	List.append(List.map(headers, weaken_etag), Http.ResponseHeader.{ name: Http.HeaderName.("content-encoding"), value: "gzip" })
+
+# Gzip changes representation bytes (RFC 9110 §8.8.3.3). Only a strong
+# tag starts with a quote after any HTTP/1 field whitespace.
+weaken_etag : Http.ResponseHeader -> Http.ResponseHeader
+weaken_etag = |field| {
+	if !Http.HeaderName.inner(field.name).caseless_ascii_equals("etag") {
+		return field
+	}
+	match Str.split_first(HeaderValue.inner(field.value), "\"") {
+		Ok({ before, after }) if List.all(before.to_utf8(), |b| b == ' ' or b == '\t') => {
+			value = HeaderValue.from_str("${before}W/\"${after}") ?? field.value
+			{ ..field, value }
+		}
+		_ => field
 	}
 }
 
 has_header : List(Http.ResponseHeader), Str -> Bool
 has_header = |headers, name| List.any(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals(name))
-
-with_header : List(Http.ResponseHeader), Str, Str -> List(Http.ResponseHeader)
-with_header = |headers, name, text|
-	match HeaderValue.from_str(text) {
-		Ok(value) => List.append(headers, Http.ResponseHeader.{ name: Http.HeaderName.(name), value })
-		Err(CrlfInjection) => headers
-	}
 
 ## The coding a request body arrived in. More than one is not supported.
 request_coding = |headers|
@@ -279,14 +299,28 @@ expect {
 	)
 }
 
+# Preserve the opaque value, field whitespace and unrelated quoted fields.
+expect {
+	empty = Http.ResponseHeader.{ name: Http.HeaderName.("eTaG"), value: "\"\"" }
+	padded = { ..empty, value: " \t\"a,b\" " }
+	weak = { ..empty, value: "W/\"one\"" }
+	other = Http.ResponseHeader.{ name: Http.HeaderName.("x-etag"), value: "\"one\"" }
+	weaken_etag(empty) == { ..empty, value: "W/\"\"" }
+		and weaken_etag(padded) == { ..padded, value: " \tW/\"a,b\" " }
+		and weaken_etag(weak) == weak
+		and weaken_etag(other) == other
+}
+
 # A failed compressor may fall back only to an acceptable representation.
 expect {
-	response = Http.Response.{ status: 200, headers: [], body: Http.ResponseBody.Bytes([1]), trailers: [Http.ResponseHeader.{ name: Http.HeaderName.("x-end"), value: "ok" }] }
+	tag = Http.ResponseHeader.{ name: Http.HeaderName.("etag"), value: "\"one\"" }
+	response = Http.Response.{ status: 200, headers: [tag], body: Http.ResponseBody.Bytes([1]), trailers: [Http.ResponseHeader.{ name: Http.HeaderName.("x-end"), value: "ok" }] }
 	fallback = encoded_response(response, "gzip", [])
 	refused = encoded_response(response, "gzip, identity;q=0", [])
 	match (fallback.body, refused.body) {
 		(Http.ResponseBody.Bytes([1]), Http.ResponseBody.Empty) =>
 			fallback.status == 200 and fallback.trailers == response.trailers
+				and List.contains(fallback.headers, tag)
 				and refused.status == 406 and List.is_empty(refused.trailers)
 		_ => Bool.False
 	}

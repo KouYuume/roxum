@@ -20,6 +20,8 @@ import tempfile
 import time
 import zlib
 
+from h2.events import StreamReset
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "files"))
 from http2_files import FileClient  # noqa: E402
@@ -36,6 +38,8 @@ def request(port, path, headers=None, method="GET"):
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
+        if len(response.headers.get_all("etag", [])) > 1:
+            raise RuntimeError(f"{method} {path}: repeated ETag")
         fields = {k.lower(): v for k, v in response.getheaders()}
         if "vary" in fields:
             fields["vary"] = response.getheader("vary")
@@ -47,6 +51,7 @@ def request(port, path, headers=None, method="GET"):
 GZIP = {"Accept-Encoding": "gzip, br"}
 STREAM_BODY = b"".join(b"part %d " % n + b"of a stream that compresses well. " * 8 + b"\n" for n in range(1, 4))
 PACKED_BODY = b"0123456789abcdefghijklmnopqrstuvwxyz" * 4
+TAGGED_BODY = b"01234567" * 16
 
 
 def check_streams(port):
@@ -88,6 +93,26 @@ def check_variant_fallback(port, request, page, dynamic_gzip):
         check("fallback body", gzip.decompress(body) if encoding else body, page)
 
 
+def check_etags(port, send, stream_gzip):
+    # HEAD describes the same representation as GET. HTTP/2 streams stay uncompressed.
+    for path, tag, can_gzip in (("/etag", '"one"', True), ("/etag/weak", 'W/"two"', True),
+                                ("/etag/stream", '"one"', stream_gzip)):
+        for accept in ("identity", "gzip"):
+            compressed = can_gzip and accept == "gzip"
+            expected_tag = 'W/"one"' if compressed and tag == '"one"' else tag
+            for method in ("GET", "HEAD"):
+                status, headers, body = send(port, path, {"accept-encoding": accept}, method)
+                check(f"{method} {path} with {accept}",
+                      (status, headers.get("etag"), headers.get("content-encoding"), headers.get("vary")),
+                      (200, expected_tag, "gzip" if compressed else None, "accept-encoding"))
+                decoded = gzip.decompress(body) if compressed and method == "GET" else body
+                check(f"{method} {path} body with {accept}", decoded, TAGGED_BODY if method == "GET" else b"")
+
+    # The application supplied the tag for the already encoded representation.
+    status, headers, _ = send(port, "/encoded", GZIP)
+    check("pre-encoded tag", (status, headers.get("content-encoding"), headers.get("etag")), (200, "br", '"one"'))
+
+
 def check_negotiation(port, send, page_size):
     # A handler has already sliced the representation. The range describes
     # these exact bytes, even when the client also accepts gzip.
@@ -98,6 +123,8 @@ def check_negotiation(port, send, page_size):
                                  ("gzip, identity;q=0", refused), ("*;q=0", refused)):
             status, headers, body = send(port, path, {"accept-encoding": accept, "range": "bytes=0-63"})
             check(f"{path} with {accept}", (status, headers.get("content-range"), body), expected)
+            if status == 206:
+                check(f"{path} partial tag with {accept}", headers.get("etag"), '"one"')
             check(f"{path} headers with {accept}",
                   (headers.get("content-encoding"), headers.get("vary"), headers.get("x-test")),
                   (None, "accept-encoding", "kept"))
@@ -180,6 +207,7 @@ def check_negotiation(port, send, page_size):
 
 def check_files(port, public):
     page = (public / "page.html").read_bytes()
+    check_etags(port, request, stream_gzip=True)
     check_negotiation(port, request, len(page))
     check_variant_fallback(port, request, page, dynamic_gzip=True)
     for path, expected in (("/file/page.html", page), ("/stream", STREAM_BODY)):
@@ -227,6 +255,37 @@ def check_files(port, public):
     check("file: 32 bytes or less", request(port, "/file/tiny.txt", GZIP)[1].get("content-encoding"), None)
 
 
+def check_reset_before_headers(client, path, fields):
+    stream = client.send(path, fields)
+    while True:
+        for event in client.receive():
+            if getattr(event, "stream_id", None) == stream:
+                if not isinstance(event, StreamReset):
+                    raise RuntimeError(f"{path} with {fields}: expected reset before headers, got {type(event).__name__}")
+                return
+
+
+def check_trailing_etags(port, client):
+    # The trailer budget counts the name, value and 32 bytes per field.
+    # Exercise an empty tag, an ordinary tag and both sides of each coding's limit.
+    limit = 16 * 1024
+    maximum = limit - 32 - len("etag") - len('""')
+    for length in (0, 1, 3, *range(maximum - 3, maximum + 2)):
+        path = f"/etag/trailer/{length}"
+        opaque = "x" * length
+        for accept, encoding, prefix in (("identity", None, ""), ("gzip", "gzip", "W/")):
+            fields = {"accept-encoding": accept}
+            if length + len(prefix) > maximum:
+                check_reset_before_headers(client, path, fields)
+                continue
+            status, headers, body, trailers = client.request_with_trailers(port, path, fields)
+            tag = f'{prefix}"{opaque}"'
+            check(f"{path} with {accept}",
+                  (status, headers.get("content-encoding"), headers.get("etag"), trailers),
+                  (200, encoding, None, [("etag", tag)]))
+            check(f"{path} body with {accept}", gzip.decompress(body) if encoding else body, TAGGED_BODY)
+
+
 def check_http2(executable, public):
     """Only finite bodies can use dynamic gzip on HTTP/2."""
     directory = public.parent
@@ -235,8 +294,11 @@ def check_http2(executable, public):
     try:
         port = read_port(server)
         with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
-            request_h2 = FileClient(sock).request
+            client = FileClient(sock)
+            request_h2 = client.request
             page = (public / "page.html").read_bytes()
+            check_etags(port, request_h2, stream_gzip=False)
+            check_trailing_etags(port, client)
             check_negotiation(port, request_h2, len(page))
             check_variant_fallback(port, request_h2, page, dynamic_gzip=False)
 
