@@ -157,6 +157,10 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 
 ## Connections
 
+- Host names are compared without regard to ASCII case. For example, `http://EXAMPLE.com`
+  and `http://example.com:80` share idle connections and the same limit. Each request keeps
+  the host spelling from its URL in the `Host` header. Different hosts, ports, schemes, or TLS
+  trust settings use separate pools.
 - At most 64 connections for each thread to one origin are in use at once. A request that finds them all in use
   waits for one, and gets `HttpClientBusy` if none comes back before its deadline
 - Idle connections are reused, close after 90 seconds, and at most 100 for each thread stay idle across all origins

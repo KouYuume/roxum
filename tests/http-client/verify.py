@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
@@ -37,6 +38,7 @@ class Upstream:
         self.accepts = 0
         self.active = 0
         self.max_active = 0
+        self.release_holders = threading.Event()
         self.seen = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -109,6 +111,10 @@ class Upstream:
 
         if segment == "hello":
             send(200, b"hello")
+        elif segment == "host":
+            send(200, handler.headers["Host"].encode())
+        elif segment == "redirect-upper":
+            send(302, b"", [("Location", f"http://LOCALHOST:{self.port}/host")])
         elif segment == "connection-option":
             # Leave the socket open so only the client's reuse decision is tested.
             handler.close_connection = False
@@ -150,13 +156,11 @@ class Upstream:
             send(204, b"")
         elif segment.startswith("big-"):
             send(200, b"x" * int(segment[4:]))
-        elif segment in ("slow", "hold"):
-            # `hold` keeps its connection long enough for 64 of them to be
-            # open at once even in the slowest backend.
+        elif segment == "hold":
             with self.lock:
                 self.active += 1
                 self.max_active = max(self.max_active, self.active)
-            time.sleep(0.5 if segment == "slow" else 3)
+            self.release_holders.wait()
             with self.lock:
                 self.active -= 1
             send(200, segment.encode())
@@ -315,18 +319,14 @@ def get(port, path):
         return response.read().decode().rstrip("\n")
 
 
-def run_all(calls):
-    results = [None] * len(calls)
+def timed_requests(port, paths):
+    def send(path):
+        started = time.monotonic()
+        result = get(port, path)
+        return path, result, time.monotonic() - started
 
-    def call(index):
-        results[index] = calls[index]()
-
-    threads = [threading.Thread(target=call, args=(index,)) for index in range(len(calls))]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    return results
+    with ThreadPoolExecutor(max_workers=len(paths)) as workers:
+        return list(workers.map(send, paths))
 
 
 def check(label, actual, expected):
@@ -508,7 +508,6 @@ def main(executable, certificates, contract_alloc):
                     (f"/get/ec/to-plain-{plain.port}", "HttpClientInsecureRedirect"),
                     # TLS.
                     ("/get/ec/hello", "200 hello"),
-                    ("/get/rsa/chunked", "200 hello chunk"),
                     ("/system/ec/hello", "TcpTlsFailed"),
                     ("/get/wrong-name/hello", "TcpTlsFailed"),
                     # Errors before and while connecting.
@@ -582,6 +581,26 @@ def main(executable, certificates, contract_alloc):
                 check("tls connections after reuse", ec.counts(), accepts)
                 requests += 14
 
+                # The pool ignores host case. Each request keeps its own Host field.
+                for upstream, target, alternate, spelling in (
+                    (plain, "other", "upper", "LOCALHOST"),
+                    (ec, "ec", "ec-mixed", "LoCaLhOsT"),
+                ):
+                    check("lowercase host", get(port, f"/get/{target}/host"), f"200 localhost:{upstream.port}")
+                    accepts = upstream.counts()
+                    check("original Host field", get(port, f"/get/{alternate}/host"), f"200 {spelling}:{upstream.port}")
+                    check(f"reuse across host case for {target}", upstream.counts(), accepts)
+                    requests += 2
+                accepts = plain.counts()
+                check("case-only redirect", get(port, "/get/other/redirect-upper"), f"200 LOCALHOST:{plain.port}")
+                check("reuse across case-only redirect", plain.counts(), accepts)
+                # The same host on another TLS port or with another trust store stays separate.
+                before = len(rsa.seen)
+                check("RSA response", get(port, "/get/rsa/chunked"), "200 hello chunk")
+                check("separate TLS port", len(rsa.seen), before + 1)
+                check("separate TLS trust", get(port, "/system/ec-mixed/hello"), "TcpTlsFailed")
+                requests += 3
+
                 # An idle connection the server closes as it is reused: a GET
                 # is sent again on a new connection, a POST is not, and a
                 # client with retries off returns the error.
@@ -603,27 +622,35 @@ def main(executable, certificates, contract_alloc):
                     raise RuntimeError(f"the 300 ms deadline was overshot by {overshoot * 1000:.0f} ms")
                 requests += 1
 
-                # At most 64 connections per origin: 64 requests hold them for
-                # 3 s, and requests that then wait with a 300 ms deadline get
-                # `HttpClientBusy`.
+                # Fill all 64 slots for localhost. Changing only the case of
+                # the host must still wait for a slot until the 300 ms deadline.
                 plain.max_active = 0
                 holders = []
                 holder_threads = []
-                for _ in range(64):
-                    thread = threading.Thread(target=lambda: holders.append(get(port, "/get/plain/hold")))
-                    thread.start()
-                    holder_threads.append(thread)
-                deadline = time.monotonic() + 3
-                while plain.active < 64 and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                if plain.active < 64:
-                    raise RuntimeError(f"only {plain.active} of 64 holding requests reached the upstream at once")
-                waiting = run_all([lambda: get(port, "/timeout/plain/slow")] * 6)
-                for thread in holder_threads:
-                    thread.join()
-                requests += 70
+                try:
+                    for _ in range(64):
+                        thread = threading.Thread(target=lambda: holders.append(get(port, "/get/other/hold")))
+                        thread.start()
+                        holder_threads.append(thread)
+                    deadline = time.monotonic() + 3
+                    while plain.active < 64 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if plain.active < 64:
+                        raise RuntimeError(f"only {plain.active} of 64 holding requests reached the upstream at once")
+                    waiting = timed_requests(port, ["/timeout/other/hold", "/timeout/upper/hold"] * 3)
+                    # A different host on the same listener has its own slots.
+                    check("separate IP origin", get(port, "/timeout/plain/hello"), "200 hello")
+                finally:
+                    plain.release_holders.set()
+                    for thread in holder_threads:
+                        thread.join()
+                requests += len(holder_threads) + len(waiting) + 1
                 check("holders", holders, ["200 hold"] * 64)
-                check("waiting", waiting, ["HttpClientBusy"] * 6)
+                for path, result, elapsed in waiting:
+                    check(path, result, "HttpClientBusy")
+                    # Allow 30 ms of margin on the 300 ms deadline, but reject an immediate refusal.
+                    if elapsed < 0.27:
+                        raise RuntimeError(f"{path} returned busy after only {elapsed * 1000:.1f} ms")
                 if plain.max_active > 64:
                     raise RuntimeError(f"{plain.max_active} connections to one origin at once")
             finally:

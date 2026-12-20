@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-http-client now shares idle connections and the per-origin connection limit across ASCII case variations of a host name. The `Host` header keeps the spelling from each request URL. Update exact matches on the `origin` label in TCP pool metrics to use lowercase HTTP client host names.
 - `Compression.layer` now weakens strong `ETag` values in headers and trailers when it applies gzip. Existing weak tags and tags on identity responses are unchanged.
 - `Compression.layer` no longer applies dynamic gzip to 206 Partial Content responses. If an eligible 206 cannot use identity, the layer returns an empty 406 without `Content-Range`. Ranges of precompressed files keep their original encoding.
 - The router now preserves a fallback's `Allow` header on 405 responses regardless of header name casing, without adding a second field.

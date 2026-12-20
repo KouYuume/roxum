@@ -40,6 +40,9 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   thread in use at once per origin (scheme, host, port; a request that finds them all in use waits, then gets
   `HttpClientBusy`), idle ones close after 90 seconds, and at most 100 for each thread stay idle across origins.
   `HttpClient.configure!` in `init!` changes them
+- Host names that differ only in ASCII case share the same pool and connection limit.
+  Each request keeps its URL's host spelling in the `Host` header. Different ports, schemes,
+  and TLS trust settings use separate pools
 - A 4xx or 5xx response is `Ok`; look at `response.status()`
 - In request and redirect URLs, use brackets only for IPv6 addresses, for example `http://[::1]:8080/`.
   The client rejects malformed IPv6 literals and unbracketed IPv6 addresses with `HttpClientInvalidUrl`
