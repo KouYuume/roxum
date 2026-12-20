@@ -23,6 +23,7 @@ app [program] {
 import hc.HttpClient
 import http.Method
 import http.Request
+import pf.Server
 ```
 
 ## A client in `init!`
@@ -167,15 +168,21 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 - A regular `Connection` header containing `close` prevents reuse after the response. A `Connection` header
   sent through `secret_headers` always prevents reuse because the client cannot inspect its value.
   Other secret headers, such as `Authorization`, do not affect reuse.
-- These limits belong to the process, not to a client, and its threads share the connections. Change them in `init!`,
-  before the first request; `Fixed` sets the process's own number:
+- All clients and threads in a process share these limits. Call `HttpClient.configure!` during `init!` before
+  the first outbound request. `Fixed` sets a total for the process.
 
   ```roc
-  HttpClient.configure!(HttpClient.Limits.{ maximum_requests_per_host: Server.Count.Fixed(512), maximum_idle_connections: Server.Count.Fixed(800) })?
+  HttpClient.configure!(HttpClient.Limits.{
+      maximum_requests_per_host: Server.Count.Fixed(512),
+      maximum_idle_connections: Server.Count.Fixed(800),
+  }).map_err(|_| StartupErr("invalid HTTP client limits"))?
   ```
 
-  The third limit, `idle_timeout_milliseconds`, defaults to 90 seconds. After the first request,
-  `HttpClient.configure!` returns `HttpClientInvalidConfig` even if all connections have closed.
+  The third limit, `idle_timeout_milliseconds`, defaults to 90 seconds. With `N` threads, startup fails
+  if a fixed count exceeds `1,024 × N` connections per origin or `65,536 × N` idle connections overall.
+
+  The limits become final when `init!` returns or the host first tries to create an origin pool, whichever comes first.
+  Later calls return `HttpClientInvalidConfig`, even if no outbound connection has opened or all have closed.
 
 When the server closes an idle connection just as it is reused, the request may fail without an answer. The client
 then sends it again on a new connection, but only when that cannot repeat it on the server: any request of which

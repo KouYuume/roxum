@@ -39,9 +39,9 @@ const maximum_connections_per_pool = 1024;
 const default_connections_per_origin = 64;
 const default_idle_origin_connections = 100;
 const default_origin_idle_milliseconds = 90_000;
-/// `Tcp.configure_origins!` changes them, before the first origin pool.
+/// `Tcp.configure_origins!` can change these during `init!` until the first origin pool.
 var origin_limits = OriginLimits{};
-/// Guarded by state_lock. Dropping the last pool does not reopen configuration.
+/// Startup or earlier pool creation freezes the limits under state_lock.
 var origin_limits_frozen = false;
 /// The process's threads, which `Auto` origin limits scale with.
 var thread_count: usize = 1;
@@ -484,10 +484,8 @@ fn bundleOf(tls_code: u8, ca_file: []const u8) error{CaUnavailable}!?*std.crypto
     };
 }
 
-/// Sets the origin pools' limits for this process. Refused once an
-/// origin pool has been requested, or for a limit outside its range. The process's
-/// thread count is not known yet; `setThreads` checks a fixed count
-/// against it.
+/// The thread count is unknown during `init!`, so `setThreads` checks
+/// the upper bounds on fixed counts when the application returns it.
 pub fn hostedTcpConfigureOrigins(options: abi.HostTcpConfigure_originsArgs) callconv(std.builtin.CallingConvention.c) bool {
     state_lock.lock();
     defer state_lock.unlock();
@@ -504,14 +502,15 @@ pub fn hostedTcpConfigureOrigins(options: abi.HostTcpConfigure_originsArgs) call
     return true;
 }
 
-/// Records the process's threads once `init!` has chosen them.
-/// Fails when a fixed origin limit is over its bound for that many.
+/// Freeze the validated limits before handlers run, even if `init!`
+/// never opened an origin pool.
 pub fn setThreads(threads: usize) error{OriginLimitsTooLarge}!void {
     state_lock.lock();
     defer state_lock.unlock();
-    thread_count = threads;
     if ((origin_limits.connections_per_origin orelse 0) > maximum_connections_per_pool * threads) return error.OriginLimitsTooLarge;
     if ((origin_limits.idle_connections orelse 0) > 65_536 * threads) return error.OriginLimitsTooLarge;
+    thread_count = threads;
+    origin_limits_frozen = true;
 }
 
 fn connectionsPerOrigin() usize {
@@ -1080,17 +1079,67 @@ fn clearOrigins() void {
     origin_limits_frozen = false;
 }
 
+fn fixedOriginLimits(connections: u64, idle: u64) abi.HostTcpConfigure_originsArgs {
+    return .{
+        .connections_per_origin = connections,
+        .connections_auto = false,
+        .idle_connections = idle,
+        .idle_auto = false,
+        .idle_timeout_milliseconds = 1000,
+    };
+}
+
+test "startup freezes automatic origin limits without explicit configuration" {
+    const previous = origin_limits;
+    const previous_threads = thread_count;
+    defer origin_limits = previous;
+    defer thread_count = previous_threads;
+    defer clearOrigins();
+
+    try setThreads(2);
+    try std.testing.expect(!hostedTcpConfigureOrigins(fixedOriginLimits(1, 0)));
+    const found = try makeOrigin("a.example", 443, null);
+    try std.testing.expectEqual(@as(usize, 128), found.pool.connections.len);
+    try std.testing.expectEqual(@as(usize, 200), idleOriginConnections());
+}
+
+test "startup validates and freezes fixed origin limits before the first pool" {
+    const previous = origin_limits;
+    const previous_threads = thread_count;
+    defer origin_limits = previous;
+    defer thread_count = previous_threads;
+
+    // Fixed counts apply to the whole process. Each ceiling scales with its thread count.
+    for ([_]usize{ 1, 2 }) |threads| {
+        const connections = 1024 * threads;
+        const idle = 65_536 * threads;
+        const Case = struct { connections: usize, idle: usize, valid: bool };
+        for ([_]Case{
+            .{ .connections = connections - 1, .idle = idle - 1, .valid = true },
+            .{ .connections = connections, .idle = idle, .valid = true },
+            .{ .connections = connections + 1, .idle = idle, .valid = false },
+            .{ .connections = connections, .idle = idle + 1, .valid = false },
+        }) |case| {
+            defer clearOrigins();
+            try std.testing.expect(hostedTcpConfigureOrigins(fixedOriginLimits(case.connections, case.idle)));
+            if (!case.valid) {
+                try std.testing.expectError(error.OriginLimitsTooLarge, setThreads(threads));
+                continue;
+            }
+            try setThreads(threads);
+            try std.testing.expect(!hostedTcpConfigureOrigins(fixedOriginLimits(1, 0)));
+            try std.testing.expect(!hostedTcpConfigureOrigins(fixedOriginLimits(connections + 1, idle + 1)));
+            try std.testing.expectEqual(case.connections, connectionsPerOrigin());
+            try std.testing.expectEqual(case.idle, idleOriginConnections());
+        }
+    }
+}
+
 test "origin limits stay fixed after the last pool is dropped" {
     const previous = origin_limits;
     defer origin_limits = previous;
     defer clearOrigins();
-    const options = abi.HostTcpConfigure_originsArgs{
-        .connections_per_origin = 1,
-        .connections_auto = false,
-        .idle_connections = 0,
-        .idle_auto = false,
-        .idle_timeout_milliseconds = 1000,
-    };
+    const options = fixedOriginLimits(1, 0);
     try std.testing.expect(hostedTcpConfigureOrigins(options));
     const found = try makeOrigin("a.example", 443, null);
     try std.testing.expect(!hostedTcpConfigureOrigins(options));
