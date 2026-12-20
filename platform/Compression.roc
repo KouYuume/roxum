@@ -14,15 +14,18 @@ import Reply
 ## routes = Router.new.route(...).layer(Compression.layer(Compression.Options.{}))
 ## ```
 ##
-## A response is compressed when the client accepts gzip, its body has more
-## than `above_bytes` bytes, it has no `content-encoding` yet, and its
-## `content-type` is not an image (but SVG), gRPC, or server-sent events
-## (the same as tower-http's `CompressionLayer`). Such a response gets
-## `vary: accept-encoding` whether or not this client gets it compressed.
-## The layer skips negotiation for 204, 205, and 304 responses.
-## HTTP/1 can also gzip streams and files without a Range request.
-## When an eligible response cannot use gzip and the client excludes
-## identity, the layer returns 406 before sending the body.
+## The layer negotiates a content coding for in-memory bodies and files
+## larger than `above_bytes`. Streams skip the size check. The layer skips
+## negotiation for statuses 204, 205, and 304, responses with a
+## `Content-Encoding` field, images other than SVG, gRPC, and server-sent
+## events. Eligible responses get `Vary: Accept-Encoding`.
+##
+## When the client accepts gzip, both protocols can compress whole bodies
+## in memory. HTTP/1 can also compress whole streams and files. Any
+## `Range` request field disables dynamic gzip for files.
+## An eligible 206 can only use identity because the byte ranges have
+## already been selected. If no available coding is acceptable, the layer
+## returns an empty 406 without `Content-Range` before starting a writer.
 ## The host compresses off the request threads.
 ##
 ## Do not compress responses that put a secret and text from the request
@@ -30,7 +33,8 @@ import Reply
 ## (BREACH).
 Compression := [].{
 
-	## `above_bytes`: smaller bodies are sent as they are (32 by default).
+	## In-memory bodies and files at or below `above_bytes` (32 by default)
+	## skip negotiation.
 	Options := {
 		above_bytes : U64 ?? 32,
 	}
@@ -101,7 +105,7 @@ Compression := [].{
 					response
 				} else {
 					accepted = ContentCoding.field_value(request.headers)
-					match choose_coding(accepted, Bool.True) {
+					match choose_coding(accepted, response.status, Bool.True) {
 						NotAcceptable => Compression.not_acceptable(response)
 						Identity => { ..response, headers: ContentCoding.vary_on_accept_encoding(response.headers) }
 						Gzip => encoded_response(response, accepted, HostCompress.gzip!(bytes))
@@ -116,11 +120,11 @@ Compression := [].{
 	## unacceptable fallback before starting the writer. Platform code only.
 	plan : Http.Request, { above_bytes : U64 }, Http.Response, Try(U64, [Unknown]) -> Try({ headers : List(Http.ResponseHeader), gzip : Bool }, [NotAcceptable])
 	plan = |request, options, response, length| {
-		can_compress = match length {
+		eligible_for_negotiation = match length {
 			Ok(known) => Compression.eligible(response.status, response.headers, known, options.above_bytes)
 			Err(Unknown) => Compression.eligible_type(response.status, response.headers)
 		}
-		if !can_compress {
+		if !eligible_for_negotiation {
 			return Ok({ headers: response.headers, gzip: Bool.False })
 		}
 		# A known length here denotes a file. Even an ignored Range field
@@ -131,7 +135,7 @@ Compression := [].{
 		}
 		can_gzip = request.version != Http.Version.Http20 and !range_requested
 		accepted = ContentCoding.field_value(request.headers)
-		coding = choose_coding(accepted, can_gzip)
+		coding = choose_coding(accepted, response.status, can_gzip)
 		if coding == NotAcceptable {
 			return Err(NotAcceptable)
 		}
@@ -143,18 +147,18 @@ Compression := [].{
 		}
 	}
 
-	## A failed negotiation retains application headers but no file metadata.
+	## A 406 carries no bytes from the requested range.
 	not_acceptable : Http.Response -> Http.Response
-	not_acceptable = |response|
-		{ ..response, status: 406, headers: ContentCoding.vary_on_accept_encoding(response.headers), trailers: [], body: Http.ResponseBody.Empty }
+	not_acceptable = |response| {
+		headers = List.drop_if(response.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-range"))
+		{ ..response, status: 406, headers: ContentCoding.vary_on_accept_encoding(headers), trailers: [], body: Http.ResponseBody.Empty }
+	}
 
-	## Whether a response of this status, headers, and body length may be
-	## compressed.
+	## Whether to negotiate a coding for a body of known length.
 	eligible : U16, List(Http.ResponseHeader), U64, U64 -> Bool
 	eligible = |status, headers, length, above_bytes| length > above_bytes and Compression.eligible_type(status, headers)
 
-	## Whether a response of this status and headers may be compressed,
-	## whatever its length.
+	## Whether to negotiate a coding regardless of length.
 	eligible_type : U16, List(Http.ResponseHeader) -> Bool
 	eligible_type = |status, headers|
 		if ContentCoding.status_forbids_body(status) or has_header(headers, "content-encoding") {
@@ -169,9 +173,11 @@ Compression := [].{
 		}
 }
 
-choose_coding : Str, Bool -> [Gzip, Identity, NotAcceptable]
-choose_coding = |accepted, can_gzip|
-	if can_gzip and ContentCoding.accepts(accepted, "gzip") {
+# Byte offsets refer to the encoded representation. Compressing a slice
+# after range selection would invalidate them (RFC 9110 §14.1.2).
+choose_coding : Str, U16, Bool -> [Gzip, Identity, NotAcceptable]
+choose_coding = |accepted, status, can_gzip|
+	if status != 206 and can_gzip and ContentCoding.accepts(accepted, "gzip") {
 		Gzip
 	} else if ContentCoding.accepts(accepted, "identity") {
 		Identity
@@ -222,6 +228,9 @@ expect !Compression.eligible(200, [], 32, 32)
 expect !Compression.eligible_type(204, [])
 expect !Compression.eligible_type(205, [])
 expect Compression.eligible_type(206, [])
+expect choose_coding("gzip", 206, Bool.True) == Identity
+expect choose_coding("gzip, identity;q=0", 206, Bool.True) == NotAcceptable
+expect choose_coding("gzip", 207, Bool.True) == Gzip
 expect !Compression.eligible(304, [], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("Content-Encoding"), value: "br" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/png" }], 1000, 32)

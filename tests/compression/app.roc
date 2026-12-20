@@ -55,6 +55,23 @@ init! = |{}| {
 compressed : Handler(Model, [], {}) -> MethodRouter(Model, [], {})
 compressed = |handler| MethodRouter.get(handler).layer(Compression.layer(Compression.Options.{}))
 
+partial_body : Str
+partial_body = repeat("01234567", 8)
+
+partial : Reply -> Reply
+partial = |reply|
+	reply.with_status(206).with_headers([header("Content-Range", "bytes 0-63/128"), header("x-test", "kept")])
+
+multipart_body : Str
+multipart_body = Str.join_with(
+	[
+		"--roxum\r\nContent-Type: text/plain\r\nContent-Range: bytes 0-1/128\r\n\r\n01",
+		"--roxum\r\nContent-Type: text/plain\r\nContent-Range: bytes 126-127/128\r\n\r\n67",
+		"--roxum--\r\n",
+	],
+	"\r\n",
+)
+
 no_body_stream : Status -> MethodRouter(Model, [], {})
 no_body_stream = |status| compressed(Handler.static(|{}| Reply.stream(|writer| ResponseWriter.write!(writer, "ignored".to_utf8())).with_status(status)))
 
@@ -72,6 +89,15 @@ routes =
 	Router.new
 		.route("/json", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "application/json"))))
 		.route("/large", compressed(Handler.static(|{}| Reply.text(repeat("roxum compresses this line. ", 16)))))
+		.route("/partial", compressed(Handler.static(|{}| partial(Reply.text(partial_body)))))
+		.route(
+			"/multipart",
+			compressed(Handler.static(|{}| Reply.bytes(multipart_body.to_utf8(), "multipart/byteranges; boundary=roxum").with_status(206))),
+		)
+		.route(
+			"/stream/206",
+			compressed(Handler.static(|{}| partial(Reply.stream(|writer| ResponseWriter.write!(writer, partial_body.to_utf8()))))),
+		)
 		.route("/small", compressed(Handler.static(|{}| Reply.text("short"))))
 		.route("/image", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "image/png"))))
 		.route("/svg", compressed(Handler.static(|{}| Reply.text(json).replace_headers([header("content-type", "image/svg+xml")]))))
