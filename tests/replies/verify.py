@@ -57,27 +57,36 @@ CASES = [
 ]
 
 
+def check_reply(port, path, status, body, headers):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.request("GET", path, headers={"Connection": "close"})
+    response = connection.getresponse()
+    data = response.read()
+    connection.close()
+    if response.status != status:
+        raise RuntimeError(f"{path}: status {response.status}, expected {status}")
+    if body is not None and data != body:
+        raise RuntimeError(f"{path}: body {data!r}, expected {body!r}")
+    for name, value in headers.items():
+        actual = response.getheaders()
+        values = [v for n, v in actual if n.lower() == name]
+        if values != [value]:
+            raise RuntimeError(f"{path}: {name} {values!r}, expected {value!r}")
+    return data
+
+
 def main():
     contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = read_port(server)
         ready_workers(server)
-        for path, status, body, headers in CASES:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-            connection.request("GET", path, headers={"Connection": "close"})
-            response = connection.getresponse()
-            data = response.read()
-            connection.close()
-            if response.status != status:
-                raise RuntimeError(f"{path}: status {response.status}, expected {status}")
-            if body is not None and data != body:
-                raise RuntimeError(f"{path}: body {data!r}, expected {body!r}")
-            for name, value in headers.items():
-                actual = response.getheaders()
-                values = [v for n, v in actual if n.lower() == name]
-                if values != [value]:
-                    raise RuntimeError(f"{path}: {name} {values!r}, expected {value!r}")
+        for case in CASES:
+            check_reply(port, *case)
+
+        # Follow the generated link through HTTP, where a raw question mark starts the query.
+        link = check_reply(port, "/link-doc", 200, b"/docs/a%3Fb/42", {}).decode("ascii")
+        check_reply(port, link, 200, b"doc", {})
         os.killpg(server.pid, signal.SIGTERM)
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
@@ -86,7 +95,7 @@ def main():
         assert "writer must not run" not in stderr, stderr
         # The rejected stream reply fails the handler before its writer runs.
         # The crash cleanup path does not emit a normal completion marker.
-        expected_completions = len(CASES) - 1
+        expected_completions = len(CASES) + 2 - 1
         if contract_alloc and stderr.count("roxum-contract-request-ok") != expected_completions:
             raise RuntimeError(f"allocator markers for {expected_completions} completed requests: {stderr!r}")
     finally:

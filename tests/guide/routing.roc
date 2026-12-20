@@ -54,6 +54,7 @@ api : Router(Model, [], {})
 api =
 	Router.new
 		.route("/health", MethodRouter.get(Handler.static(|{}| Reply.text("ok\n"))))
+
 # ANCHOR_END: routes
 
 # ANCHOR: params
@@ -80,6 +81,7 @@ expect Router.probe(routes, Method.POST, "/users/42") == RouteProbe.MethodNotAll
 
 # A slash within a parameter stays encoded. A catch-all keeps segment separators.
 user_path = Path.new("/users/{id}")
+
 file_path = Path.new("/files/{*rest}")
 
 round_trip = |url, name, value|
@@ -94,3 +96,12 @@ expect round_trip(Path.url(user_path, { id: "%2F" }), "id", "%2F")
 expect round_trip(Path.url(file_path, { rest: "a b/c" }), "rest", "a b/c")
 expect round_trip(Path.url(file_path, { rest: "a/b/" }), "rest", "a/b/")
 expect Path.url(user_path, { id: "a//b" }) == Err(InvalidValue("id"))
+
+# An escaped literal and an escaped parameter both match the original route.
+doc_path = Path.new("/docs/a?b/%2f/{id}")
+
+doc_routes = routes.route(Path.pattern(doc_path), MethodRouter.get(Handler.pure(show_user)))
+expect match Path.url(doc_path, { id: "a/b" }) {
+	Ok(path) => path == "/docs/a%3Fb/%2f/a%2Fb" and Router.probe(doc_routes, Method.GET, path) == RouteProbe.Found([PathParam.{ name: "id", value: "a/b" }])
+	Err(_) => Bool.False
+}

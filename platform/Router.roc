@@ -851,36 +851,12 @@ decode_params = |names, captures| {
 	var $params = []
 	var $index = 0
 	while $index < List.len(names) {
-		decoded = percent_decode(list_get(captures, $index))?
+		decoded = PercentEncoding.decode(list_get(captures, $index))?
 		if !RoutePattern.is_safe_param(decoded) { return Err(UnsafeParam) }
 		$params = List.append($params, PathParam.{ name: list_get(names, $index), value: decoded })
 		$index = $index + 1
 	}
 	Ok($params)
-}
-
-percent_decode = |value| {
-	if !Str.contains(value, "%") { return Ok(value) }
-	bytes = Str.to_utf8(value)
-	var $decoded = []
-	var $index = 0
-	while $index < List.len(bytes) {
-		byte = list_get(bytes, $index)
-		if byte == 37 {
-			if $index + 2 >= List.len(bytes) { return Err(InvalidPercentEncoding) }
-			high = hex_value(list_get(bytes, $index + 1))?
-			low = hex_value(list_get(bytes, $index + 2))?
-			$decoded = List.append($decoded, high * 16 + low)
-			$index = $index + 3
-		} else {
-			$decoded = List.append($decoded, byte)
-			$index = $index + 1
-		}
-	}
-	match Str.from_utf8($decoded) {
-		Ok(text) => Ok(text)
-		Err(_) => Err(InvalidUtf8)
-	}
 }
 
 ## Rewrites percent-encoding to one form so a static segment matches every
@@ -897,7 +873,7 @@ normalize_segment = |segment| {
 	while $index < List.len(bytes) {
 		byte = list_get(bytes, $index)
 		escape = if byte == '%' and $index + 2 < List.len(bytes) {
-			match (hex_value(list_get(bytes, $index + 1)), hex_value(list_get(bytes, $index + 2))) {
+			match (PercentEncoding.hex_value(list_get(bytes, $index + 1)), PercentEncoding.hex_value(list_get(bytes, $index + 2))) {
 				(Ok(high), Ok(low)) => Escape(high, low)
 				_ => NotEscape
 			}
@@ -925,12 +901,6 @@ normalize_segment = |segment| {
 		Err(_) => segment
 	}
 }
-
-hex_value = |byte|
-	if byte >= 48 and byte <= 57 { Ok(byte - 48) }
-	else if byte >= 65 and byte <= 70 { Ok(byte - 55) }
-	else if byte >= 97 and byte <= 102 { Ok(byte - 87) }
-	else { Err(InvalidHex) }
 
 method_not_allowed = |endpoints| {
 	allow = allow_value(endpoints)
@@ -1004,21 +974,6 @@ expect match parse_pattern("/{9bad}") {
 	_ => Bool.False
 }
 
-
-expect percent_decode("a%2Fb") == Ok("a/b")
-expect percent_decode("%E9%B5%AC") == Ok("鵬")
-expect match percent_decode("%FF") {
-	Err(InvalidUtf8) => Bool.True
-	_ => Bool.False
-}
-expect match percent_decode("%2") {
-	Err(InvalidPercentEncoding) => Bool.True
-	_ => Bool.False
-}
-expect match percent_decode("%2G") {
-	Err(InvalidHex) => Bool.True
-	_ => Bool.False
-}
 
 expect normalize_segment("admin") == "admin"
 expect normalize_segment("%61dmin") == "admin"

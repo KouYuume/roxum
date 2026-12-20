@@ -70,6 +70,8 @@ and an encoded percent sign (`%25`) stays distinct from a literal `%`. If decodi
 
 Static patterns and paths passed to `Router.probe` retain malformed escapes such as `%GG` during static matching.
 The HTTP server rejects request targets containing malformed escapes before routing.
+For links, `Path.new` rejects malformed escapes. `Path.url` writes a literal `?` as `%3F` so the server
+keeps it in the path.
 
 A static pattern segment cannot be `.` or `..`. The pattern `*` matches only `OPTIONS *`. The pattern `/*` is an ordinary path.
 

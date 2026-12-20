@@ -130,6 +130,19 @@ time. `Path.url` returns `Err(MissingParam(name))` or `Err(UnknownParam(name))` 
 unique and a catch-all must come last. For links, `Path.new` also rejects consecutive slashes anywhere
 in the pattern because the HTTP host rejects those paths. A single trailing slash is valid.
 
+`Path.pattern` keeps the original spelling for registration. In static segments, `Path.url` encodes
+characters such as `?`, `#`, spaces, and non-ASCII text. It keeps existing escapes, including their hex
+letter case. Pass string parameters as unencoded text.
+
+```roc
+doc = Path.new("/docs/a?b/{id}")
+Path.url(doc, { id: 42.U64 })   # Ok("/docs/a%3Fb/42")
+```
+
+In a static segment, write a literal percent sign as `%25`. `Path.new` rejects incomplete or malformed escapes.
+If a segment decodes to invalid UTF-8, the router matches its original spelling, so the segment must
+already be valid in an HTTP path. For example, `/%FF%3F` is valid and `/%FF?` is rejected.
+
 Both kinds of parameter reject empty values, NUL, leading or
 repeated slashes, and `.` or `..` segments with `Err(InvalidValue(name))`. A single trailing slash is valid.
 For example, `a/b/` becomes `a%2Fb%2F` in `{id}` and stays `a/b/` in `{*rest}` whereas `a//b` fails in both.
