@@ -15,12 +15,12 @@ import RouteContext
 ## and the body read) goes out through the `AfterHandler` layers of the layers
 ## before `i`, innermost first.
 Pipeline :: [].{
-	## Runs the `BeforeBody` layers from `start` on. `Err` holds the position
+	## Runs the `BeforeBody` layers in order. `Err` holds the position
 	## of the stage that answered, the metadata it saw, and its reply.
-	before! : List(List(Middleware.Stage(model, tag, provided))), U64, model, RequestHead(tag, provided) => Try(RequestHead(tag, provided), { at : U64, head : RequestHead(tag, provided), reply : Reply })
-	before! = |layers, start, model, head| {
+	before! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided) => Try(RequestHead(tag, provided), { at : U64, head : RequestHead(tag, provided), reply : Reply })
+	before! = |layers, model, head| {
 		var $head = head
-		var $index = start
+		var $index = 0
 		while $index < List.len(layers) {
 			for stage in list_get(layers, $index) {
 				match stage {
@@ -65,23 +65,25 @@ Pipeline :: [].{
 	## stopped before it.
 	without_body! : List(List(Middleware.Stage(model, tag, provided))), model, RequestHead(tag, provided), (RequestHead(tag, provided) => Reply) => { reply : Reply, made : Bool }
 	without_body! = |layers, model, head, make!|
-		match Pipeline.before!(layers, 0, model, head) {
+		match Pipeline.before!(layers, model, head) {
 			Err(stopped) => { reply: Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply), made: Bool.False }
 			Ok(ready) => { reply: Pipeline.after!(layers, List.len(layers), model, ready, make!(ready)), made: Bool.True }
 		}
 
-	## Runs the stages of `layers` after the `BeforeBody` ones before `start`
-	## have run, then the handler. `request` already carries `head`'s metadata.
-	## `made` says whether the reply was made at `start` or later, by the
-	## route's own stages or its handler, so the router can name the route.
-	run! : List(List(Middleware.Stage(model, tag, provided))), U64, Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request => { reply : Reply, made : Bool }
-	run! = |layers, start, handler, model, head, request|
-		match Pipeline.before!(layers, start, model, head) {
-			Err(stopped) => { reply: Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply), made: stopped.at >= start }
+	## A reply from a matched endpoint belongs to its route even when a
+	## middleware stage stops the request before the handler runs.
+	run! : List(List(Middleware.Stage(model, tag, provided))), Handler(model, tag, provided), model, RequestHead(tag, provided), Http.Request => Reply
+	run! = |layers, handler, model, head, request|
+		match Pipeline.before!(layers, model, head) {
+			Err(stopped) => Pipeline.after!(layers, stopped.at, model, stopped.head, stopped.reply)
 			Ok(ready) => {
 				# Without a `BeforeBody` stage, `ready` is `head`, whose metadata
 				# `request` already carries; copying it back would change nothing.
-				updated = if has_before_body(layers, start) { RequestHead.apply(ready, request) } else { request }
+				updated = if has_before_body(layers) {
+					RequestHead.apply(ready, request)
+				} else {
+					request
+				}
 				made = match Handler.duplex_start(handler) {
 					Ok(begin!) => duplex!(layers, begin!, model, ready, updated)
 					Err(NotDuplex) =>
@@ -90,22 +92,19 @@ Pipeline :: [].{
 							Err(NotStreaming) => whole!(layers, handler, model, ready, updated)
 						}
 				}
-				{ reply: Pipeline.after!(layers, made.at, model, ready, made.reply), made: made.at >= start }
+				Pipeline.after!(layers, made.at, model, ready, made.reply)
 			}
 		}
 }
 
-## Whether a layer at `start` or later has a `BeforeBody` stage.
-has_before_body = |layers, start| {
-	var $index = start
-	while $index < List.len(layers) {
-		for stage in list_get(layers, $index) {
+has_before_body = |layers| {
+	for layer in layers {
+		for stage in layer {
 			match stage {
 				Middleware.Stage.BeforeBody(_) => return Bool.True
 				Middleware.Stage.OnChunk(_) | Middleware.Stage.AfterBody(_) | Middleware.Stage.AfterHandler(_) => {}
 			}
 		}
-		$index = $index + 1
 	}
 	Bool.False
 }

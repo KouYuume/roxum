@@ -97,6 +97,10 @@ pub fn rocCrashed(
     diagnostics.crashed(bytes, len);
 }
 
+pub fn currentRocHost() abi.RocHost {
+    return makeRocHost(@ptrCast(currentAllocatorContext().host_allocator));
+}
+
 pub fn makeRocHost(environment: *anyopaque) abi.RocHost {
     return .{
         .env = environment,

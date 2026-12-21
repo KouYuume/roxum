@@ -13,7 +13,6 @@
 const std = @import("std");
 const sync = @import("../sync.zig");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const request_bridge = @import("../bridge/request.zig");
 const runtime = @import("../runtime.zig");
 const file = @import("file.zig");
@@ -114,11 +113,6 @@ pub const Table = struct {
 
 var table: Table = .{};
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 fn loadResult(loaded: LoadError!u64) abi.HostSecretLoad {
     var result: abi.HostSecretLoad = undefined;
     result.payload = std.mem.zeroes(@TypeOf(result.payload));
@@ -140,13 +134,13 @@ fn loadResult(loaded: LoadError!u64) abi.HostSecretLoad {
 }
 
 pub fn hostedSecretFromFile(path: abi.RocStr) callconv(std.builtin.CallingConvention.c) abi.HostSecretLoad {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer path.decref(&roc_host);
     return loadResult(table.fromFile(path.asSlice()));
 }
 
 pub fn hostedSecretFromEnv(name: abi.RocStr) callconv(std.builtin.CallingConvention.c) abi.HostSecretLoad {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer name.decref(&roc_host);
     return loadResult(table.fromEnv(name.asSlice()));
 }
@@ -155,7 +149,7 @@ pub fn hostedSecretFromEnv(name: abi.RocStr) callconv(std.builtin.CallingConvent
 /// then, when it is `ok`, each result as a 4-byte big-endian length and its
 /// bytes.
 pub fn hostedSecretDerive(handle: u64, program: abi.RocListWith(u8, false)) callconv(std.builtin.CallingConvention.c) abi.RocListWith(u8, false) {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer program.decref(&roc_host);
     const code: []const u8 = if (program.elements_ptr) |pointer| pointer[0..program.len()] else &.{};
     var reply: std.ArrayList(u8) = .empty;

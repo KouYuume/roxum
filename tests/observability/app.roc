@@ -88,8 +88,13 @@ routes =
 			MethodRouter.get(Handler.static(|{}| Reply.stream_with(ResponseWriter.Options.{ ends_on_drain: Bool.True }, write_and_wait!)))
 				.layer(Compression.layer(Compression.Options.{})),
 		)
-		# A layer that answers with a new reply after the handler: the route
-		# still answered.
+		# Both a rejection by the first layer and a replacement after the
+		# handler keep the matched route in the access log.
+		.route(
+			"/blocked/{id}",
+			MethodRouter.get(Handler.static(|{}| Reply.status(200)))
+				.layer([Middleware.Stage.BeforeBody(|_model, _head| Err(Reply.status(403)))]),
+		)
 		.route("/replaced", MethodRouter.get(Handler.static(|{}| Reply.text("inner\n"))).layer([Middleware.Stage.AfterHandler(|_model, _head, _reply| Reply.text("replaced\n"))]))
 		.route("/crash", MethodRouter.get(Handler.pure(crash_reply)))
 		.route("/busy/{milliseconds}", MethodRouter.get(Handler.effectful(busy!)))

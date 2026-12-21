@@ -13,7 +13,6 @@
 const std = @import("std");
 const sync = @import("../sync.zig");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const runtime = @import("../runtime.zig");
 const instant = @import("instant.zig");
 const random = @import("random.zig");
@@ -185,11 +184,6 @@ const Table = struct {
 
 var table: Table = .{};
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 pub fn hostedRateCounterNew(window_seconds: u64, max_keys: u64) callconv(std.builtin.CallingConvention.c) abi.HostRateCounterMade {
     var result: abi.HostRateCounterMade = undefined;
     result.payload = std.mem.zeroes(@TypeOf(result.payload));
@@ -208,7 +202,7 @@ pub fn hostedRateCounterNew(window_seconds: u64, max_keys: u64) callconv(std.bui
 }
 
 pub fn hostedRateCounterAdd(handle: u64, key: abi.RocStr, amount: u64) callconv(std.builtin.CallingConvention.c) abi.HostRateCounterCounted {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer key.decref(&roc_host);
     var result: abi.HostRateCounterCounted = undefined;
     result.payload = std.mem.zeroes(@TypeOf(result.payload));

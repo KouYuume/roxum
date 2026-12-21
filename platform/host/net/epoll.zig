@@ -91,10 +91,7 @@ pub const Poller = struct {
     /// Forgets a `watchOnce` registration.
     pub fn unwatchOnce(self: *Poller, fd: c_int, readable: bool) Error!void {
         _ = readable;
-        var event = RawEvent{ .events = 0, .data = .{ .u64 = 0 } };
-        if (std.c.epoll_ctl(self.epoll, EPOLL.CTL_DEL, fd, &event) == 0) return;
-        if (errno.lastError() == E.NOENT) return;
-        return error.PollerChangeFailed;
+        return self.unwatchReadable(fd);
     }
 
     /// Stops watching `fd`. Needed before closing a descriptor another

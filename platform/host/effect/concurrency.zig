@@ -15,7 +15,6 @@
 const std = @import("std");
 const sync = @import("../sync.zig");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const fiber = @import("../fiber.zig");
 const runtime = @import("../runtime.zig");
 const random = @import("random.zig");
@@ -172,11 +171,6 @@ const Table = struct {
 
 var table: Table = .{};
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 pub fn hostedConcurrencyNew(max_keys: u64) callconv(std.builtin.CallingConvention.c) abi.HostConcurrencyMade {
     var result: abi.HostConcurrencyMade = undefined;
     result.payload = std.mem.zeroes(@TypeOf(result.payload));
@@ -195,7 +189,7 @@ pub fn hostedConcurrencyNew(max_keys: u64) callconv(std.builtin.CallingConventio
 }
 
 pub fn hostedConcurrencyAcquire(handle: u64, key: abi.RocStr, limit: u64) callconv(std.builtin.CallingConvention.c) abi.HostConcurrencyAcquired {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer key.decref(&roc_host);
     const limiter = table.get(handle) orelse return abi.HostConcurrencyAcquired.unknown;
     const locals = fiber.currentLocals() orelse return abi.HostConcurrencyAcquired.outside_request;
@@ -269,7 +263,7 @@ test "keys stay reachable as others leave, across colliding probes" {
     }
     for (hashes, 0..) |hash, index| {
         limiter.release(hash);
-        for (hashes[index + 1..]) |remaining| {
+        for (hashes[index + 1 ..]) |remaining| {
             try std.testing.expectEqual(@as(u32, 1), limiter.slots[limiter.probe(remaining)].count);
         }
     }

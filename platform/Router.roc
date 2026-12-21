@@ -748,8 +748,10 @@ dispatch_routed! = |router, model, head, request|
 								),
 								endpoint.route,
 							)
-						Ok(path_params) =>
-							routed(Pipeline.run!(endpoint.inner_layers, 0, endpoint.handler, model, { ..head, path_params, tags: endpoint.tags }, request), endpoint.route)
+						Ok(path_params) => {
+							reply: Pipeline.run!(endpoint.inner_layers, endpoint.handler, model, { ..head, path_params, tags: endpoint.tags }, request),
+							route: Ok(endpoint.route),
+						}
 					}
 			}
 	}
