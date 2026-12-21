@@ -33,7 +33,7 @@ pub const Outcome = enum {
     /// large (431, 414), an unknown method (501), an unsupported version
     /// (505), or an expectation it cannot meet (417).
     bad_request,
-    /// The request's head or body did not arrive in time (408).
+    /// An input, HTTP/2 execution or HTTP/2 response write deadline expired.
     timeout,
     /// The request's body was over the limit (413).
     too_large,
@@ -53,7 +53,7 @@ pub const Outcome = enum {
     stream_limit,
     /// The app's reply could not be encoded, such as an invalid field (500).
     encode_failed,
-    /// The connection closed or failed before the whole response was written.
+    /// The peer reset the stream or the connection closed before the response finished.
     client_closed,
     /// The worker drained while the app wrote a body that may end then
     /// (`ResponseWriter.Options.ends_on_drain`): the body ended cleanly

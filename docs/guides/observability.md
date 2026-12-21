@@ -87,8 +87,14 @@ The `outcome` tells apart responses with the same status:
 | `body_budget` | 503 | The request bodies the worker was receiving filled its buffer |
 | `stream_limit` | 503 | The worker already wrote `Server.Limits.maximum_streams` streams |
 | `encode_failed` | 500 on HTTP/1; varies on HTTP/2 | The app's reply could not be sent, such as an invalid header value |
-| `client_closed` | any | The connection closed or failed before the whole response was written |
+| `client_closed` | any | The client reset the stream, or the connection closed or failed before the whole response was written |
 | `drained` | any | The worker stopped while the app wrote a body marked `ends_on_drain`; the body ended cleanly there |
+
+On HTTP/2, `Server.Timeouts.response_write_milliseconds` covers the whole response through its last byte.
+If the deadline interrupts a reply, the access log and metrics report `timeout` and keep the recorded status,
+which can be 200. If the server processes a client reset before it detects the timeout, it records
+`client_closed`. An earlier failure such as `stream_limit` keeps its own outcome, even when the server
+detects both the request body deadline and the response write deadline in the same check.
 
 The path is cut at 512 bytes and the route at 256, so a line stays well under 4 KiB. Lines up to `PIPE_BUF` bytes
 (4096 on Linux, 512 on macOS) are written whole even when several workers share stderr.

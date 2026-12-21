@@ -45,10 +45,12 @@ expiry after commit cannot substitute its registered finite response, and callba
 crashes reset only their stream. These cases run on TCP and Unix sockets.
 Explicit completion checks include invalid-field retry, empty/exact-credit
 trailers, repeated finish and late writes, normal-versus-expiry terminal selection,
-accepted DATA draining after expiry, write timeout after normal selection,
-held-permit recovery, and graceful/forced
+accepted DATA draining after expiry, held-permit recovery, and graceful/forced
 shutdown while completion waits. Forced drain keeps the existing exit-status-1
-contract. They do not establish generated gRPC streaming integration. Internal
+contract. The checks match one access entry to each request ID. Expiring the
+write deadline after normal selection or during keep-alives gives `timeout`.
+A peer reset gives `client_closed`, and a successful peer request gives `handled`.
+These checks do not establish generated gRPC streaming integration. Internal
 engine/wire fixtures retain framing, flow-control and allocator fault coverage.
 
 Execution-cap checks run additional TCP and Unix listeners with a 250 ms cap and

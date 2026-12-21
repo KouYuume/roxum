@@ -312,7 +312,8 @@ def verify(executable, unix, debug=False):
                         slow.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 0})
                         for sid, method in ((1, 'GET'), (3, 'HEAD')):
                             slow.send_headers(sid, [(':method', method), (':scheme', 'http'),
-                                (':authority', 'localhost'), (':path', '/echo')], end_stream=True)
+                                (':authority', 'localhost'), (':path', '/echo'),
+                                ('x-request-id', f'write-credit-{sid}')], end_stream=True)
                         limited.sendall(slow.data_to_send())
                         peer_done = False
                         reset_seen = False
@@ -383,6 +384,9 @@ def verify(executable, unix, debug=False):
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
                 assert any(entry.get('request_id') == 'trusted-id' for entry in entries), entries
+                for sid, outcome in ((1, 'timeout'), (3, 'handled')):
+                    matches = [entry for entry in entries if entry.get('request_id') == f'write-credit-{sid}']
+                    assert len(matches) == 1 and matches[0]['status'] == 200 and matches[0]['outcome'] == outcome, (sid, matches)
                 for outcome in ('crashed', 'encode_failed', 'client_closed'):
                     assert any(entry.get('outcome') == outcome for entry in entries), (outcome, entries)
             except BaseException:
@@ -980,7 +984,7 @@ def verify_stream_output(executable, unix):
                     for rejected in attempts[:-1]:
                         matches = [entry for entry in entries if entry.get('request_id') == rejected]
                         assert len(matches) == 1 and matches[0]['status'] == 503 and matches[0]['outcome'] == 'stream_limit', matches
-                for sid, outcome in ((73, 'timeout'), (75, 'timeout'), (77, 'handled')):
+                for sid, outcome in ((73, 'timeout'), (75, 'timeout'), (77, 'handled'), (125, 'client_closed')):
                     matches = [entry for entry in entries if entry.get('request_id') == attempt_ids[sid][-1]]
                     assert len(matches) == 1 and matches[0]['outcome'] == outcome, (sid, matches)
                     assert matches[0].get('route') in ('/stream-terminal-pending', '/stream-terminal-expiry', '/stream-terminal-wins')
@@ -1114,7 +1118,8 @@ def verify_completion_timeout(executable, unix):
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 5})
                     def request(sid, route):
                         client.send_headers(sid, [(':method', 'GET'), (':scheme', 'http'),
-                                                 (':authority', 'localhost'), (':path', route)], end_stream=True)
+                                                 (':authority', 'localhost'), (':path', route),
+                                                 ('x-request-id', f'write-timeout-{sid}')], end_stream=True)
                         sock.sendall(client.data_to_send())
                     bodies, reset, ended = collections.defaultdict(bytes), set(), set()
                     def receive(predicate):
@@ -1154,6 +1159,10 @@ def verify_completion_timeout(executable, unix):
                 errors.seek(0)
                 diagnostic = errors.read()
                 assert 'cancelled finish returned' not in diagnostic and 'panic' not in diagnostic.lower(), diagnostic
+                entries = [json.loads(line) for line in diagnostic.splitlines() if line.startswith('{')]
+                for sid, outcome in ((1, 'timeout'), (5, 'timeout'), (7, 'handled')):
+                    matches = [entry for entry in entries if entry.get('request_id') == f'write-timeout-{sid}']
+                    assert len(matches) == 1 and matches[0]['status'] == 200 and matches[0]['outcome'] == outcome, (sid, matches)
             finally:
                 stop(process)
                 process.stdout.close()
