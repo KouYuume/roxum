@@ -1,6 +1,7 @@
 //! Current-request execution controls. The owner callback serializes deadline
 //! changes with expiry and response commitment; no transport pointers reach Roc.
 const std = @import("std");
+const runtime = @import("../runtime.zig");
 const abi = @import("../roc_platform_abi.zig");
 const fiber = @import("../fiber.zig");
 const fiber_wait = @import("../fiber_wait.zig");
@@ -36,9 +37,7 @@ fn cancelClosedRequest() noreturn {
 
 pub fn hostedBeginDecode(bytes: abi.RocListWith(u8, false)) callconv(std.builtin.CallingConvention.c) abi.HostRequestExecutionDecodeInput {
     const allocator_context = @import("../allocator/context.zig");
-    const runtime = @import("../runtime.zig");
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    var host = runtime.makeRocHost(@ptrCast(context.host_allocator));
+    var host = runtime.currentRocHost();
     defer bytes.decref(&host);
     var result = std.mem.zeroes(abi.HostRequestExecutionDecodeInput);
     result.tag = abi.HostRequestExecutionDecodeInputTag.Unavailable;
@@ -71,8 +70,7 @@ pub fn hostedBeginDecodeWithFallback(bytes: abi.RocListWith(u8, false), fallback
 }
 
 fn releaseFallback(fallback: abi.HostRequestExecutionDecodeFallback) void {
-    const context = @import("../allocator/context.zig").current().?;
-    var host = @import("../runtime.zig").makeRocHost(@ptrCast(context.host_allocator));
+    var host = runtime.currentRocHost();
     fallback.decref(&host);
 }
 
@@ -123,8 +121,7 @@ pub fn hostedLimit(duration: u64) callconv(std.builtin.CallingConvention.c) bool
 }
 
 pub fn hostedLimitWithResponse(duration: u64, response: abi.HttpResponse) callconv(std.builtin.CallingConvention.c) u8 {
-    const context = @import("../allocator/context.zig").current() orelse @panic("allocator context is not set");
-    var roc_host = @import("../runtime.zig").makeRocHost(@ptrCast(context.host_allocator));
+    var roc_host = runtime.currentRocHost();
     const current = active();
     if (current) |value| {
         if (value.limit_response) |callback| {
@@ -142,8 +139,7 @@ pub fn hostedLimitWithResponse(duration: u64, response: abi.HttpResponse) callco
 }
 
 pub fn hostedLimitWithTrailers(duration: u64, trailers: abi.RocList(abi.HttpResponseHeader)) callconv(std.builtin.CallingConvention.c) u8 {
-    const context = @import("../allocator/context.zig").current() orelse @panic("allocator context is not set");
-    var roc_host = @import("../runtime.zig").makeRocHost(@ptrCast(context.host_allocator));
+    var roc_host = runtime.currentRocHost();
     const result: u8 = if (active()) |current| if (current.limit_trailers) |callback| callback(current.context, duration, trailers.items()) else 1 else 1;
     abi.decrefListOfHttpResponseHeader(trailers, &roc_host);
     if (result == 3) cancelClosedRequest();

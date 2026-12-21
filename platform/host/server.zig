@@ -12,7 +12,6 @@ const event_loop = @import("event_loop.zig");
 const net = @import("net.zig");
 const poller_backend = @import("net/poller.zig");
 const work_queue = @import("work_queue.zig");
-const raw_bytes = @import("raw_bytes.zig");
 const sync = @import("sync.zig");
 const runtime = @import("runtime.zig");
 const request_debug = @import("request_debug.zig");

@@ -1,6 +1,5 @@
 const std = @import("std");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const request_bridge = @import("../bridge/request.zig");
 const request_reader = @import("../connection/request_reader.zig");
 const runtime = @import("../runtime.zig");
@@ -133,9 +132,7 @@ fn chunkResult(
     stream: *request_reader.BodyStream,
     bytes: []const u8,
 ) abi.HostBodyRequestRead {
-    const context = allocator_context.current() orelse
-        @panic("allocator context is not set");
-    var roc_host = runtime.makeRocHost(@ptrCast(context.host_allocator));
+    var roc_host = runtime.currentRocHost();
     const list = request_bridge.rocByteListFromSliceChecked(
         bytes,
         .{ .roc_host = &roc_host, .try_alloc = runtime.tryAllocWithHost },

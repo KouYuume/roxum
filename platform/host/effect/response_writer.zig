@@ -55,7 +55,7 @@ const Input = union(enum) {
             std.debug.assert(active.pending_input == self);
             active.pending_input = null;
         }
-        var roc_host = rocHost();
+        var roc_host = runtime.currentRocHost();
         switch (self.*) {
             Input.bytes => |bytes| bytes.decref(&roc_host),
             Input.trailers => |trailers| abi.decrefListOfHttpResponseHeader(trailers, &roc_host),
@@ -94,7 +94,7 @@ pub fn deactivate() void {
 /// `content_length` is the body's length, or the largest `U64` when it is
 /// not known. With `gzip_body`, the body is gzip-compressed as it goes.
 pub fn hostedStreamStart(response: abi.HttpResponse, keep_alive_milliseconds: u64, keep_alive_bytes: abi.RocListWith(u8, false), ends_on_drain: bool, content_length: u64, gzip_body: bool, route: abi.RocStr) callconv(std.builtin.CallingConvention.c) u64 {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer response.decref(&roc_host);
     defer route.decref(&roc_host);
     defer keep_alive_bytes.decref(&roc_host);
@@ -174,11 +174,6 @@ pub fn abort(token: u64) void {
     if (current.token != token or !current.started or current.finished) return;
     current.finished = true;
     current.sink.abort(current.sink.context);
-}
-
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
 }
 
 test "stream capabilities reject zero, repeated starts, and previous requests" {
@@ -338,7 +333,7 @@ test "writer inputs release persistent ownership on return or cancellation" {
             active.started = true;
             active.token = 1;
             allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.persistent, .generation = 0 });
-            var host = rocHost();
+            var host = runtime.currentRocHost();
             switch (self.operation) {
                 Operation.write, Operation.try_write => {
                     const bytes = abi.RocListWith(u8, false).fromSlice(payload, &host);
@@ -394,7 +389,7 @@ test "writer inputs release persistent ownership on return or cancellation" {
             if (probe.model_bytes) |bytes| {
                 allocator_context.setCurrent(.{ .host_allocator = &probe.memory, .domain = allocator.Domain.persistent, .generation = 0 });
                 defer allocator_context.clearCurrent();
-                var host = rocHost();
+                var host = runtime.currentRocHost();
                 defer bytes.decref(&host);
                 try std.testing.expect(bytes.isUnique());
                 try std.testing.expectEqualStrings(Probe.payload, bytes.items());

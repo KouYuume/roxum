@@ -20,7 +20,6 @@
 const std = @import("std");
 const sync = @import("../sync.zig");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const fiber = @import("../fiber.zig");
 const fiber_wait = @import("../fiber_wait.zig");
 const request_bridge = @import("../bridge/request.zig");
@@ -244,13 +243,8 @@ fn leaseOf(handle: u64) ?Lease {
     return leases.get(handle);
 }
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 pub fn hostedTcpPool(options: abi.HostTcpPoolArgs) callconv(std.builtin.CallingConvention.c) abi.HostTcpMade {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer options.decref(&roc_host);
     const host = options.host.asSlice();
     if (host.len == 0 or host.len >= 256 or options.port == 0 or options.tls > 2 or
@@ -469,7 +463,7 @@ fn lend(pool: *Pool, pool_index: usize, deadline: tcp.Deadline, connect_deadline
 
 /// Loads the CA certificates for an origin client in `init!`.
 pub fn hostedTcpCheckCa(tls_code: u8, ca_file: abi.RocStr) callconv(std.builtin.CallingConvention.c) bool {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer ca_file.decref(&roc_host);
     _ = bundleOf(tls_code, ca_file.asSlice()) catch return false;
     return true;
@@ -554,7 +548,7 @@ pub fn hostedTcpAcquireOrigin(options: abi.HostTcpAcquire_originArgs) callconv(s
 }
 
 fn hostedTcpAcquireOriginInner(options: abi.HostTcpAcquire_originArgs) abi.HostTcpAcquired {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer options.decref(&roc_host);
     const host = options.host.asSlice();
     if (host.len == 0 or host.len >= 256 or options.port == 0) return acquired(.ConnectFailed, 0);
@@ -781,7 +775,7 @@ pub fn hostedTcpWrite(handle: u64, bytes: abi.RocListWith(u8, false), timeout_mi
 }
 
 fn hostedTcpWriteInner(handle: u64, bytes: abi.RocListWith(u8, false), timeout_milliseconds: u64) abi.HostTcpSent {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer bytes.decref(&roc_host);
     const lease = leaseOf(handle) orelse return .released;
     return sendBytes(lease.connection, sliceOf(bytes), timeout_milliseconds);
@@ -800,7 +794,7 @@ pub fn hostedTcpWriteDerived(handle: u64, secret_handle: u64, program: abi.RocLi
 /// through Roc (D14). Unlike `Secret.derive!`, the bytes may contain the
 /// secret, since they go only to the server.
 fn hostedTcpWriteDerivedInner(handle: u64, secret_handle: u64, program: abi.RocListWith(u8, false), timeout_milliseconds: u64) abi.HostTcpSent {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer program.decref(&roc_host);
     const lease = leaseOf(handle) orelse return .released;
     const bytes = secret.evaluateForWrite(secret_handle, sliceOf(program)) orelse return .refused;
@@ -855,7 +849,7 @@ fn hostedTcpReadInner(handle: u64, maximum_bytes: u64, timeout_milliseconds: u64
         connection.broken = true;
         return received(.Closed);
     }
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     const list = request_bridge.rocByteListFromSliceChecked(
         buffer[0..count],
         .{ .roc_host = &roc_host, .try_alloc = runtime.tryAllocWithHost },

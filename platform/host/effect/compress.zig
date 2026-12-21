@@ -26,7 +26,7 @@ const CompressJob = struct {
 pub fn hostedCompressGzip(bytes: abi.RocListWith(u8, false)) callconv(std.builtin.CallingConvention.c) abi.RocListWith(u8, false) {
     var compress = CompressJob{ .input = bytes.items() };
     blocking.run(&compress.job);
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     bytes.decref(&roc_host);
     defer fiber_wait.stopIfStreamEnds();
     const compressed = compress.result catch return abi.RocListWith(u8, false).empty();
@@ -59,7 +59,7 @@ pub fn hostedCompressDecompress(bytes: abi.RocListWith(u8, false), coding: u8, m
         .limit = std.math.cast(usize, maximum_bytes) orelse std.math.maxInt(usize),
     };
     blocking.run(&decompress.job);
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     bytes.decref(&roc_host);
     defer fiber_wait.stopIfStreamEnds();
     const decompressed = decompress.result catch |err| return decompressedTag(switch (err) {
@@ -86,11 +86,6 @@ fn decompressedTag(tag: abi.HostCompressDecompressedTag) abi.HostCompressDecompr
     return result;
 }
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 test "cancelling compression and decompression releases the persistent input" {
     const allocator = @import("../allocator/host_allocator.zig");
     const fiber = @import("../fiber.zig");
@@ -102,7 +97,7 @@ test "cancelling compression and decompression releases the persistent input" {
         fn start(target: *fiber.Fiber) void {
             const self: *@This() = @ptrCast(@alignCast(target.userdata.?));
             allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.persistent, .generation = 0 });
-            var host = rocHost();
+            var host = runtime.currentRocHost();
             const bytes = abi.RocListWith(u8, false).fromSlice(self.input, &host);
             allocator_context.clearCurrent();
             allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.request, .generation = 1 });

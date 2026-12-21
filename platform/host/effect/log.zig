@@ -1,5 +1,4 @@
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const log_text = @import("../log_text.zig");
 const runtime = @import("../runtime.zig");
 const std = @import("std");
@@ -44,11 +43,7 @@ fn formatLine(buffer: []u8, level: u8, message: []const u8) ?[]const u8 {
 }
 
 fn decrefOwned(message: abi.RocStr) void {
-    const context = allocator_context.current() orelse
-        @panic("allocator context is not set");
-    var roc_host = runtime.makeRocHost(
-        @ptrCast(context.host_allocator),
-    );
+    var roc_host = runtime.currentRocHost();
     message.decref(&roc_host);
 }
 

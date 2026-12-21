@@ -43,7 +43,7 @@ pub fn closeHeldBy(target: *fiber.Fiber) void {
 }
 
 pub fn hostedFilesOpenRoot(path: abi.RocStr) callconv(std.builtin.CallingConvention.c) abi.HostFilesRootOpened {
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     defer path.decref(&roc_host);
     const handle = files.openRoot(path.asSlice()) catch |err| return rootResult(switch (err) {
         error.NotFound => abi.HostFilesRootOpenedTag.NotFound,
@@ -70,7 +70,7 @@ pub fn hostedFilesOpen(root: u64, path: abi.RocStr) callconv(std.builtin.Calling
     closeCurrent();
     var open = OpenJob{ .root = root, .path = path.asSlice() };
     blocking.run(&open.job);
-    var roc_host = rocHost();
+    var roc_host = runtime.currentRocHost();
     path.decref(&roc_host);
     defer fiber_wait.stopIfStreamEnds();
     const entry = open.result catch |err| {
@@ -167,11 +167,6 @@ fn fileResult(tag: abi.HostFilesFileOpenedTag, entry: ?files.Entry) abi.HostFile
     return result;
 }
 
-fn rocHost() abi.RocHost {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    return runtime.makeRocHost(@ptrCast(context.host_allocator));
-}
-
 test "a cancelled file open releases its persistent path and hands any descriptor to teardown" {
     const allocator = @import("../allocator/host_allocator.zig");
     const Probe = struct {
@@ -181,7 +176,7 @@ test "a cancelled file open releases its persistent path and hands any descripto
         fn start(target: *fiber.Fiber) void {
             const self: *@This() = @ptrCast(@alignCast(target.userdata.?));
             allocator_context.setCurrent(.{ .host_allocator = &self.memory, .domain = allocator.Domain.persistent, .generation = 0 });
-            var host = rocHost();
+            var host = runtime.currentRocHost();
             // A heap-backed path resolving to the root directory.
             const path = abi.RocStr.fromSlice("././././././././././././././././.", &host);
             allocator_context.clearCurrent();

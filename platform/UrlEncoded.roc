@@ -1,6 +1,9 @@
+import PercentEncoding
+
 ## WHATWG application/x-www-form-urlencoded parsing, shared by Query and Form.
 ## Input excludes the URL's leading `?`. No I/O or HTTP error mapping occurs here.
 UrlEncoded :: [].{
+
 	## A type that can be read from URL-encoded pairs: a record whose fields are
 	## `Str`, a number, `Bool`, a `List` of those for a name that repeats, or a
 	## `Try(_, [Missing])` for a name that may be left out. A name the record does
@@ -94,7 +97,7 @@ decode_component = |bytes| {
 		if byte == '+' {
 			$decoded = $decoded.append(' ')
 		} else if byte == '%' and bytes.len() - $index >= 3 {
-			match (hex_value(byte_at(bytes, $index + 1)), hex_value(byte_at(bytes, $index + 2))) {
+			match (PercentEncoding.hex_value(byte_at(bytes, $index + 1)), PercentEncoding.hex_value(byte_at(bytes, $index + 2))) {
 				(Ok(high), Ok(low)) => {
 					$decoded = $decoded.append(high * 16 + low)
 					$index = $index + 2
@@ -185,19 +188,6 @@ decode_utf8 = |bytes| {
 byte_at = |bytes, index| match bytes.get(index) {
 	Ok(byte) => byte
 	Err(_) => crash "UrlEncoded: index outside checked bounds"
-}
-
-hex_value = |byte| {
-	if byte >= '0' and byte <= '9' {
-		return Ok(byte - '0')
-	}
-	if byte >= 'A' and byte <= 'F' {
-		return Ok(byte - 'A' + 10)
-	}
-	if byte >= 'a' and byte <= 'f' {
-		return Ok(byte - 'a' + 10)
-	}
-	Err(NotHex)
 }
 
 # Structure: absent pairs, empty segments, empty names/values, first `=` only.

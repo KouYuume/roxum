@@ -2,7 +2,6 @@
 //! caller's limit. Reads block the Roc thread; they are meant for `init!`.
 const std = @import("std");
 const abi = @import("../roc_platform_abi.zig");
-const allocator_context = @import("../allocator/context.zig");
 const request_bridge = @import("../bridge/request.zig");
 const runtime = @import("../runtime.zig");
 const errno = @import("../net/errno.zig");
@@ -55,8 +54,7 @@ fn readBounded(allocator: std.mem.Allocator, path: []const u8, maximum_bytes: u6
 }
 
 pub fn hostedFileRead(path: abi.RocStr, maximum_bytes: u64) callconv(std.builtin.CallingConvention.c) abi.HostFileRead {
-    const context = allocator_context.current() orelse @panic("allocator context is not set");
-    var roc_host = runtime.makeRocHost(@ptrCast(context.host_allocator));
+    var roc_host = runtime.currentRocHost();
     defer path.decref(&roc_host);
     const contents = readBounded(std.heap.smp_allocator, path.asSlice(), maximum_bytes) catch |err| return withTag(switch (err) {
         error.NotFound => abi.HostFileReadTag.NotFound,
