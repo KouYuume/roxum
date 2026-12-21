@@ -109,9 +109,18 @@ def wait_until_ready(port, deadline_seconds=60):
 class LocalServer:
     def __init__(self, binaries, certificates):
         self.binaries = binaries
-        self.directory = tempfile.mkdtemp(prefix="roxum-postgres-")
-        self.data = pathlib.Path(self.directory) / "data"
         self.port = free_port()
+        self.control = None
+        self.directory = tempfile.mkdtemp(prefix="roxum-postgres-")
+        try:
+            self.data = pathlib.Path(self.directory) / "data"
+            self._start(certificates)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start(self, certificates):
+        binaries = self.binaries
         run_as = []
         # initdb refuses to run as root (the Linux test container).
         if os.geteuid() == 0:
@@ -131,8 +140,9 @@ class LocalServer:
                        "ssl = on\nssl_cert_file = 'server.pem'\nssl_key_file = 'server.key'\n"
                        "password_encryption = 'scram-sha-256'\n")
         (self.data / "pg_hba.conf").write_text(HBA)
-        run(run_as + [str(binaries / "pg_ctl"), "-D", str(self.data), "-l", str(pathlib.Path(self.directory) / "log"),
-                      "-w", "start"])
+        # pg_ctl can time out while the server it launched is still starting.
+        self.control = run_as + [str(binaries / "pg_ctl"), "-D", str(self.data)]
+        run(self.control + ["-l", str(pathlib.Path(self.directory) / "log"), "-w", "start"])
         wait_until_ready(self.port)
         # One `-c` per statement: psql runs a single `-c` with several
         # statements in one transaction, where CREATE DATABASE is refused.
@@ -146,9 +156,18 @@ class LocalServer:
                            "-d", database, "-v", "ON_ERROR_STOP=1", "-c", statement])
 
     def stop(self):
-        subprocess.run(self.run_as + [str(self.binaries / "pg_ctl"), "-D", str(self.data), "-m", "immediate", "stop"],
-                       capture_output=True)
-        shutil.rmtree(self.directory, ignore_errors=True)
+        if self.control is not None:
+            result = subprocess.run(self.control + ["-m", "immediate", "stop"], capture_output=True, text=True)
+            if result.returncode:
+                # A failed start may have left no server. pg_ctl status returns
+                # 3 in that case. Keep the data if shutdown is uncertain.
+                status = subprocess.run(self.control + ["status"], capture_output=True)
+                if status.returncode != 3 or (self.data / "postmaster.pid").exists():
+                    raise RuntimeError(f"could not confirm PostgreSQL shutdown in {self.directory}: {result.stderr}")
+            self.control = None
+        if self.directory is not None:
+            shutil.rmtree(self.directory)
+            self.directory = None
 
 
 class DockerServer:
@@ -156,19 +175,27 @@ class DockerServer:
 
     def __init__(self, certificates):
         self.port = free_port()
+        self.container = None
+        self.hba_dir = tempfile.mkdtemp(prefix="roxum-postgres-")
+        try:
+            self._start(certificates)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start(self, certificates):
+        hba_dir = pathlib.Path(self.hba_dir)
         script = (
             "cp /certificates/server.pem /certificates/server.key /var/lib/postgresql/ && "
             "chown postgres /var/lib/postgresql/server.* && chmod 600 /var/lib/postgresql/server.key && "
             "exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/var/lib/postgresql/server.pem "
             "-c ssl_key_file=/var/lib/postgresql/server.key -c hba_file=/var/lib/postgresql/pg_hba.conf"
         )
-        hba_dir = tempfile.mkdtemp(prefix="roxum-postgres-")
-        self.hba_dir = hba_dir
-        (pathlib.Path(hba_dir) / "pg_hba.conf").write_text(HBA.replace("127.0.0.1/32", "0.0.0.0/0"))
-        init = pathlib.Path(hba_dir) / "setup.sql"
+        (hba_dir / "pg_hba.conf").write_text(HBA.replace("127.0.0.1/32", "0.0.0.0/0"))
+        init = hba_dir / "setup.sql"
         init.write_text(SETUP_SQL)
         self.container = subprocess.run(
-            ["docker", "run", "-d", "--rm", "-p", f"127.0.0.1:{self.port}:5432",
+            ["docker", "run", "-d", "--rm", "--cidfile", str(hba_dir / "cid"), "-p", f"127.0.0.1:{self.port}:5432",
              "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
              "-v", f"{certificates}:/certificates:ro",
              "-v", f"{init}:/docker-entrypoint-initdb.d/setup.sql:ro",
@@ -191,8 +218,22 @@ class DockerServer:
                         "-c", statement], check=True, capture_output=True)
 
     def stop(self):
-        subprocess.run(["docker", "rm", "-f", self.container], capture_output=True)
-        shutil.rmtree(self.hba_dir, ignore_errors=True)
+        if self.hba_dir is None:
+            return
+        # docker run can be interrupted after creation but before stdout arrives.
+        cid = pathlib.Path(self.hba_dir) / "cid"
+        if not self.container and cid.exists():
+            value = cid.read_text().strip()
+            if value and (len(value) != 64 or any(c not in "0123456789abcdef" for c in value)):
+                raise RuntimeError(f"incomplete Docker container ID in {cid}")
+            self.container = value
+        if self.container:
+            result = subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, text=True)
+            # --rm may have removed the container before we got here.
+            if result.returncode and run(["docker", "ps", "-aq", "--filter", f"id={self.container}"]).stdout.strip():
+                raise RuntimeError(f"could not remove PostgreSQL container {self.container}: {result.stderr}")
+        shutil.rmtree(self.hba_dir)
+        self.hba_dir = None
 
 
 def start(certificates):
