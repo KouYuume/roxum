@@ -73,6 +73,7 @@ init! = |{}| {
 routes : Router(Model, [], {})
 routes =
 	Router.new
+		.route("/users/%7Bid%7D", MethodRouter.get(Handler.static(|{}| Reply.text("literal\n"))))
 		.route("/users/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("user\n"))))
 		.nest("/api/{tenant}", Router.new.route("/items/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("item\n")))))
 		.route("/teapot", MethodRouter.get(Handler.pure(teapot)))

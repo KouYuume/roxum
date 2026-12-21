@@ -315,9 +315,9 @@ Router(model, tag, provided) :: {
 
 	## Like `dispatch!`, and also names the route pattern that answered: the
 	## matched route's pattern, with any nest prefix and static segments in
-	## normalized form, such as `/api/users/{id}`, or `fallback` for a custom
-	## fallback. A 405, the default 404, and a reply a layer made before a
-	## fallback or bad-parameter answer ran have none.
+	## normalized form. Literal braces at pattern boundaries stay escaped.
+	## A custom fallback is named `fallback`. A 405, the default 404, and a
+	## reply a layer made before a fallback or bad-parameter answer ran have none.
 	## The platform calls this for each request; the access log names the route.
 	dispatch_with_route! = |Router.(router), initial, model, request| dispatch_router!(router, initial, model, request)
 
@@ -391,14 +391,22 @@ append_endpoints = |endpoints, methods, param_names, route, pattern| {
 
 ## The pattern a route answers to, written back from its parsed segments, so a
 ## merged or nested route reads as one pattern and static segments appear in
-## the normalized form they match in.
+## the normalized form they match in. Escape literal braces so only parameters
+## and catch-alls use the pattern syntax.
 render_route = |segments, param_names| {
 	if segments == [Segment.Asterisk] { return "*" }
 	var $parts = []
 	var $name_index = 0
 	for segment in segments {
 		match segment {
-			Static(value) => { $parts = List.append($parts, value) }
+			Static(value) => {
+				literal = if Str.starts_with(value, "{") or Str.ends_with(value, "}") {
+					Str.replace_each(value, "{", "%7B").replace_each("}", "%7D")
+				} else {
+					value
+				}
+				$parts = List.append($parts, literal)
+			}
 			Param => {
 				$parts = List.append($parts, "{${list_get(param_names, $name_index)}}")
 				$name_index = $name_index + 1
@@ -1086,6 +1094,10 @@ expect rendered("/users/{id}/posts/{post_id}") == "/users/{id}/posts/{post_id}"
 expect rendered("/files/{*rest}") == "/files/{*rest}"
 expect rendered("*") == "*"
 expect rendered("/%61dmin/%2f") == "/admin/%2F"
+expect rendered("/%7bid%7d") == "/%7Bid%7D"
+expect rendered("/%7B*rest%7D") == "/%7B*rest%7D"
+expect rendered("/%257Bid%257D") == "/%257Bid%257D"
+expect rendered("/a{b}c/%7B/%7D") == "/a{b}c/%7B/%7D"
 
 # A nested route reads as one pattern, prefix parameters first; a child `/`
 # is the prefix itself.
@@ -1099,6 +1111,13 @@ expect match (parse_pattern("/api/{tenant}"), parse_pattern("/users/{id}"), pars
 # Each pattern is listed once, though it has several methods; a custom
 # fallback is listed as `fallback`.
 expect Router.route_patterns(Router.new) == []
+expect
+	Router.new
+		.route("/items/%7Bid%7D", MethodRouter.get(probe_handler))
+		.route("/items/{id}", MethodRouter.get(probe_handler))
+		.route("/items/%7bid%7d", MethodRouter.post(probe_handler))
+		.route_patterns()
+		== ["/items/%7Bid%7D", "/items/{id}"]
 expect
 	Router.new
 		.route("/users/{id}", MethodRouter.get(probe_handler))

@@ -68,6 +68,10 @@ Two escapes stay encoded in uppercase hex during matching. An encoded slash (`%2
 and an encoded percent sign (`%25`) stays distinct from a literal `%`. If decoding would produce invalid UTF-8
 (for example, `%FF`), the router uses the original segment for static matching.
 
+When a normalized static segment starts with `{` or ends with `}`, `Router.route_patterns` and
+`Router.dispatch_with_route!` escape its braces as `%7B` and `%7D`. This keeps a literal segment such as
+`%7Bid%7D` distinct from a parameter such as `{id}` in the reported pattern.
+
 Static patterns and paths passed to `Router.probe` retain malformed escapes such as `%GG` during static matching.
 The HTTP server rejects request targets containing malformed escapes before routing.
 For links, `Path.new` rejects malformed escapes. `Path.url` writes a literal `?` as `%3F` so the server

@@ -61,6 +61,10 @@ Each worker then writes one JSON line on stderr per response:
 | `pid` | The worker process, as in `dbg` and crash lines |
 | `request_id` | The request's ID (see above) |
 
+A request for `/items/%7bid%7d` that matches the static route `/items/%7Bid%7D` uses `/items/%7Bid%7D` as its
+`route` in logs and metrics. The optional `path` field keeps the original spelling. Requests that match
+`/items/{id}` have separate request and response byte counters.
+
 When an `AfterHandler` stage replaces an answering route's reply, the log and metrics keep the answering route pattern. This also applies to a custom fallback and to a route whose parameter was rejected.
 
 For HTTP/1 streams, the access log and metrics keep the route and count each completed body write,
