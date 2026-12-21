@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 import http.client
 import os
-import select
 import signal
 import subprocess
 import sys
-import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import expect_contract_marker, read_port, ready_workers  # noqa: E402
 
 ALLOWED = "https://app.example"
 VARY = {"vary": ["Origin"]}
@@ -28,17 +26,6 @@ PREFLIGHT = {
     "access-control-max-age": ["600"],
 }
 CORS_FIELDS = set(ACTUAL) | set(PREFLIGHT)
-
-
-# The tracking host prints this marker after each request once every request
-# allocation is freed and persistent allocations are back at their baseline.
-def expect_contract_marker(server):
-    readable, _, _ = select.select([server.stderr], [], [], 5)
-    if not readable:
-        raise RuntimeError("timed out waiting for allocator baseline marker")
-    line = server.stderr.readline().strip()
-    if line != "roxum-contract-request-ok":
-        raise RuntimeError(f"unexpected allocator output: {line!r}")
 
 
 # Checks the status, body, and every CORS-related field. Fields missing from

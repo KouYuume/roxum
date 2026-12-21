@@ -23,11 +23,21 @@ def read_pipe_line(pipe, timeout, description):
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise RuntimeError(f"server printed no {description} within {timeout} s")
+            break
         byte = os.read(fd, 1)
         line.extend(byte)
         if not byte or byte == b"\n":
+            if time.monotonic() >= deadline:
+                break
             return bytes(line)
+    raise RuntimeError(f"server printed no {description} within {timeout} s")
+
+
+def expect_contract_marker(server):
+    """The tracking host reports when allocations return to baseline after each request."""
+    line = read_pipe_line(server.stderr, 5, "allocator baseline marker")
+    if line != b"roxum-contract-request-ok\n":
+        raise RuntimeError(f"unexpected allocator output: {line!r}")
 
 
 def read_stdout_line(process, timeout, description):
