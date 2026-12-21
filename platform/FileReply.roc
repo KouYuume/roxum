@@ -315,11 +315,14 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	range_field = single_header_value(request, "range")
 	# Evaluate the representation before allowing a client to reuse its cached copy.
 	planned = match compression {
-		Ok(options) =>
-			match Compression.plan(request, options, { ..response, headers }, Ok(chosen.size)) {
+		Ok(options) => {
+			# Even repeated or ignored Range fields disable dynamic gzip.
+			file = File({ size: chosen.size, range_requested: range_field != Err(Missing) })
+			match Compression.plan(request, options, { ..response, headers }, file) {
 				Ok(plan) => plan
 				Err(NotAcceptable) => return Compression.not_acceptable({ ..response, headers: base_headers })
 			}
+		}
 		Err(NotCompressible) => { headers, gzip: Bool.False }
 	}
 	# A 304 keeps the validators and a 416 omits them. Both vary with the

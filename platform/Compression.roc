@@ -120,20 +120,14 @@ Compression := [].{
 	## `content-encoding: gzip` and `gzip: Bool.True` when the host is to
 	## compress it. HTTP/2 writers cannot apply dynamic gzip. Reject an
 	## unacceptable fallback before starting the writer. Platform code only.
-	plan : Http.Request, { above_bytes : U64 }, Http.Response, Try(U64, [Unknown]) -> Try({ headers : List(Http.ResponseHeader), gzip : Bool }, [NotAcceptable])
-	plan = |request, options, response, length| {
-		eligible_for_negotiation = match length {
-			Ok(known) => Compression.eligible(response.status, response.headers, known, options.above_bytes)
-			Err(Unknown) => Compression.eligible_type(response.status, response.headers)
+	plan : Http.Request, { above_bytes : U64 }, Http.Response, [Stream, File({ size : U64, range_requested : Bool })] -> Try({ headers : List(Http.ResponseHeader), gzip : Bool }, [NotAcceptable])
+	plan = |request, options, response, source| {
+		(eligible_for_negotiation, range_requested) = match source {
+			File(file) => (Compression.eligible(response.status, response.headers, file.size, options.above_bytes), file.range_requested)
+			Stream => (Compression.eligible_type(response.status, response.headers), Bool.False)
 		}
 		if !eligible_for_negotiation {
 			return Ok({ headers: response.headers, gzip: Bool.False })
-		}
-		# A known length here denotes a file. Even an ignored Range field
-		# disables dynamic gzip, so negotiate identity before revalidation.
-		range_requested = match length {
-			Ok(_) => List.any(request.headers, |header| Http.HeaderName.inner(header.name) == "range")
-			Err(Unknown) => Bool.False
 		}
 		can_gzip = request.version != Http.Version.Http20 and !range_requested
 		accepted = ContentCoding.field_value(request.headers)
@@ -281,9 +275,9 @@ expect {
 				[[], [Http.ResponseHeader.{ name: Http.HeaderName.("Vary"), value: "Origin" }], [Http.ResponseHeader.{ name: Http.HeaderName.("vary"), value: "accept-encoding" }]],
 				|headers| {
 					List.all(
-						[Ok(33), Err(Unknown)],
-						|length| {
-							planned = match Compression.plan(request, { above_bytes: 32 }, { status: 200, headers, body: Http.ResponseBody.Empty }, length) {
+						[File({ size: 33, range_requested: Bool.False }), Stream],
+						|source| {
+							planned = match Compression.plan(request, { above_bytes: 32 }, { status: 200, headers, body: Http.ResponseBody.Empty }, source) {
 								Ok(plan) => plan
 								Err(NotAcceptable) => return Bool.False
 							}
