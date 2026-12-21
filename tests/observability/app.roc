@@ -28,6 +28,7 @@ import pf.Tcp
 Settings : {
 	access_log : Str,
 	queue_timeout_milliseconds : U64,
+	write_timeout_milliseconds : U64,
 	metrics_port : U64,
 	delay_port : U16,
 }
@@ -59,7 +60,7 @@ init! = |{}| {
 		model: { delay },
 		listen: Server.ListenOptions.{
 			endpoint: Server.Endpoint.Tcp({ address: IpAddr.V4((127, 0, 0, 1)), port: 0 }),
-			timeouts: Server.Timeouts.defaults,
+			timeouts: { ..Server.Timeouts.defaults, response_write_milliseconds: settings.write_timeout_milliseconds },
 			limits: Server.Limits.{
 				queue_timeout_milliseconds: settings.queue_timeout_milliseconds,
 			},
@@ -78,6 +79,9 @@ routes =
 		.nest("/api/{tenant}", Router.new.route("/items/{id}", MethodRouter.get(Handler.static(|{}| Reply.text("item\n")))))
 		.route("/teapot", MethodRouter.get(Handler.pure(teapot)))
 		.route("/stream", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| write_chunks!(writer, 2)))))
+		.route("/large-buffered", MethodRouter.get(Handler.static(|{}| Reply.bytes(List.repeat(120, 4 * 1024 * 1024), "application/octet-stream"))))
+		.route("/large-stream", MethodRouter.get(Handler.static(|{}| Reply.stream(write_large!))))
+		.route("/crash-after-write", MethodRouter.get(Handler.static(|{}| Reply.stream(crash_after_failed_write!))))
 		.route("/stream-crash/{id}", MethodRouter.get(Handler.static(|{}| Reply.stream(crash_after_chunk!))))
 		.route(
 			"/stream/{id}",
@@ -113,6 +117,16 @@ write_chunks! = |writer, remaining|
 	} else {
 		ResponseWriter.write!(writer, "abc".to_utf8())?
 		write_chunks!(writer, remaining - 1)
+	}
+
+write_large! : ResponseWriter => Try({}, [StreamClosed])
+write_large! = |writer| ResponseWriter.write!(writer, List.repeat(120, 4 * 1024 * 1024))
+
+crash_after_failed_write! : ResponseWriter => Try({}, [StreamClosed])
+crash_after_failed_write! = |writer|
+	match write_large!(writer) {
+		Ok({}) => Ok({})
+		Err(StreamClosed) => crash "writer crashed after failed write"
 	}
 
 crash_after_chunk! : ResponseWriter => Try({}, [StreamClosed])

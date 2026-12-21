@@ -182,8 +182,7 @@ pub const Connection = struct {
     /// The access log entry of a response the loop finishes writing,
     /// an `std.heap.smp_allocator` allocation. Only set while the access log
     /// is on and output is left to write: the loop records it once the
-    /// output is written, or as `client_closed` when the connection closes
-    /// first.
+    /// output is written or the write fails.
     access: ?*access_log.Entry = null,
 
     fn dispatchRequest(self: *Connection, slot: u32, now: u64) ?work_queue.Request {
@@ -337,11 +336,10 @@ pub const Connection = struct {
         return entry;
     }
 
-    /// Records the pending access log line as done or, when the output was
-    /// not all written, as `client_closed`.
-    fn recordAccess(self: *Connection, written: bool) void {
+    /// A completed write keeps the outcome recorded when the response was queued.
+    fn recordAccess(self: *Connection, failure: ?access_log.Outcome) void {
         const entry = self.access orelse return;
-        if (!written) entry.outcome = access_log.Outcome.client_closed;
+        if (failure) |outcome| entry.outcome = outcome;
         access_log.record(entry, monotonicNow());
         self.dropAccess();
     }
@@ -353,7 +351,7 @@ pub const Connection = struct {
     }
 
     fn release(self: *Connection) void {
-        self.recordAccess(false);
+        self.recordAccess(access_log.Outcome.client_closed);
         self.resetHead();
         self.dropParsedHead();
         // A body read cut short by a close must not carry over to the slot's
@@ -1058,7 +1056,11 @@ pub const Loop = struct {
         if (!item.matchesRequest(request)) return;
         self.readClock();
         var stopped = entry.*;
-        stopped.outcome = outcome;
+        // A timed-out keep-alive or final write can stop the fiber. A writer
+        // that crashes after a failed write still counts as a crash.
+        if (outcome == access_log.Outcome.crashed or stopped.outcome != access_log.Outcome.timeout) {
+            stopped.outcome = outcome;
+        }
         item.finishAccess(&stopped);
         self.resumeConnection(.{ .request = request, .action = Completion.Action.close });
     }
@@ -1676,14 +1678,16 @@ pub const Loop = struct {
             Connection.State.free, Connection.State.dispatched => return,
         }
         if (!item.timeout.hasPassedAt(self.now)) return;
+        if (item.state == Connection.State.writing) {
+            item.recordAccess(access_log.Outcome.timeout);
+            return self.close(slot);
+        }
         // A TLS read waiting to flush protocol output must finish before
         // another operation can write. Its deadline ends the session.
         if (item.records != null and item.watching_writable) return self.close(slot);
         // A body that did not arrive in time: the Roc thread answers 408.
         if (item.state == Connection.State.reading_body) return self.dispatchBody(slot, connection.BodyPrefetch.timed_out);
-        // A response write that outlives its deadline closes the connection,
-        // as the blocking writer did; so does a client that neither closes
-        // nor stops sending while the loop lingers.
+        // Close a client that neither closes nor stops sending while the loop lingers.
         if (item.state != Connection.State.reading) return self.close(slot);
         self.expire(slot);
     }
@@ -1945,7 +1949,7 @@ pub const Loop = struct {
             item.watching_writable = false;
         }
         item.releaseOutput();
-        item.recordAccess(true);
+        item.recordAccess(null);
         if (item.close_after_output) return self.startLinger(slot, linger_maximum_bytes);
         self.resumeReading(slot);
     }
