@@ -135,7 +135,7 @@ fn startWrittenThunk(context: *anyopaque, response: *const bridge.HttpResponse, 
 
 fn abortWrittenThunk(context: *anyopaque) void {
     const self: *Session = @ptrCast(@alignCast(context));
-    _ = self.failWritten();
+    _ = self.failWritten(access_log.Outcome.client_closed);
 }
 
 /// A step of a written body's compression, on a blocking-work thread.
@@ -592,9 +592,9 @@ pub const Session = struct {
         encoded.sendAll(
             @ptrCast(&write_context),
             if (self.defer_buffered_writes) writeIovecsDeferred else writeIovecs,
-        ) catch {
+        ) catch |err| {
             self.discardPendingOutput();
-            self.access.outcome = access_log.Outcome.client_closed;
+            self.access.outcome = writeOutcome(err);
             return Outcome.close;
         };
 
@@ -804,14 +804,14 @@ pub const Session = struct {
         written.remaining = if (head.transmit_body) content_length else null;
         if (gzip_body and head.transmit_body) {
             std.debug.assert(content_length == null);
-            written.compressor = gzip.Compressor.create() catch return self.failWritten();
+            written.compressor = gzip.Compressor.create() catch return self.failWritten(access_log.Outcome.client_closed);
         }
         written.reuse = written.persistence.reuse_connection and request_body_consumed and !draining and !head.force_connection_close;
-        self.guardWritten(if (head.transmit_body) keep_alive_milliseconds else 0, keep_alive_bytes, ends_on_drain) catch return self.failWritten();
-        var write_context = self.writeContext() catch return self.failWritten();
+        self.guardWritten(if (head.transmit_body) keep_alive_milliseconds else 0, keep_alive_bytes, ends_on_drain) catch return self.failWritten(access_log.Outcome.client_closed);
+        var write_context = self.writeContext() catch return self.failWritten(access_log.Outcome.client_closed);
         self.guard.writing = true;
         defer self.guard.writing = false;
-        head.send(@ptrCast(&write_context), writeIovecs) catch return self.failWritten();
+        head.send(@ptrCast(&write_context), writeIovecs) catch |err| return self.failWritten(writeOutcome(err));
         self.guard.last_write_at = net.monotonicNanoseconds() catch self.guard.last_write_at;
         // A bodyless reply still goes through finishWritten for connection
         // reuse, but must not give Roc a token to run the writer.
@@ -879,7 +879,7 @@ pub const Session = struct {
         const compressor = self.written.?.compressor.?;
         var step = CompressStep{ .compressor = compressor, .input = bytes, .final = final };
         blocking.run(&step.job);
-        if (!step.ok) return self.failWritten();
+        if (!step.ok) return self.failWritten(access_log.Outcome.client_closed);
         defer compressor.forgetProduced();
         const produced = compressor.produced();
         if (produced.len == 0) return true;
@@ -903,13 +903,13 @@ pub const Session = struct {
         const written = &self.written.?;
         if (written.remaining) |remaining| {
             // More than the head said: the body would not be what it claims.
-            if (bytes.len > remaining) return self.failWritten();
+            if (bytes.len > remaining) return self.failWritten(access_log.Outcome.client_closed);
             written.remaining = remaining - bytes.len;
         }
-        var write_context = self.writeContext() catch return self.failWritten();
+        var write_context = self.writeContext() catch return self.failWritten(access_log.Outcome.client_closed);
         self.guard.writing = true;
         defer self.guard.writing = false;
-        bridge.writeBodyPart(@ptrCast(&write_context), writeIovecs, bytes, written.chunked) catch return self.failWritten();
+        bridge.writeBodyPart(@ptrCast(&write_context), writeIovecs, bytes, written.chunked) catch |err| return self.failWritten(writeOutcome(err));
         // Count completed writes even if cancellation skips finishWritten.
         if (access_log.enabled()) self.access.body_bytes += bytes.len;
         self.guard.last_write_at = net.monotonicNanoseconds() catch self.guard.last_write_at;
@@ -919,17 +919,18 @@ pub const Session = struct {
     fn writeTerminator(self: *Session) bool {
         const written = &self.written.?;
         if (!written.transmit_body or !written.chunked) return true;
-        var write_context = self.writeContext() catch return self.failWritten();
+        var write_context = self.writeContext() catch return self.failWritten(access_log.Outcome.client_closed);
         // A heartbeat here would append body bytes after gzip has finished.
         self.guard.writing = true;
         defer self.guard.writing = false;
-        bridge.writeBodyEnd(@ptrCast(&write_context), writeIovecs) catch return self.failWritten();
+        bridge.writeBodyEnd(@ptrCast(&write_context), writeIovecs) catch |err| return self.failWritten(writeOutcome(err));
         return true;
     }
 
-    fn failWritten(self: *Session) bool {
+    fn failWritten(self: *Session, outcome: access_log.Outcome) bool {
+        if (self.written.?.state == Written.State.failed) return false;
         self.written.?.state = Written.State.failed;
-        if (access_log.enabled()) self.access.outcome = access_log.Outcome.client_closed;
+        if (access_log.enabled()) self.access.outcome = outcome;
         return false;
     }
 
@@ -952,7 +953,7 @@ pub const Session = struct {
         // Short of its length, as a file that shrank: the client sees the
         // body cut, as the connection closes.
         if (written.remaining) |remaining| if (remaining != 0) {
-            _ = self.failWritten();
+            _ = self.failWritten(access_log.Outcome.client_closed);
             return Outcome.close;
         };
         if (!self.writeTerminator()) return Outcome.close;
@@ -1087,6 +1088,14 @@ fn writeIovecsDeferred(
     return total;
 }
 
+fn writeFailure(err: net.Error) bridge.ResponseWriteError {
+    return if (err == error.SendTimeout) error.SendTimeout else error.WriteFailed;
+}
+
+fn writeOutcome(err: (bridge.ResponseWriteError || bridge.ResponseAdvanceError)) access_log.Outcome {
+    return if (err == error.SendTimeout) access_log.Outcome.timeout else access_log.Outcome.client_closed;
+}
+
 fn writeIovecs(
     context: *anyopaque,
     iovecs: []const std.posix.iovec_const,
@@ -1096,7 +1105,7 @@ fn writeIovecs(
     );
     if (write_context.session.reader.records) |stream| {
         for (iovecs) |iov| {
-            if (iov.len != 0) return stream.writeUntil(write_context.socket, iov.base[0..iov.len], write_context.deadline) catch bridge.ResponseWriteError.WriteFailed;
+            if (iov.len != 0) return stream.writeUntil(write_context.socket, iov.base[0..iov.len], write_context.deadline) catch |err| writeFailure(err);
         }
         return 0;
     }
@@ -1104,7 +1113,7 @@ fn writeIovecs(
         write_context.socket,
         iovecs,
         write_context.deadline,
-    ) catch return bridge.ResponseWriteError.WriteFailed;
+    ) catch |err| return writeFailure(err);
     return written;
 }
 

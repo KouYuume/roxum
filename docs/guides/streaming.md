@@ -70,6 +70,8 @@ report = |_context|
 The body uses chunked framing on HTTP/1.1 or DATA frames on HTTP/2, and ends after
 the function returns. `ResponseWriter.write!` waits when output cannot progress.
 On HTTP/1, a disconnected client or a stalled write returns `Err(StreamClosed)`.
+The access log and metrics distinguish a disconnect (`client_closed`) from a write deadline
+that expires (`timeout`).
 On HTTP/2, cancellation abandons the request fiber, so application code after a
 blocked write does not resume. `Server.Timeouts.response_write_milliseconds`
 (30 seconds by default) limits a stalled HTTP/1 write or the whole HTTP/2 response.

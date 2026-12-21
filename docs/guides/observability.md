@@ -85,7 +85,7 @@ The `outcome` tells apart responses with the same status:
 | `handled` | any | The app answered, and the whole response was written |
 | `crashed` | 500, 0, or a started response’s status | On HTTP/1 a crash before headers produces 500. On HTTP/2 it resets the stream. A crash after headers interrupts the response. |
 | `bad_request` | 400, 414, 417, 431, 501, 505 | The host refused a malformed or unsupported request |
-| `timeout` | 408 on HTTP/1; varies on HTTP/2 | An I/O or execution deadline expired. An HTTP/2 expiry response can carry its own status. |
+| `timeout` | 408 or the recorded response status on HTTP/1; varies on HTTP/2 | An I/O or execution deadline expired. An HTTP/2 expiry response can carry its own status. |
 | `too_large` | 413 | The request body was over the limit |
 | `queue_full` | HTTP/1: 503, HTTP/2: 0 | The worker's queue was full (`Server.Limits.maximum_queued_requests`) |
 | `queue_timeout` | HTTP/1: 503, HTTP/2: 0 | The request waited past `Server.Limits.queue_timeout_milliseconds` |
@@ -96,6 +96,12 @@ The `outcome` tells apart responses with the same status:
 | `encode_failed` | 500 on HTTP/1; varies on HTTP/2 | The app's reply could not be sent, such as an invalid header value |
 | `client_closed` | any | The client reset the stream, or the connection closed or failed before the whole response was written |
 | `drained` | any | The worker stopped while the app wrote a body marked `ends_on_drain`; the body ended cleanly there |
+
+On HTTP/1, a request read timeout can produce a 408. If the response write deadline expires,
+the access log and metrics report `timeout` and keep the recorded status, even for a 200 response.
+This applies to buffered and streamed responses. A client disconnect detected first reports
+`client_closed`. If the HTTP/1 writer crashes after a failed write, the outcome is `crashed`
+even if the write timed out. The recorded status stays the same.
 
 On HTTP/2, `Server.Timeouts.response_write_milliseconds` covers the whole response through its last byte.
 If the deadline interrupts a reply, the access log and metrics report `timeout` and keep the recorded status,

@@ -32,6 +32,7 @@ pub const HeadScratch = struct {
 pub const IovecBuffer = http1.IovecBuffer;
 
 pub const WriteError = error{
+    SendTimeout,
     WriteFailed,
     WriteZero,
     WriteBeyondEnd,

@@ -97,11 +97,12 @@ def free_port():
 
 class Server:
     def __init__(self, executable, directory, access_log, queue_timeout_milliseconds=5000, metrics_port=0,
-                 delay_port=1):
+                 delay_port=1, write_timeout_milliseconds=30000):
         config = pathlib.Path(directory) / "config"
         config.mkdir(exist_ok=True)
         (config / "local.toml").write_text(
             f'access_log = "{access_log}"\nqueue_timeout_milliseconds = {queue_timeout_milliseconds}\n'
+            f'write_timeout_milliseconds = {write_timeout_milliseconds}\n'
             f'metrics_port = {metrics_port}\ndelay_port = {delay_port}\n')
         self.stderr = tempfile.TemporaryFile()
         self.process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=self.stderr,
@@ -298,6 +299,50 @@ def wait_for(condition, label, timeout=15):
     raise RuntimeError(f"timed out waiting for {label}")
 
 
+def interrupted_writes(executable, directory):
+    # Use the normal deadline for disconnects so a slow test runner can still close first.
+    routes = ["/large-stream", "/large-buffered"]
+    check_writes(executable, directory, [(route, "client_closed") for route in routes], disconnect=True)
+    stalled = [(route, "timeout") for route in routes] + [("/crash-after-write", "crashed")]
+    check_writes(executable, directory, stalled, disconnect=False)
+
+
+def check_writes(executable, directory, cases, *, disconnect):
+    port = free_port()
+    timeout_ms = 30000 if disconnect else 500
+    server = Server(executable, directory, "json_lines", metrics_port=port, write_timeout_milliseconds=timeout_ms)
+    try:
+        for count, (route, _) in enumerate(cases, 1):
+            def recorded():
+                return scrape(port).get(("roxum_queue_wait_seconds_count", ())) == count
+
+            # Keep the receive window too small for the body. Only the disconnect
+            # cases read the status and close before the server records the outcome.
+            with socket.socket() as client:
+                client.settimeout(5)
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+                client.connect(("127.0.0.1", server.port))
+                client.sendall(f"GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+                if not disconnect:
+                    wait_for(recorded, f"{route} write deadline", timeout=5)
+                with client.makefile("rb") as response:
+                    check("status before interruption", response.readline().split()[:2], [b"HTTP/1.1", b"200"])
+            if disconnect:
+                wait_for(recorded, f"{route} disconnect", timeout=5)
+        samples = scrape(port)
+    finally:
+        lines, other = server.finish()
+    check("interrupted write logs", [(e["route"], e["status"], e["outcome"]) for e in lines],
+          [(route, 200, outcome) for route, outcome in cases])
+    for line in lines:
+        route, outcome = line["route"], line["outcome"]
+        check("interrupted write count", samples.get(requests_total(route, "GET", "200", outcome)), 1)
+        if not disconnect and line["duration_us"] < timeout_ms * 1000:
+            raise RuntimeError(f"{route} ended before its write deadline: {line}")
+    if not disconnect:
+        check("crash after write failure", any("writer crashed after failed write" in msg for msg in other), True)
+
+
 def interrupted_streams(executable, directory):
     port = free_port()
     server = Server(executable, directory, "json_lines", metrics_port=port)
@@ -448,7 +493,7 @@ def metrics(executable, directory):
 
 def main(executable):
     with tempfile.TemporaryDirectory(prefix="roxum-observability-") as directory:
-        for case in [with_path, without_path, off, interrupted_streams, metrics]:
+        for case in [with_path, without_path, off, interrupted_streams, interrupted_writes, metrics]:
             case(executable, directory)
             print(f"  {case.__name__}: ok")
 
