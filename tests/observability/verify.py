@@ -162,6 +162,7 @@ def summary(line):
 def with_path(executable, directory):
     server = Server(executable, directory, "json_lines_with_path", queue_timeout_milliseconds=200)
     check("route", server.request("GET", "/users/42?token=secret"), (200, b"user\n"))
+    check("literal braces", server.request("GET", "/users/%7bid%7d"), (200, b"literal\n"))
     check("HEAD", server.request("HEAD", "/users/42"), (200, b""))
     check("nested route", server.request("GET", "/api/acme/items/7"), (200, b"item\n"))
     check("error reply", server.request("GET", "/teapot"), (418, b"teapot\n"))
@@ -191,6 +192,7 @@ def with_path(executable, directory):
 
     expected = [
         handled("GET", "/users/{id}", "/users/42", 200, 5),
+        handled("GET", "/users/%7Bid%7D", "/users/%7bid%7d", 200, 8),
         handled("HEAD", "/users/{id}", "/users/42", 200, 0),
         handled("GET", "/api/{tenant}/items/{id}", "/api/acme/items/7", 200, 5),
         handled("GET", "/teapot", "/teapot", 418, 7),
@@ -379,6 +381,7 @@ def metrics(executable, directory):
 
     for _ in range(2):
         check("route", server.request("GET", "/users/42"), (200, b"user\n"))
+    check("literal braces", server.request("GET", "/users/%7bid%7d"), (200, b"literal\n"))
     check("HEAD", server.request("HEAD", "/users/42"), (200, b""))
     check("nested route", server.request("GET", "/api/acme/items/7"), (200, b"item\n"))
     check("error reply", server.request("GET", "/teapot"), (418, b"teapot\n"))
@@ -389,6 +392,7 @@ def metrics(executable, directory):
     samples = scrape(port)
     expected = {
         requests_total("/users/{id}", "GET", "200"): 2,
+        requests_total("/users/%7Bid%7D", "GET", "200"): 1,
         requests_total("/users/{id}", "HEAD", "200"): 1,
         requests_total("/api/{tenant}/items/{id}", "GET", "200"): 1,
         requests_total("/teapot", "GET", "418"): 1,
@@ -398,7 +402,8 @@ def metrics(executable, directory):
         ("roxum_http_request_duration_seconds_count", (("route", "/users/{id}"),)): 3,
         ("roxum_http_request_duration_seconds_bucket", (("route", "/users/{id}"), ("le", "+Inf"))): 3,
         ("roxum_http_response_body_bytes_total", (("route", "/users/{id}"),)): 10,
-        ("roxum_queue_wait_seconds_count", ()): 8,
+        ("roxum_http_response_body_bytes_total", (("route", "/users/%7Bid%7D"),)): 8,
+        ("roxum_queue_wait_seconds_count", ()): 9,
         ("roxum_tcp_pool_wait_seconds_count", (("origin", f"127.0.0.1:{delay.port}"),)): 1,
         ("roxum_tcp_pool_hold_seconds_count", (("origin", f"127.0.0.1:{delay.port}"),)): 1,
         ("roxum_queued_requests", (("worker", "0"),)): 0,

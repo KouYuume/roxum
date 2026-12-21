@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- Access logs and metrics now distinguish the static route `/items/%7Bid%7D` from the parameterized route `/items/{id}`. Route matching is unchanged. Update dashboard filters for literal braces and check the [observability limits](docs/guides/observability.md). If the split brings the total above 512 distinct patterns, metrics use `route=""` for all requests. Logs and metrics truncate escaped route names at 256 bytes, which can merge counts for names with the same prefix.
 - HTTP/2 access logs and metrics now report `timeout` when the server's response write deadline interrupts a reply. Completed replies keep their outcome when another stream times out. Requests previously counted as `client_closed` can move to `timeout` or `handled` with the same status.
 - HTTP/1 access logs and metrics now keep the route and count completed body writes when a stream is interrupted. A graceful drain also counts the final gzip bytes. Per-route request and byte totals can increase.
 - `Path.url` now percent-encodes characters such as `?`, `#`, and spaces in static route segments while preserving existing escapes. `Path.new` rejects malformed escapes and segments that cannot be encoded without changing which route matches. Write a literal percent sign as `%25` in a pattern.
