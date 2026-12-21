@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -212,16 +213,15 @@ def main(opt, executable):
         password_file.write_text(postgres_server.APP_PASSWORD + "\n")
         token_file = Path(temporary) / "tax-token"
         token_file.write_text(layered.TAX_TOKEN + "\n")
-        database = postgres_server.start(certificates)
-        tax = TaxService(layered.TAX_TOKEN).start()
-        layered.LOCAL = layered.local_settings(database.port, password_file, tax.port, token_file)
-        try:
+        with ExitStack() as cleanup:
+            database = postgres_server.start(certificates)
+            cleanup.callback(database.stop)
+            tax = TaxService(layered.TAX_TOKEN).start()
+            cleanup.callback(tax.stop)
+            layered.LOCAL = layered.local_settings(database.port, password_file, tax.port, token_file)
             directory = Path(temporary) / f"run-{opt}"
             directory.mkdir()
             verify(Path(executable), directory, opt, database, tax)
-        finally:
-            tax.stop()
-            database.stop()
 
 
 if __name__ == "__main__":

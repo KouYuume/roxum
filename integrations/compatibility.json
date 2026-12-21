@@ -165,10 +165,11 @@
         "integrations/roxum-postgres/example/run.py",
         "integrations/roxum-postgres/example/verify.py",
         "tests/support/postgres_server.py",
+        "tests/support/test_postgres_server.py",
         "tests/support/roxum_process.py",
         "integrations/roxum-postgres/tests/protocol.py"
       ],
-      "compatibility_sha256": "33f250636a645f36ecf78b30bdd5f672ca413aa2e8725f4911030ee3e076fa27",
+      "compatibility_sha256": "99e3193fabb04f2a0bb7c9c11bb0cefee6e54b12686022173d16b6eac8476923",
       "max_unpacked_bytes": 131072
     },
     {

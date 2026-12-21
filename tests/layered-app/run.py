@@ -8,6 +8,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -239,10 +240,12 @@ def main(opt, executable):
         password_file.write_text(postgres_server.APP_PASSWORD + "\n")
         token_file = Path(temporary) / "tax-token"
         token_file.write_text(TAX_TOKEN + "\n")
-        server = postgres_server.start(certificates)
-        TAX = TaxService(TAX_TOKEN).start()
-        LOCAL = local_settings(server.port, password_file, TAX.port, token_file)
-        try:
+        with ExitStack() as cleanup:
+            server = postgres_server.start(certificates)
+            cleanup.callback(server.stop)
+            TAX = TaxService(TAX_TOKEN).start()
+            cleanup.callback(TAX.stop)
+            LOCAL = local_settings(server.port, password_file, TAX.port, token_file)
             directory = Path(temporary) / f"run-{opt}"
             directory.mkdir()
             verify(executable, directory, opt)
@@ -251,8 +254,6 @@ def main(opt, executable):
             if opt == "speed":
                 verify_tax_unavailable(executable, directory)
                 verify_unavailable(executable, directory, server)
-        finally:
-            server.stop()
 
 
 if __name__ == "__main__":
