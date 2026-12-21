@@ -29,19 +29,48 @@ def read_head(client):
     return bytes(data).split(b"\r\n\r\n", 1)[0]
 
 
-def read_to_close(client):
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError
+    return seconds
+
+
+def read_to_close(client, deadline=None):
     data = bytearray()
     while True:
+        if deadline is not None:
+            client.settimeout(remaining(deadline))
         part = client.recv(65536)
         if not part:
             return bytes(data)
         data.extend(part)
 
 
-def request(port, method, path):
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+def request(port, method, path, deadline=None):
+    timeout = 5 if deadline is None else remaining(deadline)
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as client:
+        if deadline is not None:
+            client.settimeout(remaining(deadline))
         client.sendall(f"{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
-        return read_to_close(client)
+        return read_to_close(client, deadline)
+
+
+def wait_for_slot(port, timeout, message, interval=0.01):
+    deadline = time.monotonic() + timeout
+    response = None
+    try:
+        while True:
+            response = request(port, "GET", "/short", deadline)
+            # The final read can complete after the socket became ready.
+            left = remaining(deadline)
+            if response.startswith(b"HTTP/1.1 200 "):
+                return
+            time.sleep(min(interval, left))
+    except TimeoutError as error:
+        if response is not None:
+            message += f": {response[:40]!r}"
+        raise RuntimeError(message) from error
 
 
 def check_limit(executable):
@@ -85,14 +114,7 @@ def check_limit(executable):
 
             # Closed streams give their slots back.
             for _ in range(worker_count * 2):
-                deadline = time.monotonic() + 5
-                while True:
-                    response = request(port, "GET", "/short")
-                    if response.startswith(b"HTTP/1.1 200 "):
-                        break
-                    if time.monotonic() > deadline:
-                        raise RuntimeError(f"stream slots did not come back: {response[:40]!r}")
-                    time.sleep(0.1)
+                wait_for_slot(port, 5, "stream slots did not come back", interval=0.1)
 
             if stop(server) != 0:
                 raise RuntimeError(f"server shutdown returned {server.returncode}")
@@ -172,6 +194,21 @@ def read_through_final_chunk(client):
         data.extend(part)
 
 
+def read_keep_alives(client):
+    data = bytearray()
+    deadline = time.monotonic() + 1.5
+    try:
+        while data.count(b":\n") < 3:
+            client.settimeout(remaining(deadline))
+            part = client.recv(4096)
+            if not part:
+                raise RuntimeError(f"connection closed before three keep-alives: {bytes(data)!r}")
+            data.extend(part)
+        remaining(deadline)
+    except TimeoutError as error:
+        raise RuntimeError(f"keep-alive bytes: {bytes(data)!r}") from error
+
+
 def check_written_body_watch(executable):
     """While a handler writing its body waits: the host writes the
     keep-alive bytes when the body is quiet, a client that goes stops the
@@ -185,20 +222,8 @@ def check_written_body_watch(executable):
         ready_workers(server)
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(b"GET /sleepy HTTP/1.1\r\nHost: x\r\n\r\n")
-            data = bytearray()
-            deadline = time.monotonic() + 1.5
-            while data.count(b":\n") < 3:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(f"keep-alive bytes: {bytes(data)!r}")
-                part = client.recv(4096)
-                if not part:
-                    raise RuntimeError(f"connection closed before three keep-alives: {bytes(data)!r}")
-                data.extend(part)
-        started = time.monotonic()
-        while not request(port, "GET", "/short").startswith(b"HTTP/1.1 200 "):
-            if time.monotonic() - started >= 1:
-                raise RuntimeError("the stream's place did not come back when its client went")
-            time.sleep(0.01)
+            read_keep_alives(client)
+        wait_for_slot(port, 1, "the stream's place did not come back when its client went")
 
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
@@ -253,11 +278,7 @@ def check_waiting_limit(executable):
             third, c = waiting_request()
             first.close()
             second.close()
-            deadline = time.monotonic() + 5
-            while not request(port, "GET", "/short").startswith(b"HTTP/1.1 200 "):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("stream slot was not released")
-                time.sleep(0.01)
+            wait_for_slot(port, 5, "stream slot was not released")
             c.sendall(b"x")
             if not read_head(third).startswith(b"HTTP/1.1 200 "):
                 raise RuntimeError("a stream was rejected using the count before suspension")
@@ -267,11 +288,7 @@ def check_waiting_limit(executable):
             # the handler stops there, its gate connection closes, and the
             # stream's place comes back. The third stream gives its place
             # back once it sees its client gone, which may be after this.
-            deadline = time.monotonic() + 5
-            while not request(port, "GET", "/short").startswith(b"HTTP/1.1 200 "):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("the third stream's place did not come back")
-                time.sleep(0.01)
+            wait_for_slot(port, 5, "the third stream's place did not come back")
             client = socket.create_connection(("127.0.0.1", port), timeout=10)
             clients.append(client)
             client.sendall(b"GET /gate-stream HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -283,11 +300,7 @@ def check_waiting_limit(executable):
             peer.settimeout(2)
             if peer.recv(1) != b"":
                 raise RuntimeError("the gate connection stayed open after the client went")
-            deadline = time.monotonic() + 1
-            while not request(port, "GET", "/short").startswith(b"HTTP/1.1 200 "):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("the stream's place did not come back when its client went")
-                time.sleep(0.01)
+            wait_for_slot(port, 1, "the stream's place did not come back when its client went")
         finally:
             for client in clients + peers:
                 client.close()
