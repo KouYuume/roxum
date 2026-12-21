@@ -931,3 +931,14 @@ passed on the merged tree with the tracking allocator and interpreter.
 The cause remains unknown. If it recurs, the gRPC maintainers should capture
 the Echo status, whether the worker is still running and the proxy diagnostics
 from the same trial.
+
+## File compression follow-up on December 22, 2026
+
+`FileReply` now passes the presence of `Range` to `Compression.plan` so
+the compression layer no longer searches the request headers for it.
+Repeated or malformed fields still disable dynamic gzip for files.
+A handler that ignores the range and writes a whole stream can still
+use gzip on HTTP/1.
+
+The compression tests passed on arm64mac and arm64musl with both
+allocators on speed, dev and interpreter.

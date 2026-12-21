@@ -241,7 +241,8 @@ def check_files(port, public):
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9"})
     check("file: a range is not compressed", (status, headers.get("content-encoding"), headers.get("vary"), body),
           (206, None, "accept-encoding", page[:10]))
-    for extra in ({"range": "bytes=0-9"}, {"range": "bytes=invalid"}, {"range": f"bytes={len(page)}-"},
+    for extra in ({"range": "bytes=0-9"}, {"Range": "bytes=0-9", "range": "bytes=10-19"},
+                  {"range": "bytes=invalid"}, {"range": f"bytes={len(page)}-"},
                   {"range": "bytes=0-9", "if-none-match": headers["etag"]}):
         refused = {"accept-encoding": "gzip, identity;q=0", **extra}
         status, fields, body = request(port, "/file/page.html", refused)
@@ -251,6 +252,10 @@ def check_files(port, public):
     status, headers, body = request(port, "/file/page.html", {**GZIP, "Range": "bytes=0-9", "range": "bytes=10-19"})
     check("file: repeated ranges return the uncompressed file",
           (status, headers.get("content-encoding"), headers.get("content-range"), body), (200, None, None, page))
+    # A whole stream can still use gzip when its handler ignores Range.
+    status, headers, body = request(port, "/stream", {**GZIP, "Range": "bytes=0-9"})
+    check("stream ignores range", (status, headers.get("content-encoding"), gzip.decompress(body)),
+          (200, "gzip", STREAM_BODY))
     check("file: an image", request(port, "/file/photo.png", GZIP)[1].get("content-encoding"), None)
     check("file: 32 bytes or less", request(port, "/file/tiny.txt", GZIP)[1].get("content-encoding"), None)
 

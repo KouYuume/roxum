@@ -255,7 +255,7 @@ handle_for_host! = |model, request| {
 			# Negotiate before starting the writer or invoking the callback.
 			planned = match Reply.compression(answered.reply) {
 				Ok(options) =>
-					match Compression.plan(request, options, answered.response, Err(Unknown)) {
+					match Compression.plan(request, options, answered.response, Stream) {
 						Ok(plan) => plan
 						Err(NotAcceptable) => return HostResponse.{ response: Compression.not_acceptable(answered.response), route }
 					}
