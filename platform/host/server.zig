@@ -1420,13 +1420,10 @@ fn RequestFiber(comptime Environment: type) type {
                 if (protocol.access[ticket.slot]) |*entry| {
                     if (route) |value| entry.route.set(value);
                     entry.status = response.status;
-                    entry.body_bytes = if (self.http2_semantics == bridge.ResponseRequestSemantics.head) 0 else switch (response.body.tag) {
-                        bridge.HttpResponseBodyTag.Bytes => response.body.payload_bytes().items().len,
-                        else => 0,
-                    };
                 }
             }
-            try protocol.owner.respondOwnedWithDebug(&protocol.streams, ticket, response, &self.roc_host, self.http2_semantics, true);
+            const body_bytes = try protocol.owner.respondOwnedWithDebug(&protocol.streams, ticket, response, &self.roc_host, self.http2_semantics, true);
+            if (protocol.access[ticket.slot]) |*entry| entry.body_bytes = body_bytes;
             protocol.terminals[ticket.slot].deinit();
             protocol.deadlines[ticket.slot] = (net.monotonicNanoseconds() catch 0) +| protocol.write_timeout;
             protocol.writing[ticket.slot] = true;
