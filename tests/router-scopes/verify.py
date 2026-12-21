@@ -47,6 +47,16 @@ SCOPES = [
     ("GET", "/blocked", 403, b"", [], None),
 ]
 
+# In both registration orders, only a matched path runs the profile layer.
+for prefix in ("/users", "/accounts"):
+    SCOPES.extend([
+        ("GET", f"{prefix}/me/profile/name", 200, b"ok", ["me", "profile", "root"], None),
+        ("POST", f"{prefix}/me/profile/name", 405, b"me no method", ["me", "profile", "root"], "GET, HEAD"),
+        ("GET", f"{prefix}/me/profile/%FF", 400, b"me bad path", ["me", "profile", "root"], None),
+        ("GET", f"{prefix}/%6De/missing", 404, b"me not found", ["me", "root"], None),
+        ("GET", f"{prefix}/42/missing", 404, b"user not found", ["user", "root"], None),
+    ])
+
 FALLBACK = [
     ("GET", "/items/1", 200, b"ok", ["second", "first"], None),
     # The root fallback is under the layer written after it only.
