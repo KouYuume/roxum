@@ -18,7 +18,7 @@ Commit your changes, then run the full checks on the clean tree:
 ROC_SRC=<roc checkout> python3 tools/check.py
 ```
 
-When every check passes, `tools/check.py` records the tree in `zig-out/check-passed.json`. The pre-push hook refuses commits whose tree differs from the recorded one. Changes to Markdown files other than `CHANGELOG.md` are exempt, because no check reads them. Rewording or rebasing a commit does not require a new run if the tree stays the same.
+When every check passes, `tools/check.py` records the tree in `zig-out/check-passed.json`. The pre-push hook refuses commits whose tree differs from the recorded one. Markdown changes are exempt except for `CHANGELOG.md`, which supplies the release notes, and `libraries/roc-protobuf/DISTRIBUTION.md`, which ships in the Protobuf source archive. Rewording or rebasing a commit does not require a new run if the tree stays the same.
 
 Do not bypass the hook with `git push --no-verify` or by overriding `core.hooksPath`.
 
@@ -42,7 +42,7 @@ Claude Code (`.claude/settings.json`) and Codex (`.codex/hooks.json`) run two ho
 
 | Workflow | When | What |
 |---|---|---|
-| [`ci.yml`](../.github/workflows/ci.yml) | Pull requests and pushes to `develop` | On Linux: the action lockfile, release metadata and changelog, the hook tests, `zig build test`, and the E2E tests in the dev backend; it reports success at once when only Markdown other than the changelog changed |
+| [`ci.yml`](../.github/workflows/ci.yml) | Pull requests and pushes to `develop` | On Linux: the action lockfile, release metadata and changelog, the hook tests, `zig build test`, and the E2E tests in the dev backend; it uses the same Markdown exemptions as the pre-push hook |
 | [`full-checks.yml`](../.github/workflows/full-checks.yml) | Before each release, and by hand from the Actions tab | Every check on macOS and Linux, including the ones `tools/check.py` leaves out: the reverse proxy check (Caddy), the ownership contract suite, the hosted-integer ABI check, and the httparse comparison |
 | [`release.yml`](../.github/workflows/release.yml) | Merges into `main` | The full checks, then the release ([versioning](design/versioning.md#releasing)) |
 | [`dependency-checks.yml`](../.github/workflows/dependency-checks.yml) | Pull requests and pushes to `develop`, and by hand | `dependency checks`: tests the auto-merge policy, then audits with `cargo audit`, builds, and tests the Cargo projects (`tools/axum-contract`, `tools/http1-differential`, `bench/m13/axum`) a pull request changed, or all of them on a push, by hand, or when a pull request changes this workflow |

@@ -6,6 +6,7 @@ clean tree, check.py records that tree in zig-out/check-passed.json. Pull
 request CI then runs only a fast subset, and the full checks run before a
 release (docs/contributing.md).
 
+    tools/verify_local_check.py ci BASE      report whether fast checks should run
     tools/verify_local_check.py pre-push     git pre-push hook (.githooks/pre-push):
                                              refuses to push a commit whose tree
                                              has not passed
@@ -15,7 +16,7 @@ release (docs/contributing.md).
                                              or replace the pre-push hook
 
 A commit passes when its tree is the recorded tree, or differs from it only in
-Markdown files other than CHANGELOG.md, which no check reads.
+Markdown files that are not release or package inputs.
 """
 import json
 import re
@@ -26,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RECORD = ROOT / "zig-out" / "check-passed.json"
+CHECKED_MARKDOWN = {"CHANGELOG.md", "libraries/roc-protobuf/DISTRIBUTION.md"}
 HOOKS_PATH = ".githooks"
 ZERO = re.compile(r"^0+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -33,7 +35,15 @@ RUN_CHECKS = "run `python3 tools/check.py` with ROC_SRC set on a clean tree, the
 
 
 def git(*arguments):
-    return subprocess.run(["git", *arguments], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    output = subprocess.run(["git", *arguments], cwd=ROOT, check=True, capture_output=True).stdout
+    return output.decode(errors="surrogateescape").removesuffix("\n")
+
+
+def checked_changes(base, head):
+    # Include the old path when a checked input is renamed to a documentation file.
+    # NUL delimiters preserve whitespace and keep Git from quoting non-ASCII paths.
+    changed = git("diff", "--no-renames", "--name-only", "-z", base, head, "--").split("\0")
+    return [path for path in changed if path and (not path.endswith(".md") or path in CHECKED_MARKDOWN)]
 
 
 def unchecked_files(commit):
@@ -46,10 +56,9 @@ def unchecked_files(commit):
     if tree == record["tree"]:
         return []
     try:
-        changed = git("diff", "--name-only", record["tree"], tree).splitlines()
+        return checked_changes(record["tree"], tree)
     except subprocess.CalledProcessError:
         return None  # the tree that passed is gone from this repository
-    return [path for path in changed if not path.endswith(".md") or path == "CHANGELOG.md"]
 
 
 def problem(commit):
@@ -58,7 +67,7 @@ def problem(commit):
     if files is None:
         return f"no local check has passed; {RUN_CHECKS}"
     if files:
-        shown = ", ".join(files[:5]) + (", ..." if len(files) > 5 else "")
+        shown = ", ".join(repr(path) for path in files[:5]) + (", ..." if len(files) > 5 else "")
         return f"{commit[:12]} differs from the tree that passed the local checks ({shown}); {RUN_CHECKS}"
     return None
 
@@ -156,6 +165,9 @@ def deny(reason):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode == "ci" and len(sys.argv) == 3:
+        print("checked=true" if checked_changes(sys.argv[2], "HEAD") else "checked=false")
+        return 0
     if mode == "pre-push":
         return pre_push(sys.stdin.read().splitlines())
     if mode == "agent-hook":
