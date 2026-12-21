@@ -129,10 +129,11 @@ pub const Owner = struct {
     /// A closed or stale execution cannot submit output. The executor still
     /// owns request cleanup and must finish its lease after this returns.
     pub fn respondOwned(self: *Owner, registry: *streams.Streams, ticket: streams.Ticket, value: bridge.HttpResponse, roc_host: *bridge.RocHost, semantics: bridge.ResponseRequestSemantics) (Error || response.Error)!void {
-        return self.respondOwnedWithDebug(registry, ticket, value, roc_host, semantics, false);
+        _ = try self.respondOwnedWithDebug(registry, ticket, value, roc_host, semantics, false);
     }
 
-    pub fn respondOwnedWithDebug(self: *Owner, registry: *streams.Streams, ticket: streams.Ticket, value: bridge.HttpResponse, roc_host: *bridge.RocHost, semantics: bridge.ResponseRequestSemantics, debug: bool) (Error || response.Error)!void {
+    /// Returns the body length accepted by the engine after applying response semantics.
+    pub fn respondOwnedWithDebug(self: *Owner, registry: *streams.Streams, ticket: streams.Ticket, value: bridge.HttpResponse, roc_host: *bridge.RocHost, semantics: bridge.ResponseRequestSemantics, debug: bool) (Error || response.Error)!usize {
         if (!self.terminal and registry.leases.connection == self.token) {
             self.expireExecutions(registry) catch |err| {
                 value.decref(roc_host);
@@ -180,6 +181,7 @@ pub const Owner = struct {
         std.debug.assert(registry.leases.commitResponse(ticket));
         registry.clearExpiryResponse(ticket);
         self.runnable = true;
+        return owned.body.len;
     }
 
     pub fn cancel(self: *Owner, id: protocol.StreamId) Error!void {

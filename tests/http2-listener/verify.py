@@ -115,6 +115,8 @@ def verify(executable, unix, debug=False):
                     request(51, body=b'head', method='HEAD')
                     receive([45, 49, 51], [47])
                     assert headers[45][':status'] == '422'
+                    assert bodies[45] == b'rejected by Roc'
+                    assert 47 not in headers and not bodies[47]
                     assert headers[49][':status'] == '404'
                     assert bodies[51] == b''
                     assert headers[51]['content-length'] == str(len(b'42|h2|head'))
@@ -175,7 +177,7 @@ def verify(executable, unix, debug=False):
                         request(stream, route, method=method)
                         if expected is None:
                             receive([], [stream])
-                            assert stream not in headers
+                            assert stream not in headers and not bodies[stream]
                         else:
                             receive([stream])
                             assert bodies[stream] == expected
@@ -384,10 +386,23 @@ def verify(executable, unix, debug=False):
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
                 assert any(entry.get('request_id') == 'trusted-id' for entry in entries), entries
-                for sid, outcome in ((1, 'timeout'), (3, 'handled')):
+                # A rejected finite response keeps its status but contributes no body bytes.
+                for route, status, outcome, size in (
+                    ('/invalid-response', 204, 'encode_failed', 0),
+                    ('/invalid-trailers', 200, 'encode_failed', 0),
+                    ('/reject', 422, 'handled', len(bodies[45])),
+                ):
+                    matches = [entry for entry in entries if entry.get('route') == route]
+                    assert [(e['status'], e['outcome'], e['body_bytes']) for e in matches] == [
+                        (status, outcome, size)
+                    ], matches
+                # The engine accepted the GET body before the write timed out. HEAD has no body.
+                for sid, outcome, size in ((1, 'timeout', len(b'42|h2|')), (3, 'handled', 0)):
                     matches = [entry for entry in entries if entry.get('request_id') == f'write-credit-{sid}']
-                    assert len(matches) == 1 and matches[0]['status'] == 200 and matches[0]['outcome'] == outcome, (sid, matches)
-                for outcome in ('crashed', 'encode_failed', 'client_closed'):
+                    assert [(e['status'], e['outcome'], e['body_bytes']) for e in matches] == [
+                        (200, outcome, size)
+                    ], matches
+                for outcome in ('crashed', 'client_closed'):
                     assert any(entry.get('outcome') == outcome for entry in entries), (outcome, entries)
             except BaseException:
                 stop(process)
@@ -662,6 +677,7 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                         time.sleep(.01)
                         stream += 2
 
+                    expiry_responses = {}
                     if request_limits:
                         for route, status, body in (('/expiry-zero', '504', b'immediate'),
                                                     ('/expiry-invalid', '504', b'original'),
@@ -672,6 +688,7 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                             receive(lambda: stream in ended or stream in reset)
                             assert stream not in reset, route
                             assert headers[stream][':status'] == status and bodies[stream] == body, route
+                            expiry_responses[stream] = (int(status), len(body))
                         # Expired execution is cleaned up while its response waits for credit.
                         client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 0})
                         flush()
@@ -706,6 +723,9 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                 assert stop(process) == 0
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
+                for sid, expected in expiry_responses.items():
+                    matches = [e for e in entries if e.get('request_id') == f'execution-limit-{sid}']
+                    assert [(e['status'], e['body_bytes']) for e in matches] == [expected], matches
                 assert sum(entry.get('request_id') == f'execution-limit-{blocked}' and entry.get('outcome') == 'timeout'
                            for entry in entries) == 1, entries
                 assert not any(entry.get('outcome') == 'crashed' for entry in entries), entries

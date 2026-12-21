@@ -61,6 +61,9 @@ Each worker then writes one JSON line on stderr per response:
 | `pid` | The worker process, as in `dbg` and crash lines |
 | `request_id` | The request's ID (see above) |
 
+For a finite HTTP/2 response, logs and metrics count the body bytes accepted by the HTTP/2 engine.
+A response rejected before submission contributes zero bytes even when its status was recorded.
+
 A request for `/items/%7bid%7d` that matches the static route `/items/%7Bid%7D` uses `/items/%7Bid%7D` as its
 `route` in logs and metrics. The optional `path` field keeps the original spelling. Requests that match
 `/items/{id}` have separate request and response byte counters.
