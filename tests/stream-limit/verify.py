@@ -163,6 +163,15 @@ def check_zero_rejected(executable):
         raise RuntimeError(f"a port was published: {result.stdout!r}")
 
 
+def read_through_final_chunk(client):
+    data = bytearray()
+    while not data.endswith(b"0\r\n\r\n"):
+        part = client.recv(65536)
+        if not part:
+            raise RuntimeError(f"connection closed before the final chunk after {len(data)} bytes")
+        data.extend(part)
+
+
 def check_written_body_watch(executable):
     """While a handler writing its body waits: the host writes the
     keep-alive bytes when the body is quiet, a client that goes stops the
@@ -181,7 +190,10 @@ def check_written_body_watch(executable):
             while data.count(b":\n") < 3:
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"keep-alive bytes: {bytes(data)!r}")
-                data.extend(client.recv(4096))
+                part = client.recv(4096)
+                if not part:
+                    raise RuntimeError(f"connection closed before three keep-alives: {bytes(data)!r}")
+                data.extend(part)
         started = time.monotonic()
         while not request(port, "GET", "/short").startswith(b"HTTP/1.1 200 "):
             if time.monotonic() - started >= 1:
@@ -192,9 +204,7 @@ def check_written_body_watch(executable):
             client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             client.sendall(b"GET /short HTTP/1.1\r\nHost: x\r\n\r\n")
             time.sleep(0.3)
-            data = bytearray()
-            while not data.endswith(b"0\r\n\r\n"):
-                data.extend(client.recv(65536))
+            read_through_final_chunk(client)
             client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
             if not read_head(client).startswith(b"HTTP/1.1 200 "):
                 raise RuntimeError("the connection was not read again after its body waited")
