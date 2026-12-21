@@ -3,12 +3,29 @@ pushed, and which agent commands are refused."""
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "verify_local_check.py"
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from protobuf_distribution import source_files  # noqa: E402
+from verify_local_check import CHECKED_MARKDOWN  # noqa: E402
+
+SCRIPT = ROOT / "tools" / "verify_local_check.py"
 ZERO = "0" * 40
+DISTRIBUTION = "libraries/roc-protobuf/DISTRIBUTION.md"
+
+
+class PackageInputs(unittest.TestCase):
+    def test_protobuf_markdown_is_present_and_checked(self):
+        markdown = [path for path in source_files() if path.suffix == ".md"]
+        self.assertIn(Path(DISTRIBUTION), markdown)
+        for path in markdown:
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertIn(path.as_posix(), CHECKED_MARKDOWN)
 
 
 class LocalCheck(unittest.TestCase):
@@ -56,6 +73,65 @@ class LocalCheck(unittest.TestCase):
         return self.run_script("agent-hook", json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})).returncode
 
 
+class ChangedFiles(LocalCheck):
+    def setUp(self):
+        super().setUp()
+        (self.root / DISTRIBUTION).parent.mkdir(parents=True)
+        self.write(DISTRIBUTION, "package instructions\n")
+        self.base = self.commit("distribution guide")
+        self.record_pass()
+
+    def check_change(self, expected):
+        candidate = self.commit("candidate")
+        self.assertEqual(self.push(candidate), 1 if expected else 0)
+        self.assertEqual(self.agent("gh pr create --fill"), 2 if expected else 0)
+        result = subprocess.run(["python3", "tools/verify_local_check.py", "ci", self.base],
+                                cwd=self.root, check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout, "checked=true\n" if expected else "checked=false\n")
+
+    def test_accepts_a_change_to_markdown_alone(self):
+        self.write("README.md", "changed\n")
+        self.check_change(False)
+
+    def test_refuses_a_change_to_the_changelog(self):
+        self.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n")
+        self.check_change(True)
+
+    def test_refuses_a_change_to_code(self):
+        self.write("app.roc", "changed\n")
+        self.check_change(True)
+
+    def test_distribution_edit(self):
+        self.write(DISTRIBUTION, "changed\n")
+        self.check_change(True)
+
+    def test_distribution_deletion(self):
+        (self.root / DISTRIBUTION).unlink()
+        self.check_change(True)
+
+    def test_distribution_renamed_to_ordinary_markdown(self):
+        (self.root / DISTRIBUTION).rename(self.root / "guide.md")
+        self.check_change(True)
+
+    def test_ordinary_markdown_with_the_same_filename(self):
+        self.write("DISTRIBUTION.md", "unrelated\n")
+        self.check_change(False)
+
+    def test_non_ascii_markdown(self):
+        self.git("config", "core.quotePath", "true")
+        self.write("日本語.md", "guide\n")
+        self.check_change(False)
+
+    def test_trailing_space_is_part_of_the_extension(self):
+        self.write("guide.md ", "changed\n")
+        self.check_change(True)
+
+    def test_markdown_and_code(self):
+        self.write("README.md", "changed\n")
+        self.write("app.roc", "changed\n")
+        self.check_change(True)
+
+
 class PrePush(LocalCheck):
     def test_refuses_when_nothing_has_passed(self):
         self.assertEqual(self.push(self.git("rev-parse", "HEAD")), 1)
@@ -68,21 +144,6 @@ class PrePush(LocalCheck):
         self.record_pass()
         self.git("commit", "-q", "--amend", "-m", "reworded")
         self.assertEqual(self.push(self.git("rev-parse", "HEAD")), 0)
-
-    def test_accepts_a_change_to_markdown_alone(self):
-        self.record_pass()
-        self.write("README.md", "changed\n")
-        self.assertEqual(self.push(self.commit("docs")), 0)
-
-    def test_refuses_a_change_to_the_changelog(self):
-        self.record_pass()
-        self.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n")
-        self.assertEqual(self.push(self.commit("changelog")), 1)
-
-    def test_refuses_a_change_to_code(self):
-        self.record_pass()
-        self.write("app.roc", "changed\n")
-        self.assertEqual(self.push(self.commit("code")), 1)
 
     def test_ignores_a_branch_deletion(self):
         result = self.run_script("pre-push", f"(delete) {ZERO} refs/heads/old {self.git('rev-parse', 'HEAD')}\n")

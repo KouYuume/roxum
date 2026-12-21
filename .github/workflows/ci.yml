@@ -3,7 +3,7 @@ name: CI
 # The fast subset for pull requests. The full checks run locally before a push
 # (docs/contributing.md) and in CI before a release (full-checks.yml).
 # The job always reports, so the rulesets can require it; it skips its steps
-# when only Markdown other than the changelog changed, which no check reads.
+# when only Markdown outside the release and package inputs changed.
 on:
   push:
     branches: [develop]
@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Find whether anything besides Markdown changed
+      - name: Check for changes that require fast checks
         id: changes
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -36,13 +36,7 @@ jobs:
             echo "checked=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed=$(git diff --name-only "$BASE" HEAD)
-          if grep -qvE '\.md$' <<< "$changed" || grep -qx 'CHANGELOG.md' <<< "$changed"; then
-            echo "checked=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Only Markdown other than the changelog changed; skipping the checks"
-            echo "checked=false" >> "$GITHUB_OUTPUT"
-          fi
+          python3 tools/verify_local_check.py ci "$BASE" >> "$GITHUB_OUTPUT"
       # Fails, without writing, when actions.lock lacks an entry a workflow needs
       # or the runner would reject a pinned commit.
       - name: Verify the action lockfile
