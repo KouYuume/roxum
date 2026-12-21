@@ -35,6 +35,10 @@ routes =
 		.nest("/admin", admin)
 		.nest("/api", api)
 		.nest("/tenants/{tenant}", tenant)
+		.nest("/users/{id}", profile("user"))
+		.nest("/users/me", profile("me"))
+		.nest("/accounts/me", profile("me"))
+		.nest("/accounts/{id}", profile("user"))
 		.merge(right)
 		.merge(shared_get)
 		.merge(shared_delete)
@@ -62,6 +66,13 @@ tenant =
 		.route("*", MethodRouter.options(Handler.static(|{}| Reply.status(204))))
 		.route("/home", MethodRouter.get(ok))
 		.fallback(child_answer("tenant"))
+
+profile = |name|
+	Router.new
+		.route("/profile/{section}", MethodRouter.get(ok))
+		.layer(tag("profile"))
+		.fallback(child_answer(name))
+		.layer(tag(name))
 
 right =
 	Router.new

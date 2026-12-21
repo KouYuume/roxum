@@ -143,8 +143,15 @@ the prefix; a router mounted in several places that needs it takes it as an argu
 A child `*` route always matches `OPTIONS *` for the whole server. Even under `/tenants/{tenant}`, it receives
 no path parameters. Ordinary child paths still receive the prefix parameters before their own.
 
-A nested router keeps its layers and its fallback: the layers cover the routes registered in it, and its fallback
-answers under its prefix. A router passed to `merge` keeps its layers too, but it has no paths of its own, so `merge`
+A nested router keeps its layers and its fallback. When routing fails, the router selects the fallback
+with the longest matching prefix by segment count. For prefixes of equal depth, the first segment where
+they differ decides the match. A static segment wins over a parameter. For example, the fallback under
+`/users/me` wins over `/users/{id}` for `/users/me/missing` in either registration order.
+
+For `NotFound`, the router runs the selected fallback's layers. For `MethodNotAllowed` and `BadPath`,
+it runs the matched path's layers. The fallback chooses the response status.
+
+A router passed to `merge` keeps its layers too, but it has no paths of its own, so `merge`
 rejects one with a fallback. When two merged routers share a path, a `405` for it goes to the merged router's
 fallback and through neither side's layers. A router with `before_routing` checks can be neither nested nor merged.
 

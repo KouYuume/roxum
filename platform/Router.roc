@@ -158,7 +158,9 @@ Router(model, tag, provided) :: {
 	## (`MethodNotAllowed`; `Allow` is added if the reply has none), or an
 	## invalid path parameter (`BadPath`). It gets the request's metadata: the
 	## body is not received. A router passed to `nest` answers for the paths
-	## under its prefix with its own fallback, and the root's answers for the
+	## under its prefix with its own fallback. The longest matching prefix
+	## wins. At equal depth, the first position where a static segment meets
+	## a parameter favors the static segment. The root fallback covers the
 	## rest. Returns `Err(DuplicateFallback)` if this router already has one.
 	try_fallback = |Router.(router), answer!|
 		if List.any(router.fallbacks, |entry| List.is_empty(entry.prefix)) {
@@ -787,26 +789,41 @@ with_allow = |reply, endpoints| {
 	}
 }
 
-## The fallback with the longest prefix that the path is under.
 fallback_for = |fallbacks, path| {
 	parts = match split_target(path) {
 		PathTarget(segments) => segments
 		AsteriskTarget => []
 	}
 	var $best = None
-	var $best_length = 0
 	for fallback in fallbacks {
-		length = List.len(fallback.prefix)
 		better = match $best {
 			None => Bool.True
-			Some(_) => length > $best_length
+			Some(current) => prefer_prefix(fallback.prefix, current.prefix)
 		}
 		if better and prefix_matches(fallback.prefix, parts) {
 			$best = Some(fallback)
-			$best_length = length
 		}
 	}
 	$best
+}
+
+## Nest prefixes contain only static segments and parameters. At equal
+## depth, use the same left-to-right precedence as the route trie.
+prefer_prefix : List(Segment), List(Segment) -> Bool
+prefer_prefix = |candidate, current| {
+	if List.len(candidate) != List.len(current) {
+		return List.len(candidate) > List.len(current)
+	}
+	var $index = 0
+	for segment in candidate {
+		match (segment, list_get(current, $index)) {
+			(Static(_), Param) => return Bool.True
+			(Param, Static(_)) => return Bool.False
+			_ => {}
+		}
+		$index = $index + 1
+	}
+	Bool.False
 }
 
 prefix_matches = |prefix, parts| {
@@ -961,6 +978,13 @@ error_message = |error|
 		NestedBeforeRouting => "roxum Router: a nested router cannot have before_routing checks"
 		MergedBeforeRouting => "roxum Router: the right router in a merge cannot have before_routing checks"
 	}
+
+# Both prefixes match /users/me. The first differing segment decides the tie.
+expect prefer_prefix([Static("users"), Param], [Param, Static("me")])
+expect !prefer_prefix([Param, Static("me")], [Static("users"), Param])
+# A deeper match takes precedence even when the shorter prefix is entirely static.
+expect prefer_prefix([Static("users"), Param, Static("details")], [Static("users"), Static("me")])
+expect !prefer_prefix([Static("users"), Static("me")], [Static("users"), Param, Static("details")])
 
 expect match parse_pattern("/users/{id}") {
 	Ok({ segments: [Static("users"), Param], param_names: ["id"], .. }) => Bool.True
