@@ -27,12 +27,14 @@ With `Server.Metrics.Listen`, the supervisor answers `/live`, `/ready`, and
 - `/ready` answers 503 while the server drains
 - with `Server.Metrics.Off`, no admin port listens
 """
+from contextlib import closing, contextmanager
 import http.client
 import json
 import os
 import pathlib
 import re
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -55,38 +57,28 @@ def check(label, actual, expected):
         raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-class DelayServer:
+class DelayHandler(socketserver.StreamRequestHandler):
     """Answers a line `N` with `done` after N milliseconds."""
 
-    def __init__(self):
-        self.listener = socket.create_server(("127.0.0.1", 0), backlog=16)
-        self.port = self.listener.getsockname()[1]
-        threading.Thread(target=self.accept_loop, daemon=True).start()
-
-    def accept_loop(self):
-        while True:
-            try:
-                client, _ = self.listener.accept()
-            except OSError:
-                return
-            threading.Thread(target=self.serve, args=(client,), daemon=True).start()
-
-    def serve(self, client):
+    def handle(self):
         try:
-            pending = b""
-            while True:
-                data = client.recv(1024)
-                if not data:
-                    return
-                pending += data
-                while b"\n" in pending:
-                    line, pending = pending.split(b"\n", 1)
-                    time.sleep(int(line) / 1000)
-                    client.sendall(b"done\n")
+            for line in self.rfile:
+                time.sleep(int(line) / 1000)
+                self.wfile.write(b"done\n")
         except OSError:
             pass
+
+
+@contextmanager
+def delay_server():
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), DelayHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            yield server.server_address[1]
         finally:
-            client.close()
+            server.shutdown()
+            thread.join()
 
 
 def free_port():
@@ -95,19 +87,31 @@ def free_port():
         return probe.getsockname()[1]
 
 
+@contextmanager
+def running_server(executable, directory, access_log, queue_timeout_milliseconds=5000, metrics_port=0,
+                   delay_port=1, write_timeout_milliseconds=30000):
+    config = pathlib.Path(directory) / "config"
+    config.mkdir(exist_ok=True)
+    (config / "local.toml").write_text(
+        f'access_log = "{access_log}"\nqueue_timeout_milliseconds = {queue_timeout_milliseconds}\n'
+        f'write_timeout_milliseconds = {write_timeout_milliseconds}\n'
+        f'metrics_port = {metrics_port}\ndelay_port = {delay_port}\n')
+    with tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=stderr,
+                                   text=True, start_new_session=True)
+        with closing(process.stdout):
+            try:
+                yield Server(process, stderr)
+            finally:
+                # stop checks for an exited process before signaling its group.
+                stop(process, timeout=15)
+
+
 class Server:
-    def __init__(self, executable, directory, access_log, queue_timeout_milliseconds=5000, metrics_port=0,
-                 delay_port=1, write_timeout_milliseconds=30000):
-        config = pathlib.Path(directory) / "config"
-        config.mkdir(exist_ok=True)
-        (config / "local.toml").write_text(
-            f'access_log = "{access_log}"\nqueue_timeout_milliseconds = {queue_timeout_milliseconds}\n'
-            f'write_timeout_milliseconds = {write_timeout_milliseconds}\n'
-            f'metrics_port = {metrics_port}\ndelay_port = {delay_port}\n')
-        self.stderr = tempfile.TemporaryFile()
-        self.process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=self.stderr,
-                                        text=True, start_new_session=True)
-        self.port = read_port(self.process)
+    def __init__(self, process, stderr):
+        self.process = process
+        self.stderr = stderr
+        self.port = read_port(process)
 
     def request(self, method, path):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
@@ -122,7 +126,8 @@ class Server:
         """Sends bytes as they are and returns the status line."""
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as client:
             client.sendall(data)
-            return client.makefile("rb").readline()
+            with client.makefile("rb") as response:
+                return response.readline()
 
     def finish(self, signaled=False):
         """Stops the server with SIGTERM, or waits for it when the test sent
@@ -131,7 +136,6 @@ class Server:
         status = self.process.wait(timeout=15) if signaled else stop(self.process, timeout=15)
         self.stderr.seek(0)
         text = self.stderr.read().decode(errors="replace").splitlines()
-        self.stderr.close()
         check("exit status", status, 0)
         lines, other = [], []
         for line in text:
@@ -161,30 +165,30 @@ def summary(line):
 
 
 def with_path(executable, directory):
-    server = Server(executable, directory, "json_lines_with_path", queue_timeout_milliseconds=200)
-    check("route", server.request("GET", "/users/42?token=secret"), (200, b"user\n"))
-    check("literal braces", server.request("GET", "/users/%7bid%7d"), (200, b"literal\n"))
-    check("HEAD", server.request("HEAD", "/users/42"), (200, b""))
-    check("nested route", server.request("GET", "/api/acme/items/7"), (200, b"item\n"))
-    check("error reply", server.request("GET", "/teapot"), (418, b"teapot\n"))
-    check("fallback", server.request("GET", "/nowhere"), (404, b"fallback\n"))
-    check("405", server.request("POST", "/users/42")[0], 405)
-    check("stream", server.request("GET", "/stream"), (200, b"abcabc"))
-    check("replaced", server.request("GET", "/replaced"), (200, b"replaced\n"))
-    check("crash", server.request("GET", "/crash")[0], 500)
-    check("malformed", server.raw(b"BAD\r\n\r\n").split(b" ")[1], b"400")
+    with running_server(executable, directory, "json_lines_with_path", queue_timeout_milliseconds=200) as server:
+        check("route", server.request("GET", "/users/42?token=secret"), (200, b"user\n"))
+        check("literal braces", server.request("GET", "/users/%7bid%7d"), (200, b"literal\n"))
+        check("HEAD", server.request("HEAD", "/users/42"), (200, b""))
+        check("nested route", server.request("GET", "/api/acme/items/7"), (200, b"item\n"))
+        check("error reply", server.request("GET", "/teapot"), (418, b"teapot\n"))
+        check("fallback", server.request("GET", "/nowhere"), (404, b"fallback\n"))
+        check("405", server.request("POST", "/users/42")[0], 405)
+        check("stream", server.request("GET", "/stream"), (200, b"abcabc"))
+        check("replaced", server.request("GET", "/replaced"), (200, b"replaced\n"))
+        check("crash", server.request("GET", "/crash")[0], 500)
+        check("malformed", server.raw(b"BAD\r\n\r\n").split(b" ")[1], b"400")
 
-    # Behind a request that holds the Roc thread for 1 s, a request queued
-    # past the 200 ms queue timeout is answered 503 without running.
-    busy_result = []
-    busy = threading.Thread(target=lambda: busy_result.append(server.request("GET", "/busy/1000")))
-    busy.start()
-    time.sleep(0.2)
-    check("queue timeout", server.request("GET", "/users/1?token=secret")[0], 503)
-    busy.join(timeout=30)
-    check("busy", busy_result, [(200, b"busy\n")])
+        # Behind a request that holds the Roc thread for 1 s, a request queued
+        # past the 200 ms queue timeout is answered 503 without running.
+        busy_result = []
+        busy = threading.Thread(target=lambda: busy_result.append(server.request("GET", "/busy/1000")))
+        busy.start()
+        time.sleep(0.2)
+        check("queue timeout", server.request("GET", "/users/1?token=secret")[0], 503)
+        busy.join(timeout=30)
+        check("busy", busy_result, [(200, b"busy\n")])
 
-    lines, other = server.finish()
+        lines, other = server.finish()
     check("other stderr", [line for line in other if not line.startswith("Roc crashed: ")], [])
 
     def handled(method, route, path, status, body_bytes):
@@ -220,9 +224,9 @@ def with_path(executable, directory):
 
 
 def without_path(executable, directory):
-    server = Server(executable, directory, "json_lines")
-    check("route", server.request("GET", "/users/42"), (200, b"user\n"))
-    lines, other = server.finish()
+    with running_server(executable, directory, "json_lines") as server:
+        check("route", server.request("GET", "/users/42"), (200, b"user\n"))
+        lines, other = server.finish()
     check("other stderr", other, [])
     check("lines", [summary(line) for line in lines],
           [{"method": "GET", "route": "/users/{id}", "status": 200, "outcome": "handled", "body_bytes": 5,
@@ -233,14 +237,14 @@ def without_path(executable, directory):
 
 def off(executable, directory):
     port = free_port()
-    server = Server(executable, directory, "off")
-    check("route", server.request("GET", "/users/42"), (200, b"user\n"))
-    try:
-        socket.create_connection(("127.0.0.1", port), timeout=2).close()
-        raise RuntimeError("an admin port listens with Server.Metrics.Off")
-    except ConnectionRefusedError:
-        pass
-    lines, other = server.finish()
+    with running_server(executable, directory, "off") as server:
+        check("route", server.request("GET", "/users/42"), (200, b"user\n"))
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+            raise RuntimeError("an admin port listens with Server.Metrics.Off")
+        except ConnectionRefusedError:
+            pass
+        lines, other = server.finish()
     check("lines", lines, [])
     check("other stderr", other, [])
 
@@ -310,8 +314,8 @@ def interrupted_writes(executable, directory):
 def check_writes(executable, directory, cases, *, disconnect):
     port = free_port()
     timeout_ms = 30000 if disconnect else 500
-    server = Server(executable, directory, "json_lines", metrics_port=port, write_timeout_milliseconds=timeout_ms)
-    try:
+    with running_server(executable, directory, "json_lines", metrics_port=port,
+                        write_timeout_milliseconds=timeout_ms) as server:
         for count, (route, _) in enumerate(cases, 1):
             def recorded():
                 return scrape(port).get(("roxum_queue_wait_seconds_count", ())) == count
@@ -330,7 +334,6 @@ def check_writes(executable, directory, cases, *, disconnect):
             if disconnect:
                 wait_for(recorded, f"{route} disconnect", timeout=5)
         samples = scrape(port)
-    finally:
         lines, other = server.finish()
     check("interrupted write logs", [(e["route"], e["status"], e["outcome"]) for e in lines],
           [(route, 200, outcome) for route, outcome in cases])
@@ -345,12 +348,11 @@ def check_writes(executable, directory, cases, *, disconnect):
 
 def interrupted_streams(executable, directory):
     port = free_port()
-    server = Server(executable, directory, "json_lines", metrics_port=port)
-    client = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
     crash_route = "/stream-crash/{id}"
     route = "/stream/{id}"
     body = b"abcabc"
-    try:
+    with (running_server(executable, directory, "json_lines", metrics_port=port) as server,
+          closing(http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)) as client):
         # Once the first chunk has gone out, a crash cannot replace the response with a 500.
         client.request("GET", "/stream-crash/1")
         with client.getresponse() as response:
@@ -389,10 +391,6 @@ def interrupted_streams(executable, directory):
             encoded_bytes += len(tail)
             check("gzip end", (decoder.decompress(tail), decoder.eof, decoder.unused_data), (b"", True, b""))
         lines, other = server.finish(signaled=True)
-    finally:
-        client.close()
-        stop(server.process)
-        server.stderr.close()
 
     observed = [(line.get("route"), line["status"], line["outcome"], line["body_bytes"]) for line in lines]
     check("stream logs", observed, [
@@ -410,9 +408,13 @@ def interrupted_streams(executable, directory):
 
 
 def metrics(executable, directory):
-    delay = DelayServer()
-    port = free_port()
-    server = Server(executable, directory, "off", metrics_port=port, delay_port=delay.port)
+    with delay_server() as delay_port:
+        port = free_port()
+        with running_server(executable, directory, "off", metrics_port=port, delay_port=delay_port) as server:
+            check_metrics(server, port, delay_port)
+
+
+def check_metrics(server, port, delay_port):
     check("/live", admin(port, "GET", "/live"), (200, b"live\n"))
     check_admin_head(port, "/live", 200, len(b"live\n"))
     check_admin_head(port, "/ready", 200, len(b"ready\n"))
@@ -449,8 +451,8 @@ def metrics(executable, directory):
         ("roxum_http_response_body_bytes_total", (("route", "/users/{id}"),)): 10,
         ("roxum_http_response_body_bytes_total", (("route", "/users/%7Bid%7D"),)): 8,
         ("roxum_queue_wait_seconds_count", ()): 9,
-        ("roxum_tcp_pool_wait_seconds_count", (("origin", f"127.0.0.1:{delay.port}"),)): 1,
-        ("roxum_tcp_pool_hold_seconds_count", (("origin", f"127.0.0.1:{delay.port}"),)): 1,
+        ("roxum_tcp_pool_wait_seconds_count", (("origin", f"127.0.0.1:{delay_port}"),)): 1,
+        ("roxum_tcp_pool_hold_seconds_count", (("origin", f"127.0.0.1:{delay_port}"),)): 1,
         ("roxum_queued_requests", (("worker", "0"),)): 0,
         ("roxum_streams", (("worker", "0"),)): 0,
         ("roxum_worker_restarts_total", ()): 0,
@@ -461,7 +463,7 @@ def metrics(executable, directory):
         check(f"sample {key!r}", samples.get(key), value)
     request_series = sorted(key for key in samples if key[0] == "roxum_http_requests_total")
     check("request series", request_series, sorted(key for key in expected if key[0] == "roxum_http_requests_total"))
-    hold = samples[("roxum_tcp_pool_hold_seconds_sum", (("origin", f"127.0.0.1:{delay.port}"),))]
+    hold = samples[("roxum_tcp_pool_hold_seconds_sum", (("origin", f"127.0.0.1:{delay_port}"),))]
     if hold < 0.05:
         raise RuntimeError(f"the lease of the delayed call took {hold} s")
     for name in ["roxum_connections", "roxum_requests_in_progress", "roxum_request_memory_bytes"]:

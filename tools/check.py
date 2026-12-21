@@ -163,7 +163,7 @@ TESTS = [
     Test("test-admission", {"app": "tests/admission/app.roc"}, contract_verify("tests/admission/verify.py", "app"),
          env=CONTRACT_ENV, timing=True, opts=SEVERAL_THREADS_OPTS),
     Test("test-observability", {"app": "tests/observability/app.roc"}, contract_verify("tests/observability/verify.py", "app"),
-         env=CONTRACT_ENV, timing=True),
+         env=CONTRACT_ENV, timing=True, checks=[["python3", "tests/observability/test_cleanup.py"]]),
     Test("test-unix-socket", {"app": "tests/unix-socket/app.roc"}, contract_verify("tests/unix-socket/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-inbound-tls", {"app": "tests/inbound-tls/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/inbound-tls/verify-host.py", "--standard", "{exe:app}"],
