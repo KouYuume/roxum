@@ -260,14 +260,37 @@ def check_files(port, public):
     check("file: 32 bytes or less", request(port, "/file/tiny.txt", GZIP)[1].get("content-encoding"), None)
 
 
-def check_reset_before_headers(client, path, fields):
-    stream = client.send(path, fields)
+def check_reset_before_headers(client, path, fields, method="GET"):
+    stream = client.send(path, fields, method)
     while True:
         for event in client.receive():
             if getattr(event, "stream_id", None) == stream:
                 if not isinstance(event, StreamReset):
-                    raise RuntimeError(f"{path} with {fields}: expected reset before headers, got {type(event).__name__}")
+                    raise RuntimeError(f"{method} {path} with {fields}: expected reset before headers, got {type(event).__name__}")
                 return
+
+
+def check_trailer_negotiation(port, client=None):
+    # Accepted codings preserve the trailer, which HTTP/1 and HTTP/2 HEAD reject.
+    path = "/etag/trailer/1"
+    for accept in ("identity", "gzip"):
+        fields = {"accept-encoding": accept}
+        if client is None:
+            for method in ("GET", "HEAD"):
+                check(f"HTTP/1 {method} {path} with {accept}", request(port, path, fields, method)[0], 500)
+        else:
+            check_reset_before_headers(client, path, fields, "HEAD")
+
+    for method in ("GET", "HEAD"):
+        fields = {"accept-encoding": "*;q=0"}
+        if client is None:
+            status, headers, body = request(port, path, fields, method)
+        else:
+            status, headers, body, trailers = client.request_with_trailers(port, path, fields, method)
+            check(f"HTTP/2 {method} {path} refused trailers", trailers, [])
+        check(f"{method} {path} refused before trailer validation",
+              (status, headers.get("vary"), headers.get("content-encoding"), body),
+              (406, "accept-encoding", None, b""))
 
 
 def check_trailing_etags(port, client):
@@ -304,6 +327,7 @@ def check_http2(executable, public):
             page = (public / "page.html").read_bytes()
             check_etags(port, request_h2, stream_gzip=False)
             check_trailing_etags(port, client)
+            check_trailer_negotiation(port, client)
             check_negotiation(port, request_h2, len(page))
             check_variant_fallback(port, request_h2, page, dynamic_gzip=False)
 
@@ -443,6 +467,7 @@ def main(executable):
             check("negotiated response body", gzip.decompress(body) if encoding else body, plain)
 
         print("bodies in memory: PASS")
+        check_trailer_negotiation(port)
         check_streams(port)
         print("bodies written as they go: PASS")
         check_files(port, public)
