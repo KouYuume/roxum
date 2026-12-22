@@ -17,9 +17,9 @@ import streaming_pb2_grpc as services
 
 def await_marker(progress, expected, seconds):
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            count = progress()
+            count = progress(timeout=min(5, remaining))
         except grpc.RpcError as error:
             # A completed or cancelled RPC can still own the second request
             # slot when this observation is admitted. Only retry the probe.
@@ -27,9 +27,11 @@ def await_marker(progress, expected, seconds):
                 raise
         else:
             if count == expected:
+                if time.monotonic() >= deadline:
+                    break
                 return
             assert count < expected, (count, expected)
-        time.sleep(.005)
+        time.sleep(min(.005, max(0, deadline - time.monotonic())))
     raise AssertionError(f'missing checkpoint {expected} or request capacity')
 
 
@@ -39,8 +41,8 @@ def long_inputs(channel_for_target, sample_rss, backend):
     with channel_for_target() as channel:
         echo = services.UpdatesStub(channel).Echo
 
-        def progress():
-            return echo(messages.Request(mode='progress'), timeout=5).sequence
+        def progress(timeout=5):
+            return echo(messages.Request(mode='progress'), timeout=timeout).sequence
 
         for duplex in (False, True):
             baseline = progress()
@@ -105,8 +107,8 @@ def interrupted_inputs(connect, channel_for_target, verify_recovery):
     with channel_for_target() as channel:
         echo = services.UpdatesStub(channel).Echo
 
-        def progress():
-            return echo(messages.Request(mode='progress'), timeout=5).sequence
+        def progress(timeout=5):
+            return echo(messages.Request(mode='progress'), timeout=timeout).sequence
 
         marker = envelope(messages.Request(count=1, mode='marker'))
         upload = '/streaming.Uploads/Submit'

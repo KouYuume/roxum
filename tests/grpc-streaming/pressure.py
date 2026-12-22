@@ -61,6 +61,7 @@ class Peer:
                             status = dict(event.headers)[':status']
                     assert status in (None, '200', '503'), ('unexpected Watch status', status)
                     if status == '200':
+                        assert time.monotonic() < deadline, 'writer quota was not released in time'
                         self.pending = events
                         return stream
                     for event in events:
