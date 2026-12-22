@@ -142,6 +142,9 @@ show! = |model, context| {
 
 - `MethodRouter.tags` adds tags to the handlers already in that method router. A `405` for the path has no method, so it
   sees only `Router.add_tags`, which covers what is written above it, as `Router.layer` does
+- `RequestHead.tags` starts empty in `Router.before_routing`. If no path matches, layers see the selected
+  fallback's tags. Like `Router.layer`, `Router.add_tags` covers the default 404 and any fallback registered
+  before the call
 - `Extract.provided` answers `500` when the value was not set: a layer or tag is missing from the route. This is checked
   when a request arrives, not when the app is built. A protected route is safer with a test for it
 - `Extract.optional` tells a value a layer left out on purpose (`Err(Anonymous)`) from a missing layer (`Err(Unset)`,
