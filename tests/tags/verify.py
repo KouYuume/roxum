@@ -32,7 +32,7 @@ CASES = [
     # A nested router's tags; add_tags covers its route and that route's 405.
     ("GET", "/nested/a", {}, 200, b"ok", "1", "2"),
     ("POST", "/nested/a", {}, 405, b"", "0", "1"),
-    # A path no route has has no tags.
+    # Only the nested router adds tags, so the root's default 404 has none.
     ("GET", "/missing", {}, 404, b"", "0", "0"),
 ]
 

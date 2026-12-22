@@ -9,9 +9,11 @@ import PathParam
 ##   Empty for a stage of `Router.layer` running before the route is found.
 ## - `received_at`: when the platform started handling the request, for
 ##   measuring how long it took.
-## - `tags`: what the matched route's `MethodRouter.tags` and `Router.add_tags`
-##   give it, for a stage to read. roxum gives them no meaning.
-##   Empty for a `Router.before_routing` check and a path no route has.
+## - `tags`: values for stages to read. roxum gives them no meaning.
+##   They start empty in `Router.before_routing`. When a handler matches,
+##   stages see the tags from `MethodRouter.tags` and `Router.add_tags`.
+##   If no path matches, stages see the selected fallback's tags.
+##   `Router.add_tags` covers the default 404 and any fallback already registered.
 ## - `provided`: the app's values for its handlers. It starts from
 ##   what `Router.build` got; a `BeforeBody` stage returns a changed copy, and
 ##   handlers read it with `Extract.provided` and `Extract.optional`.
