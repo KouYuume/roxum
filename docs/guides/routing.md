@@ -149,7 +149,9 @@ they differ decides the match. A static segment wins over a parameter. For examp
 `/users/me` wins over `/users/{id}` for `/users/me/missing` in either registration order.
 
 For `NotFound`, the router runs the selected fallback's layers. For `MethodNotAllowed` and `BadPath`,
-it runs the matched path's layers. The fallback chooses the response status.
+it runs the matched path's layers. In all three cases, fallback selection uses the path after
+`before_routing`. If a `BeforeBody` stage then changes `head.path`, the selected fallback receives
+the updated path and keeps its original scope. The fallback chooses the response status.
 
 A router passed to `merge` keeps its layers too, but it has no paths of its own, so `merge`
 rejects one with a fallback. When two merged routers share a path, a `405` for it goes to the merged router's

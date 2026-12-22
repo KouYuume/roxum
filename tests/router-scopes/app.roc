@@ -60,6 +60,16 @@ api =
 		.route("/items/{id}", MethodRouter.get(ok))
 		.fallback(child_answer("api"))
 		.layer(tag("api"))
+		.layer([
+			Middleware.Stage.BeforeBody(
+				|_model, head|
+					if head.query == "rewrite".to_utf8() {
+						Ok({ ..head, path: "/tenants/acme/home" })
+					} else {
+						Ok(head)
+					},
+			),
+		])
 
 tenant =
 	Router.new
@@ -93,8 +103,12 @@ shared_delete =
 
 ok = Handler.static(|{}| Reply.text("ok"))
 
-child_answer = |name| |reason, _model, _head| {
-	label = name
+child_answer = |name| |reason, _model, head| {
+	label = if head.query == "rewrite".to_utf8() {
+		"${name} ${head.path}"
+	} else {
+		name
+	}
 	match reason {
 		Router.Unmatched.NotFound => Ok(Reply.text("${label} not found").with_status(404))
 		Router.Unmatched.MethodNotAllowed(_) => Ok(Reply.text("${label} no method").with_status(405))
@@ -105,6 +119,8 @@ child_answer = |name| |reason, _model, _head| {
 blocked_or_trimmed = |_model, head|
 	if head.path == "/blocked" {
 		Err(Reply.status(403))
+	} else if head.path == "/alias" {
+		Ok({ ..head, path: "/api/items/1" })
 	} else if head.path == "/before/" {
 		Ok({ ..head, path: "/before" })
 	} else {

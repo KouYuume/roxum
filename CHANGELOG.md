@@ -6,6 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- For `MethodNotAllowed` and `BadPath`, the router now selects the fallback using the path after `before_routing`, just as for `NotFound`. A later `BeforeBody` rewrite updates the path the fallback sees without switching to another router's fallback.
 - The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. Applications should use `Compression.layer`. The compression policy is unchanged.
 - HTTP/1 access logs and metrics now report `timeout` when a buffered or streamed response exceeds its write deadline. Requests previously counted as `client_closed` can move to `timeout` with the same status, including 200.
 - HTTP/2 access logs and metrics now count zero body bytes for finite responses rejected before submission. The recorded status and `encode_failed` outcome stay the same.
