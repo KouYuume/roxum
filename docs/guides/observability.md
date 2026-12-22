@@ -64,6 +64,16 @@ Each worker then writes one JSON line on stderr per response:
 For a finite HTTP/2 response, logs and metrics count the body bytes accepted by the HTTP/2 engine.
 A response rejected before submission contributes zero bytes even when its status was recorded.
 
+For an HTTP/2 stream, the server keeps a running total of body bytes the engine accepts,
+including keep-alive data. If one write spans several chunks, only the accepted chunks count.
+When the server records the end of the request, it reports that total in the access log's
+`body_bytes` field and adds it to `roxum_http_response_body_bytes_total`. Scraping the counter
+while the stream is open won't show that stream's bytes yet.
+
+Flow control can delay delivery. For example, if the engine accepts five bytes and then three
+more, but only the first five reach the client before a timeout, the log reports eight bytes
+and the counter increases by eight.
+
 A request for `/items/%7bid%7d` that matches the static route `/items/%7Bid%7D` uses `/items/%7Bid%7D` as its
 `route` in logs and metrics. The optional `path` field keeps the original spelling. Requests that match
 `/items/{id}` have separate request and response byte counters.
@@ -168,7 +178,7 @@ readinessProbe:
 |---|---|---|---|
 | `roxum_http_requests_total` | counter | `route`, `method`, `status`, `outcome` | Responses, one for each access log line |
 | `roxum_http_request_duration_seconds` | histogram | `route` | From the complete request head to the response being done |
-| `roxum_http_response_body_bytes_total` | counter | `route` | Response body bytes |
+| `roxum_http_response_body_bytes_total` | counter | `route` | Response body bytes counted as in the access log |
 | `roxum_queue_wait_seconds` | histogram | | Time requests waited for one of a worker's Roc threads |
 | `roxum_tcp_pool_wait_seconds` | histogram | `origin` | Time to get a connection from an outbound pool (`Tcp`, `HttpClient`, `Postgres`) |
 | `roxum_tcp_pool_hold_seconds` | histogram | `origin` | Time a connection was lent before it came back |
