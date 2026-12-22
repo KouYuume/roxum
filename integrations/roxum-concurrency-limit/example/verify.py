@@ -11,6 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
+from http_status import read_status, remaining  # noqa: E402
 from roxum_process import read_port, stop  # noqa: E402
 
 def get(port, path):
@@ -145,25 +146,28 @@ def check_ends(port):
             raise RuntimeError(f"/stream did not finish: {answer}")
 
     # A running response producer holds its key until the client disconnects.
-    client = socket.create_connection(("127.0.0.1", port), timeout=10)
-    client.sendall(b"GET /endless HTTP/1.1\r\nHost: x\r\n\r\n")
-    if not client.recv(4096).startswith(b"HTTP/1.1 200"):
-        raise RuntimeError("/endless did not start")
-    expect(port, "/endless", 503)
-    client.close()
-    client = socket.create_connection(("127.0.0.1", port), timeout=10)
+    request = b"GET /endless HTTP/1.1\r\nHost: x\r\n\r\n"
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+        client.sendall(request)
+        if read_status(client, time.monotonic() + 10) != 200:
+            raise RuntimeError("/endless did not start")
+        expect(port, "/endless", 503)
+
+    wait_for_endless(port, request)
+
+
+def wait_for_endless(port, request):
     deadline = time.monotonic() + 5
     while True:
-        client.sendall(b"GET /endless HTTP/1.1\r\nHost: x\r\n\r\n")
-        head = client.recv(4096)
-        if head.startswith(b"HTTP/1.1 200"):
-            break
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"/endless was not given back: {head!r}")
-        client.close()
-        time.sleep(0.02)
-        client = socket.create_connection(("127.0.0.1", port), timeout=10)
-    client.close()
+        with socket.create_connection(("127.0.0.1", port), timeout=remaining(deadline)) as client:
+            client.settimeout(remaining(deadline))
+            client.sendall(request)
+            code = read_status(client, deadline)
+        if code == 200:
+            return
+        if code != 503:
+            raise RuntimeError(f"unexpected /endless recovery status: {code}")
+        time.sleep(min(0.02, remaining(deadline)))
 
 
 def check_held_count(port):

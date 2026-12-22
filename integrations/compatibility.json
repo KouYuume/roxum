@@ -237,9 +237,11 @@
       "compatibility_files": [
         "integrations/roxum-concurrency-limit/example/run.sh",
         "integrations/roxum-concurrency-limit/example/verify.py",
+        "integrations/roxum-concurrency-limit/example/test_recovery.py",
+        "tests/support/http_status.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "1789baf38f92545376e77cc0f93c86a9ab11e86e8f2f5f1a794b28842f0b0f21",
+      "compatibility_sha256": "d292c9014f76104626cb62323d254355688008a741ec18fc366ffc78217494c0",
       "max_unpacked_bytes": 65536
     },
     {

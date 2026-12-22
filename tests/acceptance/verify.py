@@ -15,6 +15,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
+from http_status import read_status  # noqa: E402
 from roxum_process import read_port, stop  # noqa: E402
 
 JSON = {"content-type": "application/json"}
@@ -94,7 +95,7 @@ def whole_limit(port):
     for size, first in ((limit, 100), (limit + 1, 413)):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(f"POST /whole HTTP/1.1\r\nHost: x\r\nConnection: close\r\nExpect: 100-continue\r\nContent-Length: {size}\r\n\r\n".encode())
-            check(f"expect at {size}", int(client.recv(65536).split(b" ", 2)[1]), first)
+            check(f"expect at {size}", read_status(client, time.monotonic() + 5), first)
 
 
 def read_ahead(port):
@@ -110,14 +111,14 @@ def read_ahead(port):
         # A body that stops one byte short times out, wherever that falls.
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(f"POST /ahead HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n".encode() + body[:-1])
-            check(f"stalled {size}", int(client.recv(65536).split(b" ", 2)[1]), 408)
+            check(f"stalled {size}", read_status(client, time.monotonic() + 5), 408)
 
 
 def first_status(port, path, size):
     """The status for a head alone, from a client that waits to be asked."""
     with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
         client.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: {size}\r\n\r\n".encode())
-        return int(client.recv(65536).split(b" ", 2)[1])
+        return read_status(client, time.monotonic() + 5)
 
 
 def stream_limit(port):
