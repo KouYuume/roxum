@@ -302,6 +302,7 @@
         "tests/release/verify_metadata.py",
         "integrations/roxum-grpc/example/test_generate.py",
         "tests/grpc-streaming/checks.sh",
+        "tests/grpc-streaming/test_recovery.py",
         "tests/grpc-streaming/regenerate.py",
         "tests/grpc-streaming/verify.py",
         "tests/grpc-streaming/streaming.proto",
@@ -315,7 +316,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "47e1336fe27040f7a69144798c7a4170d8a7f09e90d6344c97e4e3dd387fd9a4",
+      "compatibility_sha256": "d2b1a4959fef98a8f7b3afca2ba1be4f2b8a1ab1b2eb6340aa285a0ca66305f6",
       "max_unpacked_bytes": 65536
     }
   ]
