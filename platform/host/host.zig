@@ -45,7 +45,6 @@ pub const RequestBodyStream = request_reader.BodyStream;
 pub const RequestRecoveryOutcome = request_reader.RecoveryOutcome;
 pub const RequestReadMode = request_reader.ReadMode;
 pub const RequestBodyLimits = request_reader.BodyLimits;
-pub const RequestPredecoded = request_reader.Predecoded;
 pub const request_continue_response = request_reader.continue_response;
 
 const connection = @import("connection.zig");
