@@ -1,6 +1,7 @@
 """Production worker HTTP/2 on TCP and Unix listeners."""
 from contextlib import ExitStack
 import collections
+import http.client
 import json
 import pathlib
 import os
@@ -1124,7 +1125,9 @@ def verify_completion_timeout(executable, unix):
         path = str(pathlib.Path(directory) / 'http.sock') if unix else ''
         config = pathlib.Path(directory) / 'config'
         config.mkdir()
-        (config / 'local.toml').write_text('path = ' + json.dumps(path) + '\nwrite_milliseconds = 500\n')
+        metrics = str(pathlib.Path(directory) / 'metrics.sock')
+        (config / 'local.toml').write_text(
+            f'path = {json.dumps(path)}\nmetrics_path = {json.dumps(metrics)}\nwrite_milliseconds = 500\n')
         with tempfile.TemporaryFile(mode='w+') as errors:
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
@@ -1159,6 +1162,8 @@ def verify_completion_timeout(executable, unix):
                                 sock.sendall(outgoing)
                     request(1, '/stream-terminal-wins')
                     receive(lambda: 1 in reset)
+                    # The window admits only "first". The engine also accepted "end"
+                    # before the write timed out, so both observers count eight bytes.
                     assert bodies[1] == b'first' and 1 not in ended
                     request(5, '/stream-keep-alive')
                     client.increment_flow_control_window(30000, stream_id=5)
@@ -1175,6 +1180,17 @@ def verify_completion_timeout(executable, unix):
                     sock.sendall(client.data_to_send())
                     receive(lambda: 7 in ended)
                     assert bodies[7] == b'42|h2|' and 7 not in reset
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as admin:
+                    admin.settimeout(5)
+                    admin.connect(metrics)
+                    admin.sendall(b'GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+                    with http.client.HTTPResponse(admin) as response:
+                        response.begin()
+                        assert response.status == 200, response.status
+                        samples = response.read().splitlines()
+                counter = b'roxum_http_response_body_bytes_total{route="/stream-terminal-wins"} '
+                values = [line[len(counter):] for line in samples if line.startswith(counter)]
+                assert values == [b'8'], (counter, values)
                 assert stop(process) == 0
                 errors.seek(0)
                 diagnostic = errors.read()
@@ -1183,6 +1199,8 @@ def verify_completion_timeout(executable, unix):
                 for sid, outcome in ((1, 'timeout'), (5, 'timeout'), (7, 'handled')):
                     matches = [entry for entry in entries if entry.get('request_id') == f'write-timeout-{sid}']
                     assert len(matches) == 1 and matches[0]['status'] == 200 and matches[0]['outcome'] == outcome, (sid, matches)
+                    if sid == 1:
+                        assert matches[0]['body_bytes'] == 8, matches
             finally:
                 stop(process)
                 process.stdout.close()

@@ -38,7 +38,7 @@ init! = |{}| {
 	if RequestExecution.decode_bytes!([], |bytes| bytes) != Err(Unavailable) or RequestExecution.elapsed_nanoseconds!({}) != Err(Unavailable) or RequestExecution.limit_nanoseconds!(0) != Err(Unavailable) or RequestExecution.limit_with_response!(0, Respond.to_response(Reply.text("unavailable"))) != Err(Unavailable) or RequestExecution.limit_with_trailers!(0, []) != Err(Unavailable) {
 		return Err(StartupErr("execution controls must be unavailable in init"))
 	}
-	settings : { path : Str, execution_milliseconds : Try(U64, [Missing]), http1 : Try(Bool, [Missing]), body_bytes : Try(U64, [Missing]), body_milliseconds : Try(U64, [Missing]), write_milliseconds : Try(U64, [Missing]), maximum_streams : Try(U64, [Missing]), drain_milliseconds : Try(U64, [Missing]) }
+	settings : { path : Str, metrics_path : Try(Str, [Missing]), execution_milliseconds : Try(U64, [Missing]), http1 : Try(Bool, [Missing]), body_bytes : Try(U64, [Missing]), body_milliseconds : Try(U64, [Missing]), write_milliseconds : Try(U64, [Missing]), maximum_streams : Try(U64, [Missing]), drain_milliseconds : Try(U64, [Missing]) }
 	settings = Config.load!(base_text).map_err(|ConfigErr(message)| StartupErr(message))?
 	limiter = match Concurrency.new!({ max_keys: 1 }) {
 		Ok(value) => value
@@ -79,6 +79,10 @@ init! = |{}| {
 				http2_execution: execution,
 			},
 			access_log: Server.AccessLog.JsonLines,
+			metrics: match settings.metrics_path {
+				Ok(metrics_path) => Server.Metrics.Listen(Server.Endpoint.Unix({ path: metrics_path }))
+				Err(Missing) => Server.Metrics.Off
+			},
 			request_id: Server.RequestIdSource.TrustIncoming,
 		},
 	})
