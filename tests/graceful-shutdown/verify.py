@@ -9,6 +9,7 @@ keep-alive connections, finish what is running with `Connection: close`,
 and exit 0; past the drain timeout, or on a second signal, it cuts what is
 left and exits 1.
 """
+from contextlib import ExitStack
 import http.client
 import os
 import pathlib
@@ -69,10 +70,14 @@ class Server:
         config.mkdir(exist_ok=True)
         (config / "local.toml").write_text(
             f"delay_port = {delay_port}\ndrain_timeout_milliseconds = {drain_timeout_milliseconds}\n")
-        self.stderr = tempfile.TemporaryFile()
-        self.process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=self.stderr,
-                                        text=True, start_new_session=True)
-        self.port = read_port(self.process)
+        with ExitStack() as resources:
+            self.stderr = resources.enter_context(tempfile.TemporaryFile())
+            self.process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=self.stderr,
+                                            text=True, start_new_session=True)
+            resources.callback(self.process.stdout.close)
+            resources.callback(self._stop_process)
+            self.port = read_port(self.process)
+            self._resources = resources.pop_all()
 
     def signal(self, how):
         if how == "supervisor":
@@ -102,10 +107,12 @@ class Server:
         return self.stderr.read().decode(errors="replace")
 
     def close(self):
+        self._resources.close()
+
+    def _stop_process(self):
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait(timeout=5)
-        self.stderr.close()
 
 
 class Call:

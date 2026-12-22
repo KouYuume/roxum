@@ -2,6 +2,7 @@
 """M9b-4: request-labeled dbg / crash logs and debug mode's X-Roxum-Dbg.
 M19p: a request that overflows its stack stops its worker with a line."""
 import ctypes
+from contextlib import ExitStack
 import http.client
 import os
 import platform
@@ -23,16 +24,20 @@ CONTRACT_ALLOC = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
 
 class Server:
     def __init__(self, executable, arguments):
-        self.log = tempfile.TemporaryFile(mode="w+")
-        self.process = subprocess.Popen(
-            [executable, *arguments],
-            stdout=subprocess.PIPE,
-            stderr=self.log,
-            text=True,
-            start_new_session=True,
-        )
-        self.port = read_port(self.process)
-        ready_workers(self.process)
+        with ExitStack() as resources:
+            self.log = resources.enter_context(tempfile.TemporaryFile(mode="w+"))
+            self.process = subprocess.Popen(
+                [executable, *arguments],
+                stdout=subprocess.PIPE,
+                stderr=self.log,
+                text=True,
+                start_new_session=True,
+            )
+            resources.callback(self.process.stdout.close)
+            resources.callback(self._stop_process)
+            self.port = read_port(self.process)
+            ready_workers(self.process)
+            self._resources = resources.pop_all()
 
     def get(self, path, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -68,6 +73,9 @@ class Server:
             raise RuntimeError(f"expected {expected} allocator markers, found {found}")
 
     def stop(self):
+        self._resources.close()
+
+    def _stop_process(self):
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGTERM)
             try:
@@ -75,7 +83,6 @@ class Server:
             except subprocess.TimeoutExpired:
                 os.killpg(self.process.pid, signal.SIGKILL)
                 self.process.wait(timeout=6)
-        self.log.close()
 
 
 def check_default(executable):
