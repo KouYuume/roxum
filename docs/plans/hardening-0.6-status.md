@@ -1,7 +1,8 @@
 # 0.6 hardening review status
 
-The [follow-up on `13996e7`](#verification-on-december-19-2026) still needs
-x64musl release checks. The [December 16 review](#verification-on-december-16-2026)
+The [December 23 follow-up](#verification-follow-up-on-december-23-2026)
+covers targeted checks. Full release verification on the final candidate
+remains open. The [December 16 review](#verification-on-december-16-2026)
 covered all three supported targets at `7cee838`.
 
 ## Baseline on December 4, 2026
@@ -942,3 +943,33 @@ use gzip on HTTP/1.
 
 The compression tests passed on arm64mac and arm64musl with both
 allocators on speed, dev and interpreter.
+
+## Verification follow-up on December 23, 2026
+
+The review of `ce96508` found gaps in the acceptance checks. A response
+with duplicate gRPC status fields could pass, and an Echo or a concurrency
+probe could report success after the deadline. A fixture that finished
+before disconnect still passed the cancellation check. The ninth-key
+check accepted an unrelated crash, and the missing-root check could leave
+a child running after a timeout.
+
+The [gRPC tests](../../tests/grpc-streaming/test_recovery.py) check HTTP
+status, terminal status multiplicity and the time of the last observation.
+The [concurrency fixture](../../integrations/roxum-concurrency-limit/example/verify.py)
+checks the ninth-key crash diagnostic and retries only a temporary 503.
+The [stream check](../../tests/stream-limit/verify.py) requires the slot
+to be occupied before disconnect and available afterwards on the same worker.
+The [startup tests](../../tests/support/test_server_startup.py) cover
+unexpected port publication and child cleanup.
+
+On arm64mac, the file, stream-limit, concurrency-limit and gRPC streaming
+checks passed across speed, dev and interpreter with arena and tracking.
+The interrupted-write checks also passed against existing binaries in
+those six configurations. The unit suite, generated glue check, semantic
+ABI checks and platform package checks (m9p1–3) passed. Negative controls
+confirmed that an early stream completion and an unrelated crash now fail
+the checks. On arm64musl, the dev stream-limit and concurrency-limit fixtures,
+startup unit tests and semantic ABI checks passed. The ABI checks covered
+all three backends. The [release gate](hardening-0.6.md#5-triage-verify-and-decide)
+still requires full checks on the final candidate for arm64mac, arm64musl
+and x64musl.

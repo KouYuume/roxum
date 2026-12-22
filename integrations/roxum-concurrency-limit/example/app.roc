@@ -1,6 +1,6 @@
 app [program] {
-	pf: platform "../../../platform/main.roc",
 	concurrency_limit: "../package/main.roc",
+	pf: platform "../../../platform/main.roc",
 }
 
 import pf.Concurrency
@@ -97,11 +97,12 @@ hold! = |model, count| {
 hold_eight! = |model, _context|
 	match hold!(model, 8) {
 		Ok({}) => Ok(Reply.text("eight"))
-		Err(_) => Ok(Reply.status(500))
+		Err(AtLimit) => Ok(Reply.status(503))
+		Err(Full) => Ok(Reply.status(500))
 	}
 
 hold_nine! = |model, _context|
 	match hold!(model, 9) {
 		Ok({}) => Ok(Reply.text("nine"))
-		Err(_) => Ok(Reply.status(500))
+		Err(_) => Ok(Reply.status(503))
 	}

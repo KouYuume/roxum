@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_busy, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -23,6 +23,12 @@ def packets(data):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_slot_must_still_be_occupied_before_close(self):
+        check_busy(BUSY)
+        for response in (FULL, BUSY.replace(b"503", b"200"), BUSY[:-1]):
+            with self.assertRaises(RuntimeError):
+                check_busy(response)
+
     def test_only_complete_503_can_retry(self):
         for response in (b"", b"HTTP/1.1 500 Error\r\n\r\n", b"HTTP/1.1 503 Busy\r\n",
                          BUSY.replace(b"Length: 0", b"Length: 1"), HEAD + chunk(BODY), FULL + b"x",

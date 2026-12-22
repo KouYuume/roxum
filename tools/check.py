@@ -152,7 +152,7 @@ TESTS = [
          ["python3", "tests/stream-limit/verify.py", "{exe:app}", "{exe:zero}", "{exe:waiting}"],
          checks=[["python3", "tests/stream-limit/test_reads.py"]]),
     Test("test-files", {"app": "tests/files/app.roc"}, ["zig-out/http2-listener/venv/bin/python", "tests/files/verify.py", "{exe:app}"],
-         env=CONTRACT_ENV, checks=[HTTP2_SETUP]),
+         env=CONTRACT_ENV, checks=[HTTP2_SETUP, ["python3", "tests/support/test_server_startup.py", "Files"]]),
     Test("test-compression", {"app": "tests/compression/app.roc"}, ["zig-out/http2-listener/venv/bin/python", "tests/compression/verify.py", "{exe:app}"],
          env=CONTRACT_ENV, checks=[HTTP2_SETUP]),
     Test("test-file-secret", {"app": "tests/file-secret/app.roc"}, contract_verify("tests/file-secret/verify.py", "app"), env=CONTRACT_ENV),

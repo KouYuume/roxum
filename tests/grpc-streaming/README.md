@@ -9,7 +9,7 @@ thread per process. The dev and speed backends run two. Regenerate the committed
 
 The upload fixture checks empty and multiple input messages, fragmented and coalesced envelopes, truncated input, and rejection before client half-close.
 
-The generated duplex client waits for its first acknowledgement before sending its second request. A separate call receives final status while its request iterator is still open. Both half-close orders run over direct TLS, cleartext TCP and Unix sockets, and through the TLS proxy. A direct HTTP/2 peer withholds stream credit after 8 KiB of a large reply. An independent observation confirms that a second request is processed while output is blocked. The peer then resets the stream or restores credit and checks the completed envelope and error trailers. A small input also forces a codec allocation failure while output is stalled, exercising both reset and successful delivery of the remaining bytes followed by status 8.
+The generated duplex client waits for its first acknowledgement before sending its second request. A separate call receives final status while its request iterator is still open. Both half-close orders run over direct TLS, cleartext TCP and Unix sockets, and through the TLS proxy. A direct HTTP/2 peer withholds stream credit after 8 KiB of a large reply. A separate Echo must confirm processing of the second request before five seconds elapse while output is blocked. The peer then resets the stream or restores credit and checks the completed envelope and error trailers. A small input also forces a codec allocation failure while output is stalled, exercising both reset and successful delivery of the remaining bytes followed by status 8.
 
 The server-streaming fixture covers ordered output, zero-message success, initial/trailing metadata,
 application failure before and after output, invalid success-as-failure status,
@@ -45,7 +45,7 @@ and check the worker PID set before shutdown. Writer recovery must observe HTTP 
 five-second deadline, retrying only an admission rejection (503). Input checkpoints
 have five seconds after interruptions and 20 seconds during long uploads. Each Echo
 probe gets at most five seconds or the remaining time, whichever is shorter.
-A result observed at or after the deadline fails the check.
+A result observed at or after the deadline fails the check. The raw Echo probe requires HTTP 200 and exactly one final `grpc-status` field with value 0.
 
 The TLS-proxy pressure workload uses 256 output messages within the 30-second
 write deadline. Memory checks use direct listeners. The allocator and HTTP/2

@@ -7,13 +7,10 @@ const response_framing = @import("../http1/response_framing.zig");
 pub const HttpResponse = abi.HttpResponse;
 pub const HttpResponseBody = abi.HttpResponseBody;
 pub const HttpResponseBodyTag = abi.HttpResponseBodyTag;
-pub const HttpResponseHeader = abi.HttpResponseHeader;
 pub const HttpResponseHeaderList = abi.RocList(abi.HttpResponseHeader);
 pub const RocStr = abi.RocStr;
 pub const RocByteList = abi.RocListWith(u8, false);
-pub const RocHost = abi.RocHost;
 
-pub const Encoder = http1.Encoder;
 pub const EncodeError = http1.EncodeError || response_framing.Error || error{TrailersUnsupported};
 pub const HttpVersion = http1.HttpVersion;
 pub const ResponseConnection = response_framing.ResponseConnection;
@@ -29,7 +26,6 @@ pub const HeadScratch = struct {
     framing_headers: [2]http1.Header = undefined,
     synthetic_headers: [synthetic_header_capacity]http1.Header = undefined,
 };
-pub const IovecBuffer = http1.IovecBuffer;
 
 pub const WriteError = error{
     SendTimeout,

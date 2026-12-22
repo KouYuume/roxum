@@ -342,6 +342,11 @@ def check_writes(executable, directory, cases, *, disconnect):
     for line in lines:
         route, outcome = line["route"], line["outcome"]
         check("interrupted write count", samples.get(requests_total(route, "GET", "200", outcome)), 1)
+        if route == "/large-buffered":
+            expected_bytes = 4 * 1024 * 1024
+            check("interrupted buffered length", line["body_bytes"], expected_bytes)
+            check("interrupted buffered counter",
+                  samples.get(("roxum_http_response_body_bytes_total", (("route", route),))), expected_bytes)
         if not disconnect and line["duration_us"] < timeout_ms * 1000:
             raise RuntimeError(f"{route} ended before its write deadline: {line}")
     if not disconnect:

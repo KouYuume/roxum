@@ -9,10 +9,16 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
 
-from roxum_process import ready_workers, stop
+from roxum_process import children, ready_workers, stop
 import input_lifecycle
 from transport import listener, scheme
 import streaming_pb2 as messages
+
+
+def terminal_fields(headers):
+    statuses = [v for k, v in headers if k == 'grpc-status']
+    assert len(statuses) == 1, ('expected one grpc-status', headers)
+    return dict(headers)
 
 
 class Peer:
@@ -59,6 +65,8 @@ class Peer:
                     for event in events:
                         if isinstance(event, ResponseReceived) and event.stream_id == stream:
                             status = dict(event.headers)[':status']
+                            if status == '200':
+                                input_lifecycle.check_initial_fields(event.headers)
                     assert status in (None, '200', '503'), ('unexpected Watch status', status)
                     if status == '200':
                         assert time.monotonic() < deadline, 'writer quota was not released in time'
@@ -94,17 +102,20 @@ class Peer:
 
     def echo(self):
         stream = self.begin('Echo', 42)
-        data, statuses = bytearray(), []
+        data, statuses, heads = bytearray(), [], []
         while True:
             events = self.receive()
             for event in events:
+                if isinstance(event, ResponseReceived) and event.stream_id == stream:
+                    heads.append(event.headers)
+                    input_lifecycle.check_initial_fields(event.headers)
                 if isinstance(event, DataReceived):
                     assert event.stream_id == stream, 'stalled stream advanced without credit'
                     data.extend(event.data)
                 if isinstance(event, TrailersReceived) and event.stream_id == stream:
-                    statuses.append(dict(event.headers).get('grpc-status'))
+                    statuses.append(terminal_fields(event.headers)['grpc-status'])
                 if isinstance(event, StreamEnded) and event.stream_id == stream:
-                    assert statuses == ['0'], statuses
+                    assert len(heads) == 1 and statuses == ['0'], (heads, statuses)
                     assert len(data) >= 5 and data[0] == 0
                     assert len(data) == 5 + int.from_bytes(data[1:5], 'big')
                     assert messages.Update.FromString(data[5:]).sequence == 42
@@ -162,7 +173,7 @@ class Peer:
                         self.h2.increment_flow_control_window(stream_consumed, stream_id=stream)
                         stream_consumed = 0
                 if isinstance(event, TrailersReceived):
-                    statuses.append(dict(event.headers).get('grpc-status'))
+                    statuses.append(terminal_fields(event.headers)['grpc-status'])
                 if isinstance(event, StreamEnded):
                     assert event.stream_id == stream
                     assert index == count and not buffer and statuses == ['0'], (index, statuses)
@@ -188,6 +199,7 @@ def rss_tree(pid):
 def verify(executable, unix, mode, backend):
     with tempfile.TemporaryDirectory(prefix='roxum-stream-pressure-', dir='/tmp') as directory, ExitStack() as stack:
         errors = stack.enter_context(tempfile.TemporaryFile(mode='w+'))
+        process, workers = None, set()
         try:
             process, transport = stack.enter_context(listener(executable, directory, errors, unix, mode, backend))
             workers = set(ready_workers(process))
@@ -248,6 +260,8 @@ def verify(executable, unix, mode, backend):
             if unix and mode != 'proxy':
                 assert 'the drain timeout passed; 1 connections were cut' in diagnostic, diagnostic
         except BaseException:
+            if process is not None:
+                print('supervisor exit', process.poll(), 'initial workers', workers, 'current workers', children(process.pid))
             errors.seek(0)
             print(errors.read())
             raise

@@ -187,7 +187,7 @@ pub const Decoder = struct {
     fn consumeByte(self: *Decoder, byte: u8) ?DecodeError {
         switch (self.state) {
             State.chunk_size => return self.consumeChunkSize(byte),
-            State.after_chunk_size => return self.consumeAfterChunkSize(byte),
+            State.after_chunk_size, State.extension_value_bws => return self.consumeExtensionSeparator(byte),
             State.before_extension_name => return self.consumeBeforeExtensionName(byte),
             State.extension_name => return self.consumeExtensionName(byte),
             State.after_extension_name => return self.consumeAfterExtensionName(byte),
@@ -196,7 +196,6 @@ pub const Decoder = struct {
             State.extension_quoted => return self.consumeExtensionQuoted(byte),
             State.extension_quoted_escape => return self.consumeExtensionQuotedEscape(byte),
             State.after_extension_value => return self.consumeAfterExtensionValue(byte),
-            State.extension_value_bws => return self.consumeExtensionValueBws(byte),
             State.chunk_size_lf => return self.consumeChunkSizeLf(byte),
             State.chunk_data_cr => {
                 if (byte != '\r') return DecodeError.invalid_chunk_terminator;
@@ -254,7 +253,7 @@ pub const Decoder = struct {
         return DecodeError.invalid_chunk_size;
     }
 
-    fn consumeAfterChunkSize(self: *Decoder, byte: u8) ?DecodeError {
+    fn consumeExtensionSeparator(self: *Decoder, byte: u8) ?DecodeError {
         if (syntax.isOptionalWhitespace(byte)) return null;
         if (byte == ';') {
             self.state = State.before_extension_name;
@@ -345,16 +344,6 @@ pub const Decoder = struct {
             return null;
         }
         return self.consumeExtensionEnd(byte);
-    }
-
-    fn consumeExtensionValueBws(self: *Decoder, byte: u8) ?DecodeError {
-        if (syntax.isOptionalWhitespace(byte)) return null;
-        if (byte == ';') {
-            self.state = State.before_extension_name;
-            return null;
-        }
-        if (byte == '\n') return DecodeError.invalid_line_ending;
-        return DecodeError.invalid_chunk_extension;
     }
 
     fn consumeExtensionEnd(self: *Decoder, byte: u8) ?DecodeError {

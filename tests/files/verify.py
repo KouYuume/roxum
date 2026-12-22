@@ -463,12 +463,19 @@ def main(executable):
                     raise
         # A root that cannot be opened stops startup.
         (pathlib.Path(directory) / "public").rename(pathlib.Path(directory) / "elsewhere")
-        server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  text=True, start_new_session=True)
-        _, error = server.communicate(timeout=30)
-        if server.returncode == 0 or "public cannot be opened" not in error:
-            raise RuntimeError(f"startup without public: {server.returncode} {error!r}")
+        check_missing_root(executable, directory)
         print("a missing root stops startup: PASS")
+
+
+def check_missing_root(executable, directory):
+    with subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as server:
+        try:
+            output, error = server.communicate(timeout=30)
+        finally:
+            stop(server)
+        if output.strip() or server.returncode == 0 or "public cannot be opened" not in error:
+            raise RuntimeError(f"startup without public: {server.returncode} {output!r} {error!r}")
 
 
 if __name__ == "__main__":

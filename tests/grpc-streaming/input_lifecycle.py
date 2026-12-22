@@ -15,6 +15,11 @@ import streaming_pb2 as messages
 import streaming_pb2_grpc as services
 
 
+def check_initial_fields(headers):
+    assert [v for k, v in headers if k == ':status'] == ['200'], headers
+    assert not any(k == 'grpc-status' for k, _ in headers), headers
+
+
 def await_marker(progress, expected, seconds):
     deadline = time.monotonic() + seconds
     while (remaining := deadline - time.monotonic()) > 0:
@@ -174,7 +179,9 @@ def deadlines(connect):
             assert wire
             for event in client.receive_data(wire):
                 assert not isinstance(event, (TrailersReceived, StreamEnded, StreamReset)), event
-                if isinstance(event, DataReceived):
+                if isinstance(event, ResponseReceived):
+                    check_initial_fields(event.headers)
+                elif isinstance(event, DataReceived):
                     prefix.extend(event.data)
             sock.sendall(client.data_to_send())
         assert len(prefix) == 8192
@@ -200,7 +207,9 @@ def expect_ack(sock, client):
         assert wire
         for event in client.receive_data(wire):
             assert not isinstance(event, (StreamEnded, StreamReset)), event
-            if isinstance(event, DataReceived):
+            if isinstance(event, ResponseReceived):
+                check_initial_fields(event.headers)
+            elif isinstance(event, DataReceived):
                 data.extend(event.data)
         sock.sendall(client.data_to_send())
     assert data == expected
@@ -244,7 +253,7 @@ def drain(process, connect, forced):
                         reply.extend(event.data)
                     if isinstance(event, TrailersReceived):
                         assert reply == expected, reply
-                        statuses.append(dict(event.headers).get('grpc-status'))
+                        statuses.extend(v for k, v in event.headers if k == 'grpc-status')
                     if isinstance(event, StreamEnded):
                         ended = True
             assert goaway and ended == (not forced)

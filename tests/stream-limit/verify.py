@@ -88,6 +88,12 @@ def check_short(response):
         written += size
 
 
+def check_busy(response):
+    head, separator, body = response.partition(b"\r\n\r\n")
+    if not (head.startswith(b"HTTP/1.1 503 ") and separator and not body and has_framing(head, b"content-length: 0")):
+        raise RuntimeError(f"unexpected stream rejection: {response[:120]!r}")
+
+
 def wait_for_slot(port, timeout, message, interval=0.01):
     deadline = time.monotonic() + timeout
     response = None
@@ -97,9 +103,7 @@ def wait_for_slot(port, timeout, message, interval=0.01):
             # The final read can complete after the socket became ready.
             left = remaining(deadline)
             if response.startswith(b"HTTP/1.1 503 "):
-                head, separator, body = response.partition(b"\r\n\r\n")
-                if not separator or body or not has_framing(head, b"content-length: 0"):
-                    raise RuntimeError(f"unexpected stream rejection: {response[:120]!r}")
+                check_busy(response)
                 time.sleep(min(interval, left))
                 continue
             check_short(response)
@@ -264,12 +268,16 @@ def check_written_body_watch(executable):
                               text=True, start_new_session=True)
     try:
         port = read_port(server)
-        ready_workers(server)
+        workers = ready_workers(server)
+        assert len(workers) == 1
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(b"GET /sleepy HTTP/1.1\r\nHost: x\r\n\r\n")
             read_keep_alives(client)
+            # An already finished stream cannot demonstrate cancellation.
+            check_busy(request(port, "GET", "/short"))
         wait_for_slot(port, 1, "the stream's place did not come back when its client went")
 
+        assert ready_workers(server) == workers, "worker restart hid cancellation failure"
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             client.sendall(b"GET /short HTTP/1.1\r\nHost: x\r\n\r\n")

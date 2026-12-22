@@ -80,6 +80,10 @@ A request for `/items/%7bid%7d` that matches the static route `/items/%7Bid%7D` 
 
 When an `AfterHandler` stage replaces an answering route's reply, the log and metrics keep the answering route pattern. This also applies to a custom fallback and to a route whose parameter was rejected.
 
+For buffered HTTP/1 responses, the server counts the entire encoded body length once the response head
+is successfully prepared. A later write timeout or disconnect leaves this count unchanged, even if the
+client received only part of the body. HEAD responses contribute zero bytes.
+
 For HTTP/1 streams, the access log and metrics keep the route and count each completed body write,
 even if the client disconnects or the writer crashes. The count excludes chunk framing. For gzip it
 includes the compressed bytes and the gzip trailer when a stream finishes, including during a graceful drain.

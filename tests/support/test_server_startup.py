@@ -74,5 +74,34 @@ class GracefulShutdown(StartupFailure, unittest.TestCase):
         return "unused", directory, 12345, 20000
 
 
+class Files(unittest.TestCase):
+    verify = verifier("files")
+
+    def test_missing_root_cannot_publish_port(self):
+        for output, status in [("", 1), ("12345\n", 1), ("", 0)]:
+            with self.subTest(output=output, status=status), patch.object(subprocess, "Popen") as launch:
+                server = launch.return_value.__enter__.return_value
+                server.communicate.return_value = (output, "public cannot be opened")
+                server.returncode = status
+                if output or status == 0:
+                    with self.assertRaises(RuntimeError):
+                        self.verify.check_missing_root("unused", ".")
+                else:
+                    self.verify.check_missing_root("unused", ".")
+
+    def test_missing_root_timeout_reaps_child(self):
+        launch = subprocess.Popen
+        child = launch([sys.executable, "-c", "import time; time.sleep(60)"],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(stop, child)
+        with patch.object(subprocess, "Popen", return_value=child), patch.object(
+            child, "communicate", side_effect=subprocess.TimeoutExpired("unused", 30)
+        ):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.verify.check_missing_root("unused", ".")
+        self.assertIsNotNone(child.returncode)
+        self.assertTrue(child.stdout.closed and child.stderr.closed)
+
+
 if __name__ == "__main__":
     unittest.main()
