@@ -31,6 +31,12 @@ SCOPES = [
     ("GET", "/api/other", 404, b"api not found", ["api", "root"], None),
     ("POST", "/api/items/1", 405, b"api no method", ["api", "root"], "GET, HEAD"),
     ("GET", "/api/items/%FF", 400, b"api bad path", ["api", "root"], None),
+    # BeforeBody changes the metadata seen by the selected fallback, not its owner.
+    ("GET", "/api/other?rewrite", 404, b"api /tenants/acme/home not found", ["api", "root"], None),
+    ("POST", "/api/items/1?rewrite", 405, b"api /tenants/acme/home no method", ["api", "root"], "GET, HEAD"),
+    ("GET", "/api/items/%FF?rewrite", 400, b"api /tenants/acme/home bad path", ["api", "root"], None),
+    # Only the path between before_routing and BeforeBody belongs to the API.
+    ("POST", "/alias?rewrite", 405, b"api /tenants/acme/home no method", ["api", "root"], "GET, HEAD"),
     # A parameterized mount keeps OPTIONS * server-wide.
     ("OPTIONS", "*", 204, b"", ROOT, None),
     ("GET", "/tenants/acme/home", 200, b"ok", ROOT, None),

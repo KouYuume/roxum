@@ -733,7 +733,7 @@ dispatch_routed! = |router, model, head, request|
 							node.path_layers,
 							model,
 							{ ..head, tags: node.path_tags },
-							|ready| not_allowed!(router.fallbacks, node.endpoints, model, ready),
+							|ready| not_allowed!(fallback_for(router.fallbacks, request.path), node.endpoints, model, ready),
 						),
 					)
 				Some(endpoint) =>
@@ -744,7 +744,7 @@ dispatch_routed! = |router, model, head, request|
 									node.path_layers,
 									model,
 									{ ..head, tags: node.path_tags },
-									|ready| bad_path!(router.fallbacks, model, ready),
+									|ready| bad_path!(fallback_for(router.fallbacks, request.path), model, ready),
 								),
 								endpoint.route,
 							)
@@ -765,8 +765,8 @@ answer_with! = |fallback, reason, model, head|
 		Ok(reply) | Err(reply) => reply
 	}
 
-not_allowed! = |fallbacks, endpoints, model, head|
-	match fallback_for(fallbacks, head.path) {
+not_allowed! = |selected, endpoints, model, head|
+	match selected {
 		None => Reply.full(method_not_allowed(endpoints))
 		Some(fallback) => {
 			reply = answer_with!(fallback, Router.Unmatched.MethodNotAllowed(allowed_methods(endpoints)), model, head)
@@ -774,8 +774,8 @@ not_allowed! = |fallbacks, endpoints, model, head|
 		}
 	}
 
-bad_path! = |fallbacks, model, head|
-	match fallback_for(fallbacks, head.path) {
+bad_path! = |selected, model, head|
+	match selected {
 		None => Reply.full(empty_response(400, []))
 		Some(fallback) => answer_with!(fallback, Router.Unmatched.BadPath, model, head)
 	}
