@@ -41,8 +41,11 @@ The server-streaming workload samples server-process-tree RSS at the same payloa
 sizes as the input workloads. After the 4 MiB warmup, compiled-backend samples
 must stay within 8 MiB of the first sample. Interpreter RSS includes its compiler
 heap and is recorded for observation. All backends enforce the request budget
-and check the worker PID set before shutdown. Writer recovery allows up to five
-seconds for asynchronous release, retrying only an admission rejection (503).
+and check the worker PID set before shutdown. Writer recovery must observe HTTP 200 before the
+five-second deadline, retrying only an admission rejection (503). Input checkpoints
+have five seconds after interruptions and 20 seconds during long uploads. Each Echo
+probe gets at most five seconds or the remaining time, whichever is shorter.
+A result observed at or after the deadline fails the check.
 
 The TLS-proxy pressure workload uses 256 output messages within the 30-second
 write deadline. Memory checks use direct listeners. The allocator and HTTP/2
