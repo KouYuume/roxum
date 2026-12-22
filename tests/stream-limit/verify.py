@@ -7,6 +7,7 @@ are answered 503, however the connections spread over the workers. Once the
 streams end, new ones are served again.
 """
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import read_port, ready_workers, stop  # noqa: E402
 
+SHORT_BODY = b"x" * (128 * 1024)
 WARNING = "the worker process already writes its maximum number of streams"
 
 
@@ -56,6 +58,36 @@ def request(port, method, path, deadline=None):
         return read_to_close(client, deadline)
 
 
+def has_framing(head, expected):
+    fields = head.lower().split(b"\r\n")[1:]
+    return [field for field in fields if field.startswith((b"transfer-encoding:", b"content-length:"))] == [expected]
+
+
+def check_short(response):
+    # Both fixtures write 128 KiB of x. HTTP chunk boundaries need not
+    # coincide with the two writer calls.
+    head, separator, body = response.partition(b"\r\n\r\n")
+    if not (separator and head.startswith(b"HTTP/1.1 200 ") and has_framing(head, b"transfer-encoding: chunked")):
+        raise RuntimeError(f"unexpected /short response head: {head[:120]!r}")
+    offset = written = 0
+    while True:
+        end = body.find(b"\r\n", offset)
+        if end < 0 or not re.fullmatch(rb"[0-9a-fA-F]{1,8}", body[offset:end]):
+            raise RuntimeError(f"invalid or missing chunk size after {written} bytes")
+        size = int(body[offset:end], 16)
+        start = end + 2
+        offset = start + size + 2
+        if body[start + size:offset] != b"\r\n":
+            raise RuntimeError(f"incomplete /short chunk after {written} bytes")
+        if size == 0:
+            if written != len(SHORT_BODY) or offset != len(body):
+                raise RuntimeError(f"unexpected /short terminator after {written} bytes")
+            return
+        if body[start:start + size] != SHORT_BODY[written:written + size]:
+            raise RuntimeError(f"unexpected /short data after {written} bytes")
+        written += size
+
+
 def wait_for_slot(port, timeout, message, interval=0.01):
     deadline = time.monotonic() + timeout
     response = None
@@ -64,9 +96,14 @@ def wait_for_slot(port, timeout, message, interval=0.01):
             response = request(port, "GET", "/short", deadline)
             # The final read can complete after the socket became ready.
             left = remaining(deadline)
-            if response.startswith(b"HTTP/1.1 200 "):
-                return
-            time.sleep(min(interval, left))
+            if response.startswith(b"HTTP/1.1 503 "):
+                head, separator, body = response.partition(b"\r\n\r\n")
+                if not separator or body or not has_framing(head, b"content-length: 0"):
+                    raise RuntimeError(f"unexpected stream rejection: {response[:120]!r}")
+                time.sleep(min(interval, left))
+                continue
+            check_short(response)
+            return
     except TimeoutError as error:
         if response is not None:
             message += f": {response[:40]!r}"
@@ -166,8 +203,7 @@ def check_callback_error(executable):
                 # A successful writer immediately afterwards must acquire the
                 # only slot and emit its normal terminal chunk.
                 response = request(port, "GET", "/short")
-                assert response.startswith(b"HTTP/1.1 200 "), response[:100]
-                assert response.endswith(b"0\r\n\r\n"), response[-40:]
+                check_short(response)
                 assert ready_workers(server) == workers, "worker restart hid abort failure"
             assert stop(server) == 0
         finally:
@@ -192,6 +228,15 @@ def read_through_final_chunk(client):
         if not part:
             raise RuntimeError(f"connection closed before the final chunk after {len(data)} bytes")
         data.extend(part)
+    return bytes(data)
+
+
+def check_short_reuse(client):
+    check_short(read_through_final_chunk(client))
+    client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    head, _, body = read_to_close(client).partition(b"\r\n\r\n")
+    if not (head.startswith(b"HTTP/1.1 200 ") and has_framing(head, b"content-length: 2") and body == b"ok"):
+        raise RuntimeError(f"unexpected response after /short: {head[:80]!r}, {body[:40]!r}")
 
 
 def read_keep_alives(client):
@@ -229,10 +274,7 @@ def check_written_body_watch(executable):
             client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             client.sendall(b"GET /short HTTP/1.1\r\nHost: x\r\n\r\n")
             time.sleep(0.3)
-            read_through_final_chunk(client)
-            client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-            if not read_head(client).startswith(b"HTTP/1.1 200 "):
-                raise RuntimeError("the connection was not read again after its body waited")
+            check_short_reuse(client)
         if stop(server) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
     finally:
