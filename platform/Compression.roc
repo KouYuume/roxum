@@ -160,12 +160,17 @@ Compression := [].{
 		if ContentCoding.status_forbids_body(status) or has_header(headers, "content-encoding") {
 			Bool.False
 		} else {
-			media = match List.find_first(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-type")) {
-				Ok(header) => HeaderValue.inner(header.value).with_ascii_lowercased()
+			content_type = match List.find_first(headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("content-type")) {
+				Ok(header) => HeaderValue.inner(header.value)
 				Err(_) => ""
 			}
-			image = Str.starts_with(media, "image/") and !Str.starts_with(media, "image/svg+xml")
-			!(image or Str.starts_with(media, "application/grpc") or Str.starts_with(media, "text/event-stream"))
+			name = match Str.split_first(content_type, ";") {
+				Ok({ before, after: _ }) => before
+				Err(_) => content_type
+			}
+			media = Str.trim(name).with_ascii_lowercased()
+			image = Str.starts_with(media, "image/") and media != "image/svg+xml"
+			!(image or Str.starts_with(media, "application/grpc") or media == "text/event-stream")
 		}
 }
 
@@ -251,6 +256,10 @@ expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.(
 expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("Content-Type"), value: "ImAgE/PNG" }])
 expect Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/svg+xml" }], 1000, 32)
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "text/event-stream" }], 1000, 32)
+expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "Image/SVG+XML ; charset=utf-8" }])
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/svg+xml-extra" }])
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "Text/Event-Stream; charset=utf-8" }])
+expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "text/event-stream-x" }])
 expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc+proto" }], 1000, 32)
 expect Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/json" }], 1000, 32)
 

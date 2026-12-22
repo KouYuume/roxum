@@ -126,6 +126,8 @@ routes =
 		.route("/small", compressed(Handler.static(|{}| Reply.text("short"))))
 		.route("/image", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "image/png"))))
 		.route("/svg", compressed(Handler.static(|{}| Reply.text(json).replace_headers([header("content-type", "image/svg+xml")]))))
+		.route("/svg-extra", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "image/svg+xml-extra"))))
+		.route("/events-x", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "text/event-stream-x"))))
 		.route("/encoded", compressed(Handler.static(|{}| Reply.text(json).with_headers([header("content-encoding", "br"), strong_tag]))))
 		.route("/error", compressed(Handler.pure(|_context| Err(Reply.error(HttpError.bad_request(json))))))
 		.route(

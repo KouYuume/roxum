@@ -168,7 +168,7 @@ def check_negotiation(port, send, page_size):
               (expected, "accept-encoding", None, None, "kept",
                f"bytes */{page_size}" if expected == 416 else None, b""))
 
-    for path in ("/json", "/stream", "/file/page.html", "/pre/page.html"):
+    for path in ("/json", "/events-x", "/stream", "/file/page.html", "/pre/page.html"):
         for fields in ({"accept-encoding": "br, identity;q=0"}, {"accept-encoding": "*;q=0"},
                        {"accept-encoding": "gzip;q=0", "Accept-Encoding": "identity;q=0"}):
             status, headers, body = send(port, path, fields)
@@ -181,7 +181,7 @@ def check_negotiation(port, send, page_size):
         expected = (406, "accept-encoding", b"") if size > 32 else (200, None, b"x" * size)
         check(f"identity refusal at {size} bytes", (status, headers.get("vary"), body), expected)
 
-    for path in ("/small", "/image", "/plain"):
+    for path in ("/small", "/image", "/svg-extra", "/plain"):
         status, headers, _ = send(port, path, {"accept-encoding": "*;q=0"})
         check(f"{path} remains outside negotiation", (status, headers.get("vary")), (200, None))
 
@@ -404,7 +404,7 @@ def main(executable):
         status, plain_headers, plain = request(port, "/json")
         check("/json without Accept-Encoding", (status, plain_headers.get("content-encoding"), plain_headers.get("vary")),
               (200, None, "accept-encoding"))
-        for path in ("/json", "/large", "/svg"):
+        for path in ("/json", "/large", "/svg", "/events-x"):
             status, headers, body = request(port, path, GZIP)
             check(f"{path} compressed", (status, headers.get("content-encoding"), headers.get("vary")), (200, "gzip", "accept-encoding"))
             check(f"{path} decompresses", gzip.decompress(body), request(port, path)[2])
@@ -428,6 +428,9 @@ def main(executable):
             expected_encoding = "br" if path == "/encoded" else None
             check(label, (status, headers.get("content-encoding")), (200, expected_encoding))
         check("no Vary without the layer", request(port, "/plain", GZIP)[1].get("vary"), None)
+        status, headers, body = request(port, "/svg-extra", GZIP)
+        check("only SVG images participate in negotiation",
+              (status, headers.get("content-encoding"), headers.get("vary"), body), (200, None, None, plain))
         check("no Vary for an image", request(port, "/image", GZIP)[1].get("vary"), None)
 
         for accept in ("gzip;q=0", "br", "identity"):
