@@ -202,26 +202,6 @@ pub fn requestFromParsed(
     );
 }
 
-pub fn requestFromParsedStream(
-    bytes: []const u8,
-    request_line: RequestLine,
-    headers: []const Header,
-    stream_token: u64,
-    remote_address: RemoteAddress,
-    request_id: []const u8,
-    host: RequestHost,
-) RequestError!abi.HttpRequest {
-    return requestFromParsedBody(
-        bytes,
-        request_line,
-        headers,
-        .{ .stream = stream_token },
-        remote_address,
-        request_id,
-        host,
-    );
-}
-
 pub const BodySource = union(enum) {
     bytes: []const u8,
     stream: u64,
