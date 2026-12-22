@@ -1,7 +1,63 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+
+
+BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
+HEAD = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+END = b"0\r\n\r\n"
+BODY = b"x" * (128 * 1024)
+
+
+def chunk(data):
+    return b"%x\r\n" % len(data) + data + b"\r\n"
+
+
+FULL = HEAD + chunk(BODY[:65536]) + chunk(BODY[65536:]) + END
+
+
+def packets(data):
+    for start in range(0, len(data), 65536):
+        yield data[start:start + 65536]
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_only_complete_503_can_retry(self):
+        for response in (b"", b"HTTP/1.1 500 Error\r\n\r\n", b"HTTP/1.1 503 Busy\r\n",
+                         BUSY.replace(b"Length: 0", b"Length: 1"), HEAD + chunk(BODY), FULL + b"x",
+                         FULL.replace(b"200 OK", b"500 Error"),
+                         FULL.replace(b"Transfer-Encoding: chunked", b"Content-Length: 0"),
+                         HEAD + END, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"):
+            with self.subTest(prefix=response[:50]), patch("verify.request", side_effect=[response, FULL]) as request:
+                with self.assertRaises(RuntimeError):
+                    wait_for_slot(1234, 1, "late")
+                request.assert_called_once()
+
+    def test_reuse_requires_both_complete_responses(self):
+        ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        for first, following in ((HEAD + chunk(BODY[:65536]) + END, ok), (HEAD + END, ok),
+                                 (FULL, ok.replace(b"200 OK", b"500 Error")),
+                                 (FULL, ok.replace(b"Length: 2", b"Length: 3")),
+                                 (FULL, ok[:-1]), (FULL, ok[:-2] + b"no"), (FULL, ok)):
+            with self.subTest(first_size=len(first), following=following):
+                client = Mock()
+                client.recv.side_effect = [*packets(first[:-1]), first[-1:], following, b""]
+                if first == FULL and following == ok:
+                    check_short_reuse(client)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        check_short_reuse(client)
+                self.assertEqual(client.sendall.call_count, int(first == FULL))
+
+    def test_short_stream_content_and_length(self):
+        for data in (BODY[:-1], BODY, BODY + b"x", BODY[:-1] + b"y"):
+            with self.subTest(size=len(data), last=data[-1:]), patch("verify.request", return_value=HEAD + chunk(data) + END):
+                if data == BODY:
+                    wait_for_slot(1234, 1, "late")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        wait_for_slot(1234, 1, "late")
 
 
 class FinalChunkTests(unittest.TestCase):
@@ -52,15 +108,15 @@ class DeadlineTests(unittest.TestCase):
                         clock.return_value = 0.25
                         return client
 
-                    def receive(size):
-                        if clock.return_value == 0.5:
-                            clock.return_value = 0.75
-                            return b"HTTP/1.1 200 OK\r\n\r\n"
+                    def responses():
+                        for packet in packets(FULL):
+                            clock.return_value += 0.125
+                            yield packet
                         clock.return_value = elapsed
-                        return b""
+                        yield b""
 
                     client.sendall.side_effect = lambda data: setattr(clock, "return_value", 0.5)
-                    client.recv.side_effect = receive
+                    client.recv.side_effect = responses()
                     with patch("verify.socket.create_connection", connect):
                         if elapsed < limit:
                             wait_for_slot(1234, limit, "late response")
@@ -68,7 +124,7 @@ class DeadlineTests(unittest.TestCase):
                             with self.assertRaisesRegex(RuntimeError, "late response"):
                                 wait_for_slot(1234, limit, "late response")
                     self.assertEqual(client.settimeout.call_args_list,
-                                     [call(limit - 0.25), call(limit - 0.5), call(limit - 0.75)])
+                                     [call(limit - t) for t in (0.25, 0.5, 0.625, 0.75, 0.875)])
 
     def test_retry_uses_the_original_deadline(self):
         for elapsed in (0.999, 1.000, 1.001):
@@ -78,9 +134,9 @@ class DeadlineTests(unittest.TestCase):
                   patch("verify.socket.create_connection") as connect):
                 def responses():
                     clock.return_value = 0.25
-                    yield b"HTTP/1.1 503 Busy\r\n\r\n"
+                    yield BUSY
                     yield b""
-                    yield b"HTTP/1.1 200 OK\r\n\r\n"
+                    yield from packets(FULL)
                     clock.return_value = elapsed
                     yield b""
 
@@ -102,7 +158,7 @@ class DeadlineTests(unittest.TestCase):
               patch("verify.time.sleep") as sleep,
               patch("verify.socket.create_connection") as connect):
             client = connect.return_value.__enter__.return_value
-            client.recv.side_effect = [b"HTTP/1.1 503 Busy\r\n\r\n", b""]
+            client.recv.side_effect = [BUSY, b""]
             client.sendall.side_effect = lambda data: setattr(clock, "return_value", 0.995)
             sleep.side_effect = lambda seconds: setattr(clock, "return_value", 1)
             with self.assertRaisesRegex(RuntimeError, "no slot.*503 Busy"):
