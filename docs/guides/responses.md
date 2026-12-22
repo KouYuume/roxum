@@ -16,11 +16,18 @@ Reply.text("result").with_trailers([
 ])
 ```
 
-Use an HTTP/2 listener. Nonempty trailers on HTTP/1 fail with an encoding error
-and a 500 response; they are never silently discarded. On HTTP/2, invalid fields,
-HEAD requests, and statuses 204, 205, and 304 reset the stream before a successful
-response is sent. Trailers on `Reply.stream` or `Reply.file` fail the handler
-before the writer or file operation runs. An empty list keeps ordinary behavior.
+Use an HTTP/2 listener. The host checks trailers on the final buffered response
+after [compression negotiation](files.md#compressing-responses). If the client
+rejects all available encodings for an eligible response, `Compression.layer`
+replaces it with an empty 406 without trailers. This also applies to HEAD requests.
+
+When the final response has nonempty trailers, HTTP/1 reports an encoding error
+and returns 500. On HTTP/2, invalid fields, HEAD requests, and statuses 204, 205,
+and 304 reset the stream before a successful response is sent. An empty list
+keeps ordinary behavior.
+
+Trailers on `Reply.stream` or `Reply.file` fail the handler before the writer or
+file operation runs.
 
 Names are normalized to lowercase. Final fields have a separate 64-field and
 16 KiB budget, counting name bytes, value bytes, and 32 bytes per field. The host
