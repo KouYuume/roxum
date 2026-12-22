@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'tests/support'))
 from roxum_process import stop
 sys.path.insert(0, str(ROOT / "tests/grpc-unary"))
 from transport import listener, scheme
+import pressure
 
 
 def verify_decoder_exhaustion(channel):
@@ -131,11 +132,18 @@ def verify_duplex(channel):
         raise AssertionError('duplex accepted invalid protobuf')
 
 
+def wait_for_observation(observed, before):
+    deadline = time.monotonic() + 5
+    while (left := deadline - time.monotonic()) > 0:
+        if observed(timeout=min(3, left)) != before and time.monotonic() < deadline:
+            return
+    raise AssertionError('duplex input stalled behind output')
+
+
 def verify_duplex_pressure(channel, transport):
-    from pressure import Peer
     stub = services.UpdatesStub(channel)
-    def observed():
-        return stub.Echo(messages.Request(mode='observed'), timeout=3).sequence
+    def observed(timeout=3):
+        return stub.Echo(messages.Request(mode='observed'), timeout=timeout).sequence
 
     # A direct peer controls the production listener's stream window.
     for scenario in ('deny', 'reset', 'exhaust', 'exhaust-reset'):
@@ -143,7 +151,7 @@ def verify_duplex_pressure(channel, transport):
         cancel = scenario.endswith('reset')
         before = observed()
         with transport.connect() as sock:
-            peer = Peer(sock)
+            peer = pressure.Peer(sock)
             peer.h2.send_headers(1, [(':method', 'POST'), (':scheme', scheme(sock)), (':authority', 'localhost'),
                 (':path', '/heap/chat' if exhaust else '/streaming.Exchange/Chat'), ('content-type', 'application/grpc'), ('te', 'trailers')])
             def frame(mode, count=7):
@@ -156,7 +164,9 @@ def verify_duplex_pressure(channel, transport):
             data = bytearray()
             while len(data) < 8192:
                 for event in peer.receive():
-                    if isinstance(event, DataReceived):
+                    if isinstance(event, ResponseReceived):
+                        pressure.check_initial_fields(event.headers)
+                    elif isinstance(event, DataReceived):
                         data.extend(event.data)
             assert len(data) == 8192
             if exhaust:
@@ -164,9 +174,7 @@ def verify_duplex_pressure(channel, transport):
                 send(frame('observe') + frame('expand', 8 * 1024 * 1024), end_stream=True)
             else:
                 send(frame('observe' if cancel else 'deny'), end_stream=not cancel)
-            deadline = time.monotonic() + 5
-            while observed() == before:
-                assert time.monotonic() < deadline, 'duplex input stalled behind output'
+            wait_for_observation(observed, before)
             if cancel:
                 if exhaust:
                     # Drain beyond the first accepted 16 KiB chunk, then cancel
@@ -193,7 +201,7 @@ def verify_duplex_pressure(channel, transport):
                     if isinstance(event, DataReceived):
                         data.extend(event.data)
                     elif isinstance(event, TrailersReceived):
-                        statuses.append(dict(event.headers))
+                        statuses.append(pressure.terminal_fields(event.headers))
                     elif isinstance(event, StreamEnded):
                         ended = True
             expected = messages.Update(sequence=7, text='x' * 65536).SerializeToString()
@@ -357,11 +365,13 @@ def verify(executable, unix, transport_mode, backend):
                             assert wire
                             for event in client.receive_data(wire):
                                 assert not isinstance(event, StreamReset), event
-                                if isinstance(event, DataReceived):
+                                if isinstance(event, ResponseReceived):
+                                    pressure.check_initial_fields(event.headers)
+                                elif isinstance(event, DataReceived):
                                     output += event.data
                                     client.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
                                 elif isinstance(event, TrailersReceived):
-                                    terminal.append(dict(event.headers))
+                                    terminal.append(pressure.terminal_fields(event.headers))
                                 elif isinstance(event, StreamEnded):
                                     ended = True
                             if not first_seen and len(output) >= 5 and len(output) >= 5 + int.from_bytes(output[1:5], 'big'):
@@ -401,7 +411,6 @@ if __name__ == '__main__':
     executable = str(pathlib.Path(sys.argv[1]).resolve())
     acceptance = str(pathlib.Path(sys.argv[2]).resolve())
     backend = sys.argv[3]
-    import pressure
     for unix, mode in ((False, 'cleartext'), (True, 'cleartext'), (False, 'proxy'), (True, 'proxy'), (False, 'tls')):
         verify(executable, unix, mode, backend)
         pressure.verify(acceptance, unix, mode, backend)

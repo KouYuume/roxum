@@ -244,7 +244,7 @@ def drain(process, connect, forced):
                         reply.extend(event.data)
                     if isinstance(event, TrailersReceived):
                         assert reply == expected, reply
-                        statuses.append(dict(event.headers).get('grpc-status'))
+                        statuses.extend(v for k, v in event.headers if k == 'grpc-status')
                     if isinstance(event, StreamEnded):
                         ended = True
             assert goaway and ended == (not forced)

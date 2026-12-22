@@ -179,8 +179,6 @@ pub const PendingOutput = struct {
     deadline: net.Deadline,
 };
 
-pub const continue_response = request_reader.continue_response;
-
 pub const BodyPrefetch = enum {
     /// The loop did not wait for the body: the request has none, the head
     /// is rejected, which the Roc thread answers without reading the body,

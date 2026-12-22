@@ -89,18 +89,8 @@ GrpcWire := [].{
 		if code == GrpcStatus.Code.Ok {
 			return Err(InvalidStatus)
 		}
-		trailers = trailer_fields(trailing, response_limits(limits.metadata))?
-		encoded = GrpcStatus.encode_message(message, limits.status_bytes)?
-		status = HeaderValue.from_str(GrpcStatus.number(code).to_str()).map_err(|_| InvalidMetadata)?
-		detail = HeaderValue.from_str(encoded).map_err(|_| InvalidMetadata)?
-		Ok(
-			Reply.bytes([], "application/grpc+proto").with_trailers(
-				trailers.concat([
-					ResponseHeader.{ name: HeaderName.("grpc-status"), value: status },
-					ResponseHeader.{ name: HeaderName.("grpc-message"), value: detail },
-				]),
-			),
-		)
+		fields = GrpcWire.terminal_fields(code, message, trailing, limits)?
+		Ok(Reply.bytes([], "application/grpc+proto").with_trailers(fields))
 	}
 }
 

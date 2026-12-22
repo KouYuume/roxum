@@ -25,7 +25,6 @@ pub const sendIovecsAvailable = backend.sendIovecsAvailable;
 pub const sendAvailable = backend.sendAvailable;
 
 pub const IpAddress = backend.IpAddress;
-pub const listenAddress = backend.listenAddress;
 
 pub const Endpoint = backend.Endpoint;
 pub const UnixPath = backend.UnixPath;

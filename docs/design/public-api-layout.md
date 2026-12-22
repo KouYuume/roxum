@@ -2,7 +2,7 @@
 
 The platform header in `platform/main.roc` declares the modules available to applications. Public routing and response APIs use dedicated modules such as `Router`, `Handler`, `RouteContext`, and `Reply`. Host-facing HTTP representation types live under `Http`.
 
-An application supplies `program = { init!, routes }`. `init!` returns the application model and `Server.ListenOptions`; `Router.build` closes the router's route-tag and middleware-provided types. A handler returns `Try(Reply, Reply)`, allowing middleware to distinguish successful replies from failure replies.
+An application supplies `program = { init!, routes }`. `init!` returns the application model and `Server.ListenOptions`; `Router.build` closes the router's route-tag and middleware-provided types. Handlers can return `Try(Reply, Reply)` to propagate an early reply with `?`. The pipeline unwraps both variants before calling `AfterHandler`. Middleware can inspect the reply, including its status, but cannot recover the original `Ok` or `Err` tag.
 
 Do not expose a host implementation type merely because glue needs it. In particular, socket pointers and internal body-reader tokens are not application APIs. Public modules should explain input contracts, errors, and lifetime restrictions rather than the implementation history.
 

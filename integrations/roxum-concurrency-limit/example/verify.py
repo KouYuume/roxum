@@ -8,6 +8,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
@@ -31,18 +32,6 @@ def expect(port, path, wanted):
     actual = status(port, path)
     if actual != wanted:
         raise RuntimeError(f"{path}: {actual}, expected {wanted}")
-
-
-def expect_soon(port, path, wanted):
-    """For a key given back after the client's end of it: not at once, but soon."""
-    deadline = time.monotonic() + 5
-    while True:
-        actual = status(port, path)
-        if actual == wanted:
-            return
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"{path}: still {actual}, expected {wanted}")
-        time.sleep(0.02)
 
 
 def held(resources, port, *paths):
@@ -83,17 +72,30 @@ def statuses(started):
 
 
 def main(executable):
-    server = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
-    try:
-        port = read_port(server)
-        with contextlib.ExitStack() as resources:
-            check_limit(resources, port)
-            check_keys(resources, port)
-            check_full(resources, port)
-            check_ends(port)
-            check_held_count(port)
-    finally:
-        stop(server)
+    with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
+        [executable], stdout=subprocess.PIPE, stderr=diagnostics, text=True, start_new_session=True
+    ) as server:
+        try:
+            port = read_port(server)
+            with contextlib.ExitStack() as resources:
+                check_limit(resources, port)
+                check_keys(resources, port)
+                check_full(resources, port)
+                check_ends(port)
+                check_held_count(port)
+        finally:
+            status = stop(server)
+        diagnostics.seek(0)
+        check_ninth_key(diagnostics.read().decode(errors="replace"))
+        if status != 0:
+            raise RuntimeError(f"server exited with status {status}")
+
+
+def check_ninth_key(log):
+    # The ninth acquisition deliberately crashes. An unrelated crash also returns 500.
+    crashes = [line for line in log.splitlines() if "GET /nine " in line]
+    if len(crashes) != 1 or "Concurrency: a request holds at most 8 keys" not in crashes[0]:
+        raise RuntimeError(f"missing ninth-key limit diagnostic: {crashes!r}")
 
 
 def check_limit(resources, port):
@@ -153,10 +155,11 @@ def check_ends(port):
             raise RuntimeError("/endless did not start")
         expect(port, "/endless", 503)
 
-    wait_for_endless(port, request)
+    wait_for_recovery(port, "/endless")
 
 
-def wait_for_endless(port, request):
+def wait_for_recovery(port, path):
+    request = f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode()
     deadline = time.monotonic() + 5
     while True:
         with socket.create_connection(("127.0.0.1", port), timeout=remaining(deadline)) as client:
@@ -166,7 +169,7 @@ def wait_for_endless(port, request):
         if code == 200:
             return
         if code != 503:
-            raise RuntimeError(f"unexpected /endless recovery status: {code}")
+            raise RuntimeError(f"unexpected {path} recovery status: {code}")
         time.sleep(min(0.02, remaining(deadline)))
 
 
@@ -175,7 +178,7 @@ def check_held_count(port):
     expect(port, "/eight", 200)
     expect(port, "/eight", 200)
     expect(port, "/nine", 500)
-    expect_soon(port, "/eight", 200)
+    wait_for_recovery(port, "/eight")
 
 
 if __name__ == "__main__":

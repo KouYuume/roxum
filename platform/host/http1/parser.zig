@@ -14,7 +14,6 @@ pub const Header = types.Header;
 pub const FeedResultTag = types.FeedResultTag;
 pub const FeedResult = types.FeedResult;
 pub const ParseError = types.ParseError;
-pub const HeadCompletion = types.HeadCompletion;
 pub const BodyFraming = framing.BodyFraming;
 
 const State = enum {

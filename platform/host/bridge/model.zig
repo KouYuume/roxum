@@ -5,9 +5,6 @@ const abi = @import("../roc_platform_abi.zig");
 const request_id = @import("../request_id.zig");
 const access_log = @import("../access_log.zig");
 
-pub const RocBox = abi.RocBox;
-pub const RocHost = abi.RocHost;
-pub const InitResult = abi.Init_for_hostResult;
 pub const InitResultTag = abi.Init_for_hostResultTag;
 pub const allocateBox = abi.allocateBox;
 pub const decrefBox = abi.decrefBox;

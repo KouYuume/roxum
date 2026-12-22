@@ -7,9 +7,10 @@ from unittest.mock import Mock, patch
 from h2.events import ResponseReceived, StreamEnded
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / path) for path in ('tests/support', 'tests/grpc-unary', 'zig-out/grpc-streaming')]
+sys.path[:0] = [str(ROOT / path) for path in ('tests/grpc-streaming', 'tests/support', 'tests/grpc-unary', 'zig-out/grpc-streaming')]
 import input_lifecycle
 import pressure
+import verify
 
 
 class Clock:
@@ -23,6 +24,53 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_duplex_observation_includes_last_echo(self):
+        for elapsed in (4.999, 5, 5.001):
+            with self.subTest(elapsed=elapsed), patch.object(verify, 'time', Clock()) as clock:
+                def observe(timeout):
+                    if clock.now < 4:
+                        clock.sleep(2)
+                        return 0
+                    self.assertEqual(timeout, 1)
+                    clock.now = elapsed
+                    return 1
+
+                if elapsed < 5:
+                    verify.wait_for_observation(observe, 0)
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'duplex input'):
+                        verify.wait_for_observation(observe, 0)
+
+    def test_echo_requires_http_success_and_one_status(self):
+        from h2.events import DataReceived, TrailersReceived
+        payload = pressure.messages.Update(sequence=42).SerializeToString()
+        data = bytes([0]) + len(payload).to_bytes(4, 'big') + payload
+        for code, values in [('200', ['0']), ('500', ['0']), ('200', []),
+                             ('200', ['13', '0']), ('200', ['0', '13']), ('200', ['0', '0'])]:
+            with self.subTest(code=code, values=values):
+                peer = pressure.Peer(Mock())
+                peer.receive = Mock(return_value=[
+                    ResponseReceived(stream_id=1, headers=[(':status', code)]),
+                    DataReceived(stream_id=1, data=data, flow_controlled_length=len(data)),
+                    TrailersReceived(stream_id=1, headers=[('grpc-status', v) for v in values]),
+                    StreamEnded(stream_id=1),
+                ])
+                if code == '200' and values == ['0']:
+                    peer.echo()
+                else:
+                    with self.assertRaises(AssertionError):
+                        peer.echo()
+
+    def test_watch_rejects_status_before_stream_data(self):
+        sock = Mock()
+        sock.gettimeout.return_value = 10
+        peer = pressure.Peer(sock)
+        peer.receive = Mock(return_value=[
+            ResponseReceived(stream_id=1, headers=[(':status', '200'), ('grpc-status', '0')])
+        ])
+        with self.assertRaises(AssertionError):
+            peer.watch(1)
+
     def test_watch_deadline(self):
         for elapsed in (4.999, 5, 5.001):
             with self.subTest(elapsed=elapsed), patch.object(pressure, 'time', Clock()) as clock:

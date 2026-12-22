@@ -6,8 +6,9 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.layer` now matches `image/svg+xml` and `text/event-stream` exactly, ignoring case and parameters. It skips `image/svg+xml-extra` and negotiates `text/event-stream-x`, which can now receive gzip or a 406 response.
 - For `MethodNotAllowed` and `BadPath`, the router now selects the fallback using the path after `before_routing`, just as for `NotFound`. A later `BeforeBody` rewrite updates the path the fallback sees without switching to another router's fallback.
-- The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. Applications should use `Compression.layer`. The compression policy is unchanged.
+- The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. Applications should use `Compression.layer`.
 - HTTP/1 access logs and metrics now report `timeout` when a buffered or streamed response exceeds its write deadline. Requests previously counted as `client_closed` can move to `timeout` with the same status, including 200.
 - HTTP/2 access logs and metrics now count zero body bytes for finite responses rejected before submission. The recorded status and `encode_failed` outcome stay the same.
 - When routing fails, nested fallbacks with matching prefixes of equal depth now prefer a static segment over a parameter at the first position where they differ. For example, `/users/me` takes precedence over `/users/{id}` for `NotFound`, `MethodNotAllowed` and `BadPath` in either registration order. Longer matching prefixes still win.
