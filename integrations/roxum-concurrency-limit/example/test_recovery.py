@@ -1,15 +1,41 @@
+from itertools import product
 import unittest
 from unittest.mock import patch
 
 from verify import check_ninth_key, wait_for_recovery
 
 
+BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
+OK = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\neight"
+
+
 class RecoveryTests(unittest.TestCase):
+    def test_finite_recovery_requires_the_complete_reply(self):
+        for data in (OK[:-1], OK + b"x", OK[:-5] + b"wrong", OK.replace(b": 5", b": 4"),
+                     BUSY[:-1], BUSY + b"x"):
+            with self.subTest(data=data), patch("verify.socket.create_connection") as connect:
+                connect.return_value.__enter__.return_value.recv.side_effect = [data, b"", OK, b""]
+                with self.assertRaises(RuntimeError):
+                    wait_for_recovery(1234, "/eight")
+                connect.assert_called_once()
+
+    def test_finite_probe_size_limit(self):
+        for size in (8191, 8192, 8193):
+            with self.subTest(size=size), patch("verify.socket.create_connection") as connect:
+                extra = b"X: " + b"x" * (size - len(OK) - 5) + b"\r\n"
+                data = OK.replace(b"Content-Length:", extra + b"Content-Length:")
+                connect.return_value.__enter__.return_value.recv.side_effect = [data[:8192], data[8192:], b""]
+                if size <= 8192:
+                    wait_for_recovery(1234, "/eight")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "oversized"):
+                        wait_for_recovery(1234, "/eight")
+
     def test_only_wait_for_admission_rejection(self):
         for status in (404, 500):
             with patch("verify.socket.create_connection") as connect:
                 connect.return_value.__enter__.return_value.recv.side_effect = [
-                    f"HTTP/1.1 {status} Error\r\n".encode(), b"HTTP/1.1 200 OK\r\n"]
+                    f"HTTP/1.1 {status} Error\r\nContent-Length: 0\r\n\r\n".encode(), b"", OK, b""]
                 with self.assertRaises(RuntimeError):
                     wait_for_recovery(1234, "/eight")
                 connect.assert_called_once()
@@ -22,17 +48,26 @@ class RecoveryTests(unittest.TestCase):
                 check_ninth_key(line)
 
     def test_reconnect_shares_the_original_deadline(self):
-        for arrival in (4.999, 5, 5.001):
-            with (self.subTest(arrival=arrival),
+        for path, arrival in product(("/eight", "/endless"), (4.999, 5, 5.001)):
+            with (self.subTest(path=path, arrival=arrival),
                   patch("verify.time.monotonic", return_value=0) as clock,
                   patch("verify.time.sleep") as sleep,
                   patch("verify.socket.create_connection") as connect):
                 def responses():
                     clock.return_value = 4
-                    yield b"HTTP/1.1 503 Busy\r\n"
-                    yield b"HTTP/1.1 20"
+                    if path == "/eight":
+                        yield BUSY
+                        yield b""
+                        yield OK[:-1]
+                    else:
+                        yield b"HTTP/1.1 503 Busy\r\n"
+                        yield b"HTTP/1.1 20"
                     clock.return_value = arrival
-                    yield b"0 OK\r\n"
+                    if path == "/eight":
+                        yield OK[-1:]
+                        yield b""
+                    else:
+                        yield b"0 OK\r\n"
 
                 def advance(delay):
                     clock.return_value += delay
@@ -40,10 +75,10 @@ class RecoveryTests(unittest.TestCase):
                 sleep.side_effect = advance
                 connect.return_value.__enter__.return_value.recv.side_effect = responses()
                 if arrival < 5:
-                    wait_for_recovery(1234, "/eight")
+                    wait_for_recovery(1234, path)
                 else:
                     with self.assertRaises(TimeoutError):
-                        wait_for_recovery(1234, "/eight")
+                        wait_for_recovery(1234, path)
                 self.assertEqual(connect.call_count, 2)
                 self.assertAlmostEqual(connect.call_args.kwargs["timeout"], 0.98)
 

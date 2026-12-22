@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 
-from h2.events import ResponseReceived, StreamEnded
+from h2.events import DataReceived, ResponseReceived, StreamEnded, TrailersReceived
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ('tests/grpc-streaming', 'tests/support', 'tests/grpc-unary', 'zig-out/grpc-streaming')]
@@ -42,7 +42,6 @@ class RecoveryTests(unittest.TestCase):
                         verify.wait_for_observation(observe, 0)
 
     def test_echo_requires_http_success_and_one_status(self):
-        from h2.events import DataReceived, TrailersReceived
         payload = pressure.messages.Update(sequence=42).SerializeToString()
         data = bytes([0]) + len(payload).to_bytes(4, 'big') + payload
         for code, values in [('200', ['0']), ('500', ['0']), ('200', []),
@@ -60,6 +59,22 @@ class RecoveryTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         peer.echo()
+
+    def test_drain_checks_headers_before_first_ack(self):
+        ack = input_lifecycle.envelope(pressure.messages.Update(sequence=1, text='ack'))
+        for headers in [[(':status', '200')], [(':status', '500')],
+                        [(':status', '200'), ('grpc-status', '13')]]:
+            with self.subTest(headers=headers):
+                client = Mock()
+                client.receive_data.return_value = [
+                    ResponseReceived(stream_id=1, headers=headers),
+                    DataReceived(stream_id=1, data=ack, flow_controlled_length=len(ack)),
+                ]
+                if headers == [(':status', '200')]:
+                    input_lifecycle.expect_ack(Mock(), client)
+                else:
+                    with self.assertRaises(AssertionError):
+                        input_lifecycle.expect_ack(Mock(), client)
 
     def test_watch_rejects_status_before_stream_data(self):
         sock = Mock()

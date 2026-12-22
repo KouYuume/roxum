@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'tests/support'))
 from roxum_process import stop
 sys.path.insert(0, str(ROOT / "tests/grpc-unary"))
 from transport import listener, scheme
+import input_lifecycle
 import pressure
 
 
@@ -165,7 +166,7 @@ def verify_duplex_pressure(channel, transport):
             while len(data) < 8192:
                 for event in peer.receive():
                     if isinstance(event, ResponseReceived):
-                        pressure.check_initial_fields(event.headers)
+                        input_lifecycle.check_initial_fields(event.headers)
                     elif isinstance(event, DataReceived):
                         data.extend(event.data)
             assert len(data) == 8192
@@ -366,7 +367,7 @@ def verify(executable, unix, transport_mode, backend):
                             for event in client.receive_data(wire):
                                 assert not isinstance(event, StreamReset), event
                                 if isinstance(event, ResponseReceived):
-                                    pressure.check_initial_fields(event.headers)
+                                    input_lifecycle.check_initial_fields(event.headers)
                                 elif isinstance(event, DataReceived):
                                     output += event.data
                                     client.acknowledge_received_data(event.flow_controlled_length, event.stream_id)

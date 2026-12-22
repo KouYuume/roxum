@@ -158,6 +158,29 @@ def check_ends(port):
     wait_for_recovery(port, "/endless")
 
 
+def read_eight(client, deadline):
+    # This finite reply must finish within the recovery budget. The probe
+    # requests Connection: close so EOF also delimits the last body byte.
+    data = bytearray()
+    while True:
+        client.settimeout(remaining(deadline))
+        part = client.recv(8192)
+        remaining(deadline)
+        if not part:
+            break
+        data.extend(part)
+        if len(data) > 8192:
+            raise RuntimeError("oversized /eight response")
+    head, separator, body = data.partition(b"\r\n\r\n")
+    fields = head.lower().split(b"\r\n")[1:]
+    framing = [f for f in fields if f.startswith((b"content-length:", b"transfer-encoding:"))]
+    if separator and head.startswith(b"HTTP/1.1 200 ") and framing == [b"content-length: 5"] and body == b"eight":
+        return 200
+    if separator and head.startswith(b"HTTP/1.1 503 ") and framing == [b"content-length: 0"] and not body:
+        return 503
+    raise RuntimeError(f"unexpected /eight response: {data[:160]!r}")
+
+
 def wait_for_recovery(port, path):
     request = f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode()
     deadline = time.monotonic() + 5
@@ -165,7 +188,7 @@ def wait_for_recovery(port, path):
         with socket.create_connection(("127.0.0.1", port), timeout=remaining(deadline)) as client:
             client.settimeout(remaining(deadline))
             client.sendall(request)
-            code = read_status(client, deadline)
+            code = read_eight(client, deadline) if path == "/eight" else read_status(client, deadline)
         if code == 200:
             return
         if code != 503:

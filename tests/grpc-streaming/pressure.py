@@ -15,11 +15,6 @@ from transport import listener, scheme
 import streaming_pb2 as messages
 
 
-def check_initial_fields(headers):
-    assert [v for k, v in headers if k == ':status'] == ['200'], headers
-    assert not any(k == 'grpc-status' for k, _ in headers), headers
-
-
 def terminal_fields(headers):
     statuses = [v for k, v in headers if k == 'grpc-status']
     assert len(statuses) == 1, ('expected one grpc-status', headers)
@@ -71,7 +66,7 @@ class Peer:
                         if isinstance(event, ResponseReceived) and event.stream_id == stream:
                             status = dict(event.headers)[':status']
                             if status == '200':
-                                check_initial_fields(event.headers)
+                                input_lifecycle.check_initial_fields(event.headers)
                     assert status in (None, '200', '503'), ('unexpected Watch status', status)
                     if status == '200':
                         assert time.monotonic() < deadline, 'writer quota was not released in time'
@@ -113,7 +108,7 @@ class Peer:
             for event in events:
                 if isinstance(event, ResponseReceived) and event.stream_id == stream:
                     heads.append(event.headers)
-                    check_initial_fields(event.headers)
+                    input_lifecycle.check_initial_fields(event.headers)
                 if isinstance(event, DataReceived):
                     assert event.stream_id == stream, 'stalled stream advanced without credit'
                     data.extend(event.data)
