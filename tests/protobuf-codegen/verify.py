@@ -12,7 +12,7 @@ import scalar_pb2 as reference
 import catalog_pb2 as catalog
 import composition_pb2 as composition
 from roxum_process import read_port, stop
-from scalar_cases import verify_scalars
+from scalar_cases import varint, verify_scalars
 from optional_cases import verify_optional
 from identity_cases import verify_identities
 from composition_cases import verify_composition
@@ -24,15 +24,6 @@ from recursive_cases import verify_recursive
 from scalar_list_cases import verify_scalar_lists
 from unsigned_cases import verify_unsigned
 from message_list_cases import verify_message_lists
-
-
-def varint(number):
-    data = bytearray()
-    while number > 127:
-        data.append((number & 127) | 128)
-        number >>= 7
-    data.append(number)
-    return bytes(data)
 
 
 def payload(data):

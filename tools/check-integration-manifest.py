@@ -6,18 +6,18 @@ import re
 import sys
 from pathlib import Path
 
-from integration_manifest import package_files, unpacked_size_limit
+from integration_manifest import VERSION_CORE, VERSION_NUMBER, package_files, unpacked_size_limit
 
 
 PLATFORM_DEPENDENCY = re.compile(r'\bpf\s*:\s*platform\s*"([^"]+)"')
 
 
-VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
-CARET = re.compile(r"^\^(\d+)\.(\d+)$")
+VERSION = re.compile(rf"^{VERSION_CORE}(?:-[0-9A-Za-z.-]+)?$")
+CARET = re.compile(rf"^\^({VERSION_NUMBER})\.({VERSION_NUMBER})$")
 
 
 def parse_version(text, label):
-    match = VERSION.match(text) if isinstance(text, str) else None
+    match = VERSION.fullmatch(text) if isinstance(text, str) else None
     if not match:
         fail(f"invalid version for {label}: {text!r}")
     return tuple(int(part) for part in match.groups()[:3])
@@ -27,7 +27,7 @@ def caret_bounds(text, label):
     """A Cargo caret range of a major and minor version (docs/design/versioning.md):
     `^0.1` is 0.1.0 up to, not including, 0.2.0; `^1.2` is 1.2.0 up to 2.0.0.
     A pre-release such as 0.1.0-dev is within the range of its version."""
-    match = CARET.match(text) if isinstance(text, str) else None
+    match = CARET.fullmatch(text) if isinstance(text, str) else None
     if not match:
         fail(f"invalid platform_versions for {label}: {text!r} (expected ^MAJOR.MINOR)")
     major, minor = int(match.group(1)), int(match.group(2))

@@ -20,6 +20,7 @@ from h2.events import DataReceived, TrailersReceived, ResponseReceived, StreamEn
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
 from roxum_process import read_port, stop, STOP_TIMEOUT_SECONDS
 from startup import read_address
+from permit import recovered
 from incremental import verify_incremental
 from half_close import verify_half_close
 from duplex import verify_duplex, verify_http1
@@ -157,9 +158,8 @@ def verify(executable, unix, debug=False):
                         request(stream, '/permit')
                         receive([stream], deadline=deadline)
                         assert time.monotonic() < deadline, 'reset did not release permit'
-                        if headers[stream][':status'] == '200':
+                        if recovered(headers[stream][':status'], bodies[stream], deadline):
                             break
-                        assert headers[stream][':status'] == '429'
                     sock.settimeout(10)
                     try:
                         assert borrowed.recv(1) == b'', 'reset did not close borrowed TCP'
@@ -589,11 +589,12 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                                 # 10s input/server deadlines: only Roc can expire it.
                                 receive(lambda: pending in reset)
                                 assert pending not in headers
+                            deadline = time.monotonic() + 3
                             for _ in range(30):
                                 sid += 2
                                 request(sid, '/permit')
-                                receive(lambda: sid in ended)
-                                if headers[sid][':status'] == '200':
+                                receive(lambda: sid in ended, deadline)
+                                if recovered(headers[sid][':status'], bodies[sid], deadline):
                                     break
                                 time.sleep(.002)
                             else:
@@ -680,9 +681,8 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                         request(stream, '/permit')
                         receive(lambda: stream in ended, deadline)
                         assert time.monotonic() < deadline, 'expired handler leaked its permit'
-                        if headers[stream][':status'] == '200':
+                        if recovered(headers[stream][':status'], bodies[stream], deadline):
                             break
-                        assert headers[stream][':status'] == '429'
                         time.sleep(min(.01, max(0, deadline - time.monotonic())))
                         stream += 2
 
@@ -971,12 +971,13 @@ def verify_stream_output(executable, unix):
                     assert bodies[77] == b'firstend'
                     assert terminal_fields[77] == {'x-result': 'normal'}
                     released = False
+                    deadline = time.monotonic() + 5
                     for sid in range(83, 123, 2):
                         request(sid, '/permit')
                         grant(sid, 64)
                         flush()
-                        until(lambda: sid in ended)
-                        if headers[sid][':status'] == '200':
+                        until(lambda: sid in ended, deadline)
+                        if recovered(headers[sid][':status'], bodies[sid], deadline):
                             released = True
                             break
                     assert released, 'normal completion retained its permit'
@@ -987,12 +988,13 @@ def verify_stream_output(executable, unix):
                     reset_stream(125)
                     flush()
                     released = False
+                    deadline = time.monotonic() + 5
                     for sid in range(127, 167, 2):
                         request(sid, '/permit')
                         grant(sid, 64)
                         flush()
-                        until(lambda: sid in ended)
-                        if headers[sid][':status'] == '200':
+                        until(lambda: sid in ended, deadline)
+                        if recovered(headers[sid][':status'], bodies[sid], deadline):
                             released = True
                             break
                     assert released, 'cancelled completion retained its permit'

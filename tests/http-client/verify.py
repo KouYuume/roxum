@@ -36,6 +36,7 @@ class Upstream:
         upstream = self
         self.lock = threading.Lock()
         self.accepts = 0
+        self.early_closes = 0
         self.active = 0
         self.max_active = 0
         self.release_holders = threading.Event()
@@ -52,6 +53,17 @@ class Upstream:
 
             def log_message(self, *args):
                 pass
+
+            def parse_request(self):
+                # Close on the request line, while later writes may still be pending.
+                if (self.raw_requestline.startswith(b"GET /flaky-early ")
+                        and self.flaky_served.get("flaky-early")):
+                    with upstream.lock:
+                        upstream.early_closes += 1
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return False
+                return super().parse_request()
 
             def do_GET(self):
                 upstream.respond(self)
@@ -616,7 +628,13 @@ def main(executable, certificates, contract_alloc):
                 check("flaky post again", get(port, "/post/plain/flaky-post"), "HttpClientClosed")
                 check("flaky no retry first", get(port, "/get-no-retry/plain/flaky-no-retry"), "200 flaky")
                 check("flaky no retry again", get(port, "/get-no-retry/plain/flaky-no-retry"), "HttpClientClosed")
-                requests += 6
+                # The extra header is a separate write before the final CRLF.
+                for _ in range(4):
+                    check("early close during GET", get(port, "/secret/plain/flaky-early"), "200 flaky")
+                # Only the first call starts without a previous flaky-early response.
+                with plain.lock:
+                    check("request-line disconnects on reuse", plain.early_closes, 3)
+                requests += 10
                 posts = [seen for seen in plain.seen if seen[0] == "POST" and seen[1] == "flaky-post"]
                 check("the second POST was not sent again", len(posts), 2)
 

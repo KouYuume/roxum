@@ -206,6 +206,17 @@ def main():
         lambda data: data["integrations"][0].update(compatibility_sha256="0" * 64),
         "compatibility lock is stale",
     )
+    for version in ("00.5.0", "0.05.0", "0.5.00", "０.５.０", "0.5.0\n"):
+        expect_failure(
+            f"noncanonical version {version}",
+            lambda data: data["integrations"][0].update(version=version),
+            "invalid version",
+        )
+    expect_failure(
+        "trailing newline in a caret range",
+        lambda data: data["integrations"][0].update(platform_versions="^0.5\n"),
+        "invalid platform_versions",
+    )
     # Dropping any external input must invalidate the recorded E2E digest.
     for name, paths in {
         "roxum-platform-spike": [
@@ -215,6 +226,7 @@ def main():
             "tests/platform-package/negative/purity/main.roc",
             "tests/platform-package/negative/purity/PurityViolation.roc",
         ],
+        "roxum-postgres": ["integrations/roxum-postgres/example/config/base.toml"],
         "roxum-sse": ["integrations/roxum-sse/example/checks.sh"],
         "roxum-http-client": ["tests/http-client/config/base.toml", "tests/http-client/variant.sh"],
         "roxum-grpc": [

@@ -173,22 +173,29 @@ stream! = |layers, begin!, model, head, request| {
 	}
 }
 
+feed_part! = |layers, checks, sink, bytes| {
+	passed = match pass_checks(checks, bytes) {
+		Err(stopped) => {
+			sink.abort!(Handler.StreamEnd.Rejected)
+			return Err(stopped)
+		}
+		Ok(value) => value
+	}
+	match sink.chunk!(passed.bytes) {
+		Err(reply) => {
+			sink.reject_chunk!()
+			Err({ at: List.len(layers), reply })
+		}
+		Ok(next) => Ok({ checks: passed.checks, sink: next })
+	}
+}
+
 feed_stream! = |layers, checks, sink, stream|
 	match stream.read!(part_bytes) {
 		HostBody.RequestRead.Chunk(bytes) =>
-			match pass_checks(checks, bytes) {
-				Err(stopped) => {
-					sink.abort!(Handler.StreamEnd.Rejected)
-					stopped
-				}
-				Ok(passed) =>
-					match sink.chunk!(passed.bytes) {
-						Err(reply) => {
-							sink.reject_chunk!()
-							{ at: List.len(layers), reply }
-						}
-						Ok(next) => feed_stream!(layers, passed.checks, next, stream)
-					}
+			match feed_part!(layers, checks, sink, bytes) {
+				Err(stopped) => stopped
+				Ok(next) => feed_stream!(layers, next.checks, next.sink, stream)
 			}
 		HostBody.RequestRead.End => finish_stream!(layers, checks, sink)
 		other => {
@@ -203,19 +210,9 @@ feed_bytes! = |layers, checks, sink, bytes|
 		finish_stream!(layers, checks, sink)
 	} else {
 		part = List.take_first(bytes, part_bytes)
-		match pass_checks(checks, part) {
-			Err(stopped) => {
-				sink.abort!(Handler.StreamEnd.Rejected)
-				stopped
-			}
-			Ok(passed) =>
-				match sink.chunk!(passed.bytes) {
-					Err(reply) => {
-						sink.reject_chunk!()
-						{ at: List.len(layers), reply }
-					}
-					Ok(next) => feed_bytes!(layers, passed.checks, next, List.drop_first(bytes, List.len(part)))
-				}
+		match feed_part!(layers, checks, sink, part) {
+			Err(stopped) => stopped
+			Ok(next) => feed_bytes!(layers, next.checks, next.sink, List.drop_first(bytes, List.len(part)))
 		}
 	}
 

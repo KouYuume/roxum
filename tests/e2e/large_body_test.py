@@ -15,11 +15,10 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import children, expected_thread_count, read_port, ready_workers  # noqa: E402
+from roxum_process import resident_kib, children, expected_thread_count, read_port, ready_workers  # noqa: E402
 
 UPLOAD_BYTES = 64 * 1024 * 1024
 CONTINUE = b"HTTP/1.1 100 Continue\r\n\r\n"
@@ -48,18 +47,20 @@ def read_response(client):
     return head, bytes(body)
 
 
-def resident_kib(pid):
-    output = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout
-    return int(output.strip() or 0)
-
-
-def send_upload(client, chunked):
+def send_upload(client, chunked, worker):
     """Sends UPLOAD_BYTES of body in 256 KiB parts."""
     part = b"u" * (256 * 1024)
-    for _ in range(UPLOAD_BYTES // len(part)):
+    peak = 0
+    for index in range(UPLOAD_BYTES // len(part)):
         client.sendall(b"%x\r\n%s\r\n" % (len(part), part) if chunked else part)
+        # Sample every 8 MiB before the last part, even on a fast transfer.
+        if (index + 1) % 32 == 0 and (index + 1) * len(part) < UPLOAD_BYTES:
+            peak = max(peak, resident_kib(worker))
     if chunked:
         client.sendall(b"0\r\n\r\n")
+    if not peak:
+        raise RuntimeError("no RSS samples during upload")
+    return peak
 
 
 def check_upload(port, worker, chunked):
@@ -67,15 +68,9 @@ def check_upload(port, worker, chunked):
     worker's memory does not grow with the body."""
     framing = b"Transfer-Encoding: chunked" if chunked else b"Content-Length: %d" % UPLOAD_BYTES
     before = resident_kib(worker)
-    peak = before
     with socket.create_connection(("127.0.0.1", port), timeout=30) as client:
         client.sendall(b"POST /upload HTTP/1.1\r\nHost: x\r\n" + framing + b"\r\n\r\n")
-        sender = threading.Thread(target=send_upload, args=(client, chunked))
-        sender.start()
-        while sender.is_alive():
-            peak = max(peak, resident_kib(worker))
-            time.sleep(0.05)
-        sender.join()
+        peak = send_upload(client, chunked, worker)
         head, body = read_response(client)
     label = "chunked" if chunked else "Content-Length"
     if not head.startswith(b"HTTP/1.1 200 ") or body != str(UPLOAD_BYTES).encode():
@@ -153,15 +148,15 @@ def expect_status(port, request, status):
 
 
 def check_route_limits(port):
-    """A route's `BodyLimit` layers: at the limit and one byte over."""
+    """A route's `BodyLimit` layers: one byte below, at and above the limit."""
     limit = 65536
-    for length, status in ((limit, 200), (limit + 1, 413)):
+    for length, status in ((limit - 1, 200), (limit, 200), (limit + 1, 413)):
         body = b"l" * length
         expect_status(port, b"POST /limited-upload HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % length + body, status)
         chunked = b"%x\r\n%s\r\n0\r\n\r\n" % (length, body)
         expect_status(port, b"POST /limited-upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked, status)
     json = b'{"name":"roxum"}'
-    for length, status in ((1024, 200), (1025, 413)):
+    for length, status in ((1023, 200), (1024, 200), (1025, 413)):
         body = json + b" " * (length - len(json))
         expect_status(port, b"POST /limited-json HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % length + body, status)
 

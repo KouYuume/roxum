@@ -95,6 +95,13 @@ class Notes(unittest.TestCase):
 
 
 class ReleaseVersion(unittest.TestCase):
+    def test_release_numbers_are_canonical_ascii(self):
+        for version in ("00.2.0", "0.02.0", "0.2.00", "０.２.０", "0.2.0\n"):
+            with self.subTest(version=version), self.assertRaises(Invalid):
+                release_version.release_version(manifest(core=version), RELEASED.replace("0.2.0", version))
+            with self.subTest(integration=version), self.assertRaises(Invalid):
+                release_version.release_version(manifest(integration=version), RELEASED)
+
     def test_rejects_a_changelog_without_unreleased(self):
         text = RELEASED.replace("## Unreleased\n", "")
         with self.assertRaisesRegex(Invalid, "Unreleased"):

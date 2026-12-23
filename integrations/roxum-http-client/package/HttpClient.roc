@@ -342,6 +342,22 @@ request_closes_connection : Hop -> Bool
 request_closes_connection = |hop|
 	HttpWire.asks_to_close(hop.headers) or hop.secrets.any(|header| header.name.caseless_ascii_equals("connection"))
 
+# TcpUnsent applies to a single write. After the first header write,
+# an earlier part of the request has already left the client.
+closed_attempt = |reused, method, nothing_sent, received_any|
+	if reused and !received_any and (nothing_sent or ["GET", "HEAD", "OPTIONS", "TRACE"].contains(method)) {
+		Stale
+	} else {
+		HttpClientClosed
+	}
+
+expect List.all(["GET", "HEAD", "OPTIONS", "TRACE"], |method|
+	closed_attempt(Bool.True, method, Bool.False, Bool.False) == Stale)
+expect closed_attempt(Bool.True, "POST", Bool.True, Bool.False) == Stale
+expect closed_attempt(Bool.True, "POST", Bool.False, Bool.False) == HttpClientClosed
+expect closed_attempt(Bool.False, "GET", Bool.False, Bool.False) == HttpClientClosed
+expect closed_attempt(Bool.True, "GET", Bool.False, Bool.True) == HttpClientClosed
+
 attempt! = |client, hop, started, timeout, reuse_idle| {
 	tls = match hop.url.scheme {
 		Http => Tcp.Tls.Off
@@ -354,19 +370,14 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 		remaining_milliseconds!(started, timeout)?,
 		|connection| {
 			reused = !Tcp.is_new!(connection)
-			idempotent = ["GET", "HEAD", "OPTIONS", "TRACE"].contains(hop.method)
+			closed = closed_attempt(reused, hop.method, Bool.False, Bool.False)
 			head = HttpWire.request_head({ method: hop.method, target: hop.url.target, authority: hop.url.authority, headers: hop.headers, body_length: hop.body.len() })
 			match Tcp.write!(connection, head, remaining_on_connection!(connection, started, timeout)?) {
 				Ok({}) => {}
-				Err(TcpUnsent) => return Err(
-					if reused {
-						Stale
-					} else {
-						HttpClientClosed
-					},
-				)
+				Err(TcpUnsent) => return Err(closed_attempt(reused, hop.method, Bool.True, Bool.False))
 				Err(TcpTimedOut) => return Err(HttpClientTimedOut)
-				Err(_) => return Err(HttpClientClosed)
+				Err(TcpReleased) => return Err(HttpClientClosed)
+				Err(_) => return Err(closed)
 			}
 			for secret_header in hop.secrets {
 				line = [Concat(Bytes("${secret_header.name}: ${secret_header.prefix}".to_utf8()), Concat(SecretValue, Bytes("\r\n".to_utf8())))]
@@ -377,20 +388,15 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 						return Err(HttpClientInvalidHeader(secret_header.name))
 					}
 					Err(TcpTimedOut) => return Err(HttpClientTimedOut)
-					Err(_) => return Err(HttpClientClosed)
+					Err(TcpReleased) => return Err(HttpClientClosed)
+					Err(_) => return Err(closed)
 				}
 			}
 			match Tcp.write!(connection, "\r\n".to_utf8().concat(hop.body), remaining_on_connection!(connection, started, timeout)?) {
 				Ok({}) => {}
 				Err(TcpTimedOut) => return Err(HttpClientTimedOut)
-				Err(_) => return Err(HttpClientClosed)
-			}
-			# A reused connection that ends before any byte of the response
-			# was most likely closed by the server while idle.
-			stale = |received_any| if reused and idempotent and !received_any {
-				Stale
-			} else {
-				HttpClientClosed
+				Err(TcpReleased) => return Err(HttpClientClosed)
+				Err(_) => return Err(closed)
 			}
 			var $reader = HttpWire.reader(hop.method == "HEAD", client.maximum_body_bytes)
 			var $received_any = Bool.False
@@ -403,7 +409,7 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 					Err(TcpClosed) => HttpWire.advance($reader, [], Bool.True)
 					Err(TcpTimedOut) => return Err(HttpClientTimedOut)
 					Err(TcpOverloaded) => return Err(HttpClientOverloaded)
-					Err(_) => return Err(stale($received_any))
+					Err(_) => return Err(closed_attempt(reused, hop.method, Bool.False, $received_any))
 				}
 				match outcome {
 					Done(message) => {
@@ -415,7 +421,7 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 					NeedMore(next) => {
 						$reader = next
 					}
-					EndedEarly => return Err(stale($received_any))
+					EndedEarly => return Err(closed_attempt(reused, hop.method, Bool.False, $received_any))
 					TooLarge => {
 						Tcp.discard!(connection)
 						return Err(HttpClientBodyTooLarge)

@@ -6,11 +6,13 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Path.new` rejects static segments that decode to `.` or `..` because URL resolution removes them.
+- `MultipartBody.Parser.phase` includes `Closing`. Handle it in exhaustive matches while the parser waits for the end of the closing delimiter line.
 - HTTP/1 access logs and diagnostics now report only the path for absolute-form targets. An omitted path appears as `/`.
 
 - `Compression.layer` now matches `image/svg+xml` and `text/event-stream` exactly, ignoring case and parameters. It skips `image/svg+xml-extra` and negotiates `text/event-stream-x`, which can now receive gzip or a 406 response.
 - For `MethodNotAllowed` and `BadPath`, the router now selects the fallback using the path after `before_routing`, just as for `NotFound`. A later `BeforeBody` rewrite updates the path the fallback sees without switching to another router's fallback.
-- The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. Applications should use `Compression.layer`.
+- The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. It returns a `Try` with the plan on success or `Err(NotAcceptable)`. Applications should use `Compression.layer`.
 - HTTP/1 access logs and metrics now report `timeout` when a buffered or streamed response exceeds its write deadline. Requests previously counted as `client_closed` can move to `timeout` with the same status, including 200.
 - HTTP/2 access logs and metrics now count zero body bytes for finite responses rejected before submission. The recorded status and `encode_failed` outcome stay the same.
 - When routing fails, nested fallbacks with matching prefixes of equal depth now prefer a static segment over a parameter at the first position where they differ. For example, `/users/me` takes precedence over `/users/{id}` for `NotFound`, `MethodNotAllowed` and `BadPath` in either registration order. Longer matching prefixes still win.
@@ -59,12 +61,16 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 - `Tcp.read!` returns `TcpFailed` if the socket ends without a TLS `close_notify` alert. Only a clean TLS shutdown returns `TcpClosed` on an established TLS connection.
 - roxum-http-client returns `HttpClientClosed` for an HTTPS response delimited by connection closure without `close_notify`. Servers can send the alert or frame the response with `Content-Length` or chunked encoding.
 - roxum-postgres reports `PostgresFailed` instead of `PostgresClosed` when a read on an established TLS connection encounters EOF without `close_notify`.
-- `Reply.with_route` and `Reply.route` are removed. The access log and metrics receive the pattern from the router. Code that inspects the result of dispatch can read `Router.dispatch_with_route!(router, initial, model, request).route`, which returns `Ok(pattern)` or `Err(Unrouted)`. Remove calls to `Reply.with_route`. A handler on a matched route gets its registered pattern automatically.
+- `Reply.with_route`, `Reply.route` and the `Reply.Routed` tag are removed. The access log and metrics receive the pattern from the router. Code that inspects the result of dispatch can read `Router.dispatch_with_route!(router, initial, model, request).route`, which returns `Ok(pattern)` or `Err(Unrouted)`. Remove calls to `Reply.with_route`. A handler on a matched route gets its registered pattern automatically.
 - When an `AfterHandler` stage in any layer around a route replaces the reply with a new one, rather than wrapping it, the access log's and metrics' `route` now still names the route. This also holds for a custom fallback's reply (`fallback`) and for the answer to a rejected path parameter (the route's pattern). The name was left out before.
 
 ### Added
 
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
+
+### Fixed
+
+- roxum-http-client retries eligible requests when a reused connection closes during header or body writes before any response arrives. A partially sent POST is never retried.
 
 ## 0.5.0
 

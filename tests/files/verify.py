@@ -21,7 +21,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import children, read_port, ready_workers, stop  # noqa: E402
+from roxum_process import resident_kib, children, read_port, ready_workers, stop  # noqa: E402
 
 BIG_BYTES = 32 * 1024 * 1024
 
@@ -40,11 +40,6 @@ def fetch(port, path, method="GET"):
         return response.status, response.getheader("Content-Type"), response.getheader("Content-Length"), body
     finally:
         connection.close()
-
-
-def resident_kib(pid):
-    output = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout
-    return int(output.strip() or 0)
 
 
 def open_files(pid):
@@ -107,13 +102,21 @@ def check_answers(port, public):
         # before routing.
         if status not in (400, 404) or (status == 400 and "%" not in path):
             raise RuntimeError(f"{path}: expected 404, got {status}")
-    # The connection is kept after a file.
+    check_keep_alive(port)
+
+
+def check_keep_alive(port):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    for _ in range(3):
-        connection.request("GET", "/files/a.txt")
-        response = connection.getresponse()
-        check("keep-alive", (response.status, response.read()), (200, b"hello"))
-    connection.close()
+    try:
+        connection.connect()
+        original = connection.sock
+        for _ in range(3):
+            connection.request("GET", "/files/a.txt")
+            response = connection.getresponse()
+            check("keep-alive", (response.status, response.read()), (200, b"hello"))
+            check("original connection", connection.sock is original and not response.will_close, True)
+    finally:
+        connection.close()
 
 
 def request(port, path, headers=None, method="GET"):

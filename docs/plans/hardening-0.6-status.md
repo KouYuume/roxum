@@ -973,3 +973,32 @@ startup unit tests and semantic ABI checks passed. The ABI checks covered
 all three backends. The [release gate](hardening-0.6.md#5-triage-verify-and-decide)
 still requires full checks on the final candidate for arm64mac, arm64musl
 and x64musl.
+
+### Retry and recovery checks
+
+A loopback upstream served the first GET on each new connection and closed
+the connection on the first read of the next request. With a separately
+written header, 12 of 900 calls on arm64mac returned `HttpClientClosed`
+without opening a new connection on `503fbfc`. Repeating the experiment
+with the [retry decision](../../integrations/roxum-http-client/package/HttpClient.roc)
+applied across writes completed all 900 calls. Both runs used 150 calls per
+backend and allocator combination. The outcome depends on when the close
+becomes visible. The counts describe this fixture only.
+
+The [HTTP/2 probes](../../tests/http2-listener/permit.py) require the expected
+response body and a complete observation before the recovery deadline.
+Only a 429 with the busy response allows another attempt. Negative controls
+on arm64mac rejected completion after 3.1 seconds against a 3-second limit,
+a changed body and an unexpected 500. The HTTP/1 checks rejected an
+immediate EOF or 503 before a stream started, a late run of quick replies
+and a file server that closed the connection after every response.
+
+The upload and file checks require positive resident memory observations.
+The upload fixture samples at 8 MiB intervals during the 64 MiB transfer.
+These observations check growth during transfer. The tracking allocator
+separately checks request cleanup.
+
+The [PostgreSQL compatibility inputs](../../integrations/compatibility.json)
+include the TOML file embedded by the example. The manifest failure matrix
+checks that omitting it invalidates the recorded digest. Release and
+manifest version checks require canonical ASCII decimal components.

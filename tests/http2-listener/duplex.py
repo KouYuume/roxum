@@ -13,6 +13,7 @@ from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, 
 from h2.settings import SettingCodes
 from roxum_process import read_port, ready_workers, stop
 from startup import read_address
+from permit import recovered
 
 
 def verify_duplex(executable, unix):
@@ -54,10 +55,11 @@ def verify_duplex(executable, unix):
                         flush()
                         return sid
 
-                    def receive(until, hold=None):
-                        deadline = time.monotonic() + 10
+                    def receive(until, hold=None, deadline=None):
+                        if deadline is None:
+                            deadline = time.monotonic() + 10
                         while not until():
-                            assert time.monotonic() < deadline, 'duplex progress timeout'
+                            sock.settimeout(max(.001, deadline - time.monotonic()))
                             wire = sock.recv(65536)
                             assert wire, 'connection closed'
                             for event in client.receive_data(wire):
@@ -76,6 +78,16 @@ def verify_duplex(executable, unix):
                                 elif isinstance(event, StreamReset):
                                     resets.add(event.stream_id)
                             flush()
+                            assert time.monotonic() < deadline, 'duplex progress timeout'
+
+                    def wait_for_permit():
+                        deadline = time.monotonic() + 3
+                        while True:
+                            peer = request('/permit', end=True)
+                            receive(lambda: peer in ended, deadline=deadline)
+                            if recovered(headers[peer][':status'], bodies[peer], deadline):
+                                sock.settimeout(10)
+                                return
 
                     flush()
                     # Empty input, one chunk boundary, and a transfer larger than
@@ -105,26 +117,14 @@ def verify_duplex(executable, unix):
                         assert trailers[sid]['x-received'] == str(length)
                         assert sid not in resets
                         # Wait for cleanup, not merely terminal frame arrival.
-                        deadline = time.monotonic() + 3
-                        while True:
-                            peer = request('/permit', end=True)
-                            receive(lambda: peer in ended)
-                            if headers[peer][':status'] == '200':
-                                break
-                            assert headers[peer][':status'] == '429' and time.monotonic() < deadline
+                        wait_for_permit()
                     # Reset with both interests registered must release the permit
                     # and permit a new request on the same worker and connection.
                     sid = request()
                     receive(lambda: len(bodies[sid]) == 1024, hold=sid)
                     client.reset_stream(sid)
                     flush()
-                    deadline = time.monotonic() + 3
-                    while True:
-                        peer = request('/permit', end=True)
-                        receive(lambda: peer in ended)
-                        if headers[peer][':status'] == '200':
-                            break
-                        assert time.monotonic() < deadline
+                    wait_for_permit()
                     # Checks rejecting chunks or EOF must reset, never publish a
                     # successful empty terminal. A body-limit failure is delivered
                     # to the callback, which can choose its own terminal fields.
@@ -150,13 +150,7 @@ def verify_duplex(executable, unix):
                                 assert trailers[sid]['x-result'] == 'input-failed'
                             else:
                                 assert trailers[sid]['x-received'] == str(len(payload))
-                        deadline = time.monotonic() + 3
-                        while True:
-                            peer = request('/permit', end=True)
-                            receive(lambda: peer in ended)
-                            if headers[peer][':status'] == '200':
-                                break
-                            assert time.monotonic() < deadline
+                        wait_for_permit()
                     assert ready_workers(process) == workers, 'worker restart hid failure'
                 assert stop(process) == 0
                 errors.seek(0)

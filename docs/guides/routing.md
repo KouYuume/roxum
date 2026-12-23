@@ -153,9 +153,9 @@ it runs the matched path's layers. In all three cases, fallback selection uses t
 `before_routing`. If a `BeforeBody` stage then changes `head.path`, the selected fallback receives
 the updated path and keeps its original scope. The fallback chooses the response status.
 
-A router passed to `merge` keeps its layers too, but it has no paths of its own, so `merge`
-rejects one with a fallback. When two merged routers share a path, a `405` for it goes to the merged router's
-fallback and through neither side's layers. A router with `before_routing` checks can be neither nested nor merged.
+The right side of `merge` keeps its layers and nested fallbacks. It cannot have a root fallback
+or `before_routing` checks. The left side can have both. When two merged routers share a path, a `405` for it goes to the merged router's
+fallback and through neither side's layers. A router with `before_routing` checks cannot be nested inside another router.
 
 ## Testing route selection
 

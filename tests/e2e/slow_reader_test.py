@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import http.client
 import os
 import signal
 import socket
@@ -123,11 +124,13 @@ def check_abandoned_streams(server, port, worker_count):
     # stay the same processes and keep answering.
     workers = sorted(children(server.pid))
     for _ in range(worker_count * 4):
-        client = socket.create_connection(("127.0.0.1", port), timeout=2)
-        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
-        client.sendall(b"GET /stream-large HTTP/1.1\r\nHost: x\r\n\r\n")
-        client.recv(1024)
-        client.close()
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+            client.sendall(b"GET /stream-large HTTP/1.1\r\nHost: x\r\n\r\n")
+            with http.client.HTTPResponse(client) as response:
+                response.begin()
+                if response.status != 200 or not response.chunked or response.read(1) != b"x":
+                    raise RuntimeError("stream did not start before disconnect")
     time.sleep(1)
     for _ in range(worker_count * 2):
         quick_request(port)
@@ -203,7 +206,7 @@ def check_answers_behind_full_send_buffers(port, worker_count, last_request):
             except TimeoutError:
                 elapsed = float("inf")
             quick_in_a_row = quick_in_a_row + 1 if elapsed <= 1 else 0
-            if quick_in_a_row == 0 and time.monotonic() > deadline:
+            if time.monotonic() >= deadline:
                 raise RuntimeError(f"request waited {elapsed:.2f}s behind an answer to a client that does not read")
     finally:
         for client, _ in held:
