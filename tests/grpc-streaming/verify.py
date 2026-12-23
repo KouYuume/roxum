@@ -264,20 +264,7 @@ def verify_upload(channel, transport):
             for index, part in enumerate(parts):
                 client.send_data(1, part, end_stream=close and index == len(parts) - 1)
             sock.sendall(client.data_to_send())
-            statuses, output = [], bytearray()
-            ended = False
-            while not ended:
-                data = sock.recv(65536)
-                assert data, 'unexpected disconnect'
-                for event in client.receive_data(data):
-                    if isinstance(event, (ResponseReceived, TrailersReceived)):
-                        statuses.extend(v for k, v in event.headers if k == 'grpc-status')
-                    elif isinstance(event, DataReceived):
-                        output.extend(event.data)
-                    elif isinstance(event, StreamEnded):
-                        ended = True
-                sock.sendall(client.data_to_send())
-            assert statuses == [expected], (parts, statuses)
+            output = input_lifecycle.response(sock, client, expected)
             if expected == '0':
                 reply = messages.Update(sequence=2, text='total').SerializeToString()
                 assert output == b'\0' + len(reply).to_bytes(4, 'big') + reply

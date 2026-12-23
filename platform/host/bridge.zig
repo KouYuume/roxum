@@ -31,6 +31,7 @@ pub const Http2InputBudget = @import("http2/input.zig").Budget;
 pub const requestFromParsed = request.requestFromParsed;
 pub const validateParsedRequestHead = request.validateParsedHead;
 pub const ValidatedRequestHead = request.ValidatedHead;
+pub const requestPath = request.requestPath;
 pub const requestFromValidated = request.requestFromValidated;
 pub const RequestBodySource = request.BodySource;
 

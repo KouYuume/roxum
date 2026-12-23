@@ -47,7 +47,9 @@ class RecoveryTests(unittest.TestCase):
         for code, values in [('200', ['0']), ('500', ['0']), ('200', []),
                              ('200', ['13', '0']), ('200', ['0', '13']), ('200', ['0', '0'])]:
             with self.subTest(code=code, values=values):
-                peer = pressure.Peer(Mock())
+                sock = Mock()
+                sock.gettimeout.return_value = 10
+                peer = pressure.Peer(sock)
                 peer.receive = Mock(return_value=[
                     ResponseReceived(stream_id=1, headers=[(':status', code)]),
                     DataReceived(stream_id=1, data=data, flow_controlled_length=len(data)),
@@ -59,6 +61,42 @@ class RecoveryTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         peer.echo()
+
+    def test_submit_requires_http_success_and_terminal_status(self):
+        for code, early in [('200', False), ('500', False), ('200', True)]:
+            with self.subTest(code=code, early=early):
+                client = Mock()
+                status = [('grpc-status', '0')]
+                headers = [(':status', code)] + (status if early else [])
+                events = [ResponseReceived(stream_id=1, headers=headers)]
+                if not early:
+                    events.append(TrailersReceived(stream_id=1, headers=status))
+                client.receive_data.return_value = events + [StreamEnded(stream_id=1)]
+                if code == '200' and not early:
+                    self.assertEqual(input_lifecycle.response(Mock(), client, '0'), b'')
+                else:
+                    with self.assertRaises(AssertionError):
+                        input_lifecycle.response(Mock(), client, '0')
+
+    def test_echo_deadline(self):
+        for elapsed in (4.999, 5, 5.001):
+            with self.subTest(elapsed=elapsed), patch.object(pressure, 'time', Clock()) as clock:
+                sock = Mock()
+                sock.gettimeout.return_value = 10
+                peer = pressure.Peer(sock)
+                def receive():
+                    clock.now = elapsed
+                    return [ResponseReceived(stream_id=1, headers=[(':status', '200')]),
+                            DataReceived(stream_id=1, data=input_lifecycle.envelope(pressure.messages.Update(sequence=42)), flow_controlled_length=7),
+                            TrailersReceived(stream_id=1, headers=[('grpc-status', '0')]),
+                            StreamEnded(stream_id=1)]
+                peer.receive = receive
+                if elapsed < 5:
+                    peer.echo()
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'Echo deadline'):
+                        peer.echo()
+                sock.settimeout.assert_called_with(10)
 
     def test_drain_checks_headers_before_first_ack(self):
         ack = input_lifecycle.envelope(pressure.messages.Update(sequence=1, text='ack'))

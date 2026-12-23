@@ -318,6 +318,12 @@ const TargetParts = struct {
     query: []const u8,
 };
 
+/// Diagnostics may run before screening. Authority-form has no path.
+pub fn requestPath(line: RequestLine, bytes: []const u8) []const u8 {
+    const target = splitTarget(line.target.slice(bytes), line.target_form) catch return "";
+    return target.path;
+}
+
 fn splitTarget(
     target: []const u8,
     target_form: http1.TargetForm,

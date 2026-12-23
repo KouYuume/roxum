@@ -39,5 +39,5 @@ connection and its memory, and the process already refuses work this way when it
 - `max_keys` is how many keys are held at once. A key leaves when its last holder ends. When a new key does not fit, `on_full`
   says what happens: `Allow` lets the request through unlimited, `Reject` answers `503`. There is no default, because it is a
   choice between staying up and limiting.
-- `Concurrency.new!` reserves at most 96 bytes for each key, touched only as keys arrive. A process holds up to 64 limiters.
+- `Concurrency.new!` reserves up to `max(192, 96 * max_keys)` bytes of table storage before page rounding. A process holds up to 64 limiters.
 - A request holds at most 8 keys; the ninth crashes the request, as a bug in the app.

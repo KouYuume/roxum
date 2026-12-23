@@ -73,8 +73,13 @@ def verify(executable, unix, debug=False):
                             client.send_data(stream, body, end_stream=end)
                         sock.sendall(client.data_to_send())
 
-                    def receive(wanted, rejected=frozenset()):
+                    def receive(wanted, rejected=frozenset(), deadline=None):
                         while not set(wanted).issubset(ended) or not set(rejected).issubset(reset):
+                            if deadline is not None:
+                                remaining = deadline - time.monotonic()
+                                if remaining <= 0:
+                                    raise TimeoutError('reset did not release permit')
+                                sock.settimeout(remaining)
                             wire = sock.recv(65536)
                             assert wire, (wanted, ended, reset)
                             for event in client.receive_data(wire):
@@ -150,10 +155,12 @@ def verify(executable, unix, debug=False):
                     while True:
                         stream += 2
                         request(stream, '/permit')
-                        receive([stream])
+                        receive([stream], deadline=deadline)
+                        assert time.monotonic() < deadline, 'reset did not release permit'
                         if headers[stream][':status'] == '200':
                             break
-                        assert time.monotonic() < deadline, 'reset did not release permit'
+                        assert headers[stream][':status'] == '429'
+                    sock.settimeout(10)
                     try:
                         assert borrowed.recv(1) == b'', 'reset did not close borrowed TCP'
                     finally:
@@ -522,8 +529,9 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                             client.send_data(stream, body, end_stream=end)
                         flush()
 
-                    def receive(predicate):
-                        deadline = time.monotonic() + 3
+                    def receive(predicate, deadline=None):
+                        if deadline is None:
+                            deadline = time.monotonic() + 3
                         while not predicate():
                             sock.settimeout(max(.001, deadline - time.monotonic()))
                             wire = sock.recv(65536)
@@ -670,12 +678,12 @@ def verify_execution_limit(executable, unix, request_limits=False, metadata=Fals
                     deadline = time.monotonic() + 3
                     while True:
                         request(stream, '/permit')
-                        receive(lambda: stream in ended)
+                        receive(lambda: stream in ended, deadline)
+                        assert time.monotonic() < deadline, 'expired handler leaked its permit'
                         if headers[stream][':status'] == '200':
                             break
                         assert headers[stream][':status'] == '429'
-                        assert time.monotonic() < deadline, 'expired handler leaked its permit'
-                        time.sleep(.01)
+                        time.sleep(min(.01, max(0, deadline - time.monotonic())))
                         stream += 2
 
                     expiry_responses = {}

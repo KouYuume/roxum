@@ -167,7 +167,10 @@ def summary(line):
 def with_path(executable, directory):
     with running_server(executable, directory, "json_lines_with_path", queue_timeout_milliseconds=200) as server:
         check("route", server.request("GET", "/users/42?token=secret"), (200, b"user\n"))
-        check("literal braces", server.request("GET", "/users/%7bid%7d"), (200, b"literal\n"))
+        origin = f"http://127.0.0.1:{server.port}"
+        check("absolute path", server.request("GET", origin + "/users/%7bid%7d?q=1"), (200, b"literal\n"))
+        for suffix in ("", "?q=1"):
+            check("implied root", server.request("GET", origin + suffix), (404, b"fallback\n"))
         check("HEAD", server.request("HEAD", "/users/42"), (200, b""))
         check("nested route", server.request("GET", "/api/acme/items/7"), (200, b"item\n"))
         check("error reply", server.request("GET", "/teapot"), (418, b"teapot\n"))
@@ -176,7 +179,7 @@ def with_path(executable, directory):
         check("stream", server.request("GET", "/stream"), (200, b"abcabc"))
         check("first layer rejection", server.request("GET", "/blocked/3"), (403, b""))
         check("replaced", server.request("GET", "/replaced"), (200, b"replaced\n"))
-        check("crash", server.request("GET", "/crash")[0], 500)
+        check("crash", server.request("GET", origin + "/crash?token=secret")[0], 500)
         check("malformed", server.raw(b"BAD\r\n\r\n").split(b" ")[1], b"400")
 
         # Behind a request that holds the Roc thread for 1 s, a request queued
@@ -185,12 +188,15 @@ def with_path(executable, directory):
         busy = threading.Thread(target=lambda: busy_result.append(server.request("GET", "/busy/1000")))
         busy.start()
         time.sleep(0.2)
-        check("queue timeout", server.request("GET", "/users/1?token=secret")[0], 503)
+        check("queue timeout", server.request("GET", origin + "/users/1?token=secret")[0], 503)
         busy.join(timeout=30)
         check("busy", busy_result, [(200, b"busy\n")])
 
         lines, other = server.finish()
-    check("other stderr", [line for line in other if not line.startswith("Roc crashed: ")], [])
+    crash, = [line for line in lines if line["outcome"] == "crashed"]
+    check("crash diagnostic", other, [
+        f"Roc crashed: pid={crash['pid']} GET /crash request_id={crash['request_id']}: observability test crash",
+    ])
 
     def handled(method, route, path, status, body_bytes):
         return {"method": method, "route": route, "path": path, "status": status, "outcome": "handled",
@@ -199,6 +205,7 @@ def with_path(executable, directory):
     expected = [
         handled("GET", "/users/{id}", "/users/42", 200, 5),
         handled("GET", "/users/%7Bid%7D", "/users/%7bid%7d", 200, 8),
+        *[handled("GET", "fallback", "/", 404, 9)] * 2,
         handled("HEAD", "/users/{id}", "/users/42", 200, 0),
         handled("GET", "/api/{tenant}/items/{id}", "/api/acme/items/7", 200, 5),
         handled("GET", "/teapot", "/teapot", 418, 7),
@@ -484,7 +491,9 @@ def check_metrics(server, port, delay_port):
     wait_for(lambda: scrape(port).get(("roxum_worker_restarts_total", ())) == 1, "the restart to be counted")
     wait_for(lambda: admin(port, "GET", "/ready")[0] == 200, "the restarted worker")
     check("route after the restart", server.request("GET", "/users/42"), (200, b"user\n"))
-    check("count across the restart", scrape(port).get(requests_total("/users/{id}", "GET", "200")), 3)
+    # The client can receive the body before the worker records completion.
+    counter = requests_total("/users/{id}", "GET", "200")
+    wait_for(lambda: scrape(port).get(counter) == 3, "the count across the restart to reach 3", timeout=5)
 
     # While a request holds the drain open, `/ready` answers 503.
     busy_result = []

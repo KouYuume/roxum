@@ -346,8 +346,7 @@ pub const Session = struct {
         const id = request_id.decide(self.limits.request_id_source, head.headers, head_bytes);
         if (access_log.enabled()) {
             self.access.method.set(head.request_line.method.slice(head_bytes));
-            const target = head.request_line.target.slice(head_bytes);
-            self.access.path.set(target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len]);
+            self.access.path.set(bridge.requestPath(head.request_line, head_bytes));
             self.access.request_id = id;
         }
         const request_semantics = if (std.mem.eql(
@@ -393,7 +392,7 @@ pub const Session = struct {
         // done, including streaming producers.
         request_debug.beginRequest(
             head.request_line.method.slice(head_bytes),
-            head.request_line.target.slice(head_bytes),
+            bridge.requestPath(head.request_line, head_bytes),
             id.slice(),
             findHeader(head.headers, head_bytes, "traceparent"),
         );

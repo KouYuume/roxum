@@ -50,7 +50,7 @@ def resident_kib(pid):
 def open_files(pid):
     if platform.system() == "Linux":
         return len(os.listdir(f"/proc/{pid}/fd"))
-    output = subprocess.run(["lsof", "-p", str(pid)], capture_output=True, text=True).stdout
+    output = subprocess.run(["lsof", "-p", str(pid)], check=True, capture_output=True, text=True).stdout
     return len(output.splitlines())
 
 
@@ -308,15 +308,22 @@ def check_no_open_files(port, worker):
     """Clients that go half way leave no file open."""
     baseline = open_files(worker)
     for _ in range(20):
-        client = socket.create_connection(("127.0.0.1", port), timeout=10)
-        client.sendall(b"GET /files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
-        client.recv(65536)
-        client.close()
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            client.sendall(b"GET /files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+            with http.client.HTTPResponse(client) as response:
+                response.begin()
+                check("interrupted file", (response.status, response.length), (200, BIG_BYTES))
+                check("first file byte", len(response.read(1)), 1)
     deadline = time.monotonic() + 5
-    while open_files(worker) > baseline + 2:
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"files left open: {open_files(worker)} descriptors, {baseline} before")
-        time.sleep(0.1)
+    while True:
+        count = open_files(worker)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"files left open: {count} descriptors, {baseline} before")
+        if count <= baseline + 2:
+            break
+        time.sleep(min(0.1, remaining))
 
 
 def check_same_second_update(port, public):

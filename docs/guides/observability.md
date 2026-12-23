@@ -52,7 +52,7 @@ Each worker then writes one JSON line on stderr per response:
 | `time` | When the response was done, in RFC 3339 UTC to the millisecond |
 | `method` | The request method; left out when the host answered before reading a request line |
 | `route` | The route pattern that answered, with any nest prefix, such as `/api/{tenant}/users/{id}`, or `fallback` for a custom fallback; left out for a 405, the default 404, and answers the app did not give |
-| `path` | The request path without its query; only with `Server.AccessLog.JsonLinesWithPath` |
+| `path` | The original encoded path without scheme, authority or query (an omitted path becomes `/`); only with `Server.AccessLog.JsonLinesWithPath` |
 | `status` | The recorded response status, or 0 if no status was recorded before an HTTP/2 reset |
 | `outcome` | Why the response is what it is; see below |
 | `body_bytes` | Response body bytes, without the head; for a stream, every chunk; none for `HEAD` |
