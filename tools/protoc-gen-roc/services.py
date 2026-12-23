@@ -1,10 +1,9 @@
 """Opt-in Unary and streaming bindings; codec-only generation remains platform-free."""
 import re
-import recursion
+from schema import require
 
 
-def emit(request, messages, identities, require):
-    paths, _ = recursion.layout(messages, identities)
+def emit(request, identities, paths):
     files = {f.name: f for f in request.proto_file}
     runtime_names = {'main', 'handlers', 'grpcunary', 'grpctimeout', 'grpcmetadata', 'router', 'methodrouter', 'protobufwire'}
     runtimes = {(False, False): 'GrpcUnary', (False, True): 'GrpcServerStream',
