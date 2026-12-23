@@ -120,14 +120,14 @@ Compression := [].{
 	## `content-encoding: gzip` and `gzip: Bool.True` when the host is to
 	## compress it. HTTP/2 writers cannot apply dynamic gzip. Reject an
 	## unacceptable fallback before starting the writer. Platform code only.
-	plan : Http.Request, { above_bytes : U64 }, Http.Response, [Stream, File({ size : U64, range_requested : Bool })] -> Try({ headers : List(Http.ResponseHeader), gzip : Bool }, [NotAcceptable])
+	plan : Http.Request, { above_bytes : U64 }, Http.Response, [Stream, File({ size : U64, range_requested : Bool })] -> Try({ headers : List(Http.ResponseHeader), gzip : Bool, negotiated : Bool }, [NotAcceptable])
 	plan = |request, options, response, source| {
 		(eligible_for_negotiation, range_requested) = match source {
 			File(file) => (Compression.eligible(response.status, response.headers, file.size, options.above_bytes), file.range_requested)
 			Stream => (Compression.eligible_type(response.status, response.headers), Bool.False)
 		}
 		if !eligible_for_negotiation {
-			return Ok({ headers: response.headers, gzip: Bool.False })
+			return Ok({ headers: response.headers, gzip: Bool.False, negotiated: Bool.False })
 		}
 		can_gzip = request.version != Http.Version.Http20 and !range_requested
 		accepted = ContentCoding.field_value(request.headers)
@@ -137,9 +137,9 @@ Compression := [].{
 		}
 		varied = ContentCoding.vary_on_accept_encoding(response.headers)
 		if coding == Gzip {
-			Ok({ headers: gzip_headers(varied), gzip: Bool.True })
+			Ok({ headers: gzip_headers(varied), gzip: Bool.True, negotiated: Bool.True })
 		} else {
-			Ok({ headers: varied, gzip: Bool.False })
+			Ok({ headers: varied, gzip: Bool.False, negotiated: Bool.True })
 		}
 	}
 

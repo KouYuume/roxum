@@ -323,15 +323,15 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 				Err(NotAcceptable) => return Compression.not_acceptable({ ..response, headers: base_headers })
 			}
 		}
-		Err(NotCompressible) => { headers, gzip: Bool.False }
+		Err(NotCompressible) => { headers, gzip: Bool.False, negotiated: Bool.False }
 	}
 	# A 304 keeps the validators and a 416 omits them. Both vary with the
 	# negotiated representation even though neither sends file bytes.
 	with_vary = |fields|
-		match compression {
-			Ok(options) if List.is_empty(variants) and Compression.eligible(response.status, headers, chosen.size, options.above_bytes) =>
-				ContentCoding.vary_on_accept_encoding(fields)
-			_ => fields
+		if planned.negotiated and List.is_empty(variants) {
+			ContentCoding.vary_on_accept_encoding(fields)
+		} else {
+			fields
 		}
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {

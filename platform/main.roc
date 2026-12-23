@@ -259,7 +259,7 @@ handle_for_host! = |model, request| {
 						Ok(plan) => plan
 						Err(NotAcceptable) => return HostResponse.{ response: Compression.not_acceptable(answered.response), route }
 					}
-				Err(NotCompressible) => { headers: answered.response.headers, gzip: Bool.False }
+				Err(NotCompressible) => { headers: answered.response.headers, gzip: Bool.False, negotiated: Bool.False }
 			}
 			head = { ..answered.response, headers: planned.headers }
 			token = HostStream.start!(head, keep_alive_milliseconds, keep_alive_bytes, written.options.ends_on_drain, 18_446_744_073_709_551_615, planned.gzip, route)
