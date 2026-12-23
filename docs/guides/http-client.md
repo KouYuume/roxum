@@ -193,7 +193,7 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 
 When the server closes an idle connection just as it is reused, the request may fail without an answer. The client
 then sends it again on a new connection, but only when that cannot repeat it on the server: any request of which
-nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. A POST, PUT, PATCH, or DELETE gets
+nothing was sent, and GET, HEAD, OPTIONS, or TRACE when no response came back. This includes a disconnect between writing the headers and the final blank line. A POST, PUT, PATCH, or DELETE gets
 `HttpClientClosed` instead. Set `retry_on_stale_connection: Bool.False` for an API whose GETs change something.
 
 ## Errors

@@ -67,6 +67,14 @@ def stop(process, timeout=STOP_TIMEOUT_SECONDS):
         raise RuntimeError(f"server did not stop within {timeout} s of SIGTERM")
 
 
+def resident_kib(pid):
+    """A missing RSS observation cannot establish bounded memory use."""
+    output = subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)], text=True)
+    if not output.strip().isdigit() or int(output) <= 0:
+        raise RuntimeError(f"invalid RSS for worker {pid}: {output!r}")
+    return int(output)
+
+
 def children(parent):
     """The process IDs whose parent is `parent`."""
     output = subprocess.run(

@@ -14,7 +14,8 @@ Path :: Str.{
 	## Makes a path from `pattern`, written as for `Router.route`. Crashes on a
 	## malformed one, which at the top level fails when the app is built.
 	## Use a slash-prefixed pattern with unique parameter names and any
-	## catch-all at the end. A link cannot contain consecutive slashes.
+	## catch-all at the end. A link cannot contain consecutive slashes
+	## or encoded dot segments that URL resolution would remove.
 	## Write a literal percent sign as `%25`. Every escape must have two
 	## hexadecimal digits. A segment that decodes to invalid UTF-8 must
 	## already be fully encoded because the router matches it verbatim.
@@ -118,7 +119,7 @@ linkable = |part|
 		Param(_) | Rest(_) => Bool.True
 		Literal(value) =>
 			match PercentEncoding.decode(value) {
-				Ok(_) => Bool.True
+				Ok(decoded) => decoded != "." and decoded != ".."
 				# The router falls back to exact spelling for this segment.
 				Err(InvalidUtf8) => PercentEncoding.encode_literal(value) == value
 				Err(InvalidHex) | Err(InvalidPercentEncoding) => Bool.False
@@ -222,3 +223,8 @@ expect link_pattern("/%FF?") == Err(InvalidPattern("/%FF?"))
 # Only the root and a single trailing slash may have an empty segment.
 expect List.all(["//docs/{id}", "/docs//{id}", "/docs/{id}//"], |pattern|
 	link_pattern(pattern) == Err(InvalidPattern(pattern)))
+
+# URL resolution removes dot segments even when their dots are escaped.
+expect List.all(["/%2e", "/a/%2E%2e/b", "/.%2e", "/%2E."], |pattern|
+	link_pattern(pattern) == Err(InvalidPattern(pattern)))
+expect Path.url(Path.new("/%2e%2e%2e/%252e"), {}) == Ok("/%2e%2e%2e/%252e")

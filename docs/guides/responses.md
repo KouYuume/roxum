@@ -146,6 +146,9 @@ doc = Path.new("/docs/a?b/{id}")
 Path.url(doc, { id: 42.U64 })   # Ok("/docs/a%3Fb/42")
 ```
 
+URL resolution removes whole segments such as `%2e` or `.%2E`. `Path.new` rejects static segments
+that decode to `.` or `..`. To link to the literal text `%2e`, write `%252e`.
+
 In a static segment, write a literal percent sign as `%25`. `Path.new` rejects incomplete or malformed escapes.
 If a segment decodes to invalid UTF-8, the router matches its original spelling, so the segment must
 already be valid in an HTTP path. For example, `/%FF%3F` is valid and `/%FF?` is rejected.

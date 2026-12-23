@@ -13,6 +13,7 @@ from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, Stre
 from h2.settings import SettingCodes
 from roxum_process import ready_workers, stop
 from startup import read_address
+from permit import recovered
 
 
 def verify_half_close(executable, unix):
@@ -43,8 +44,9 @@ def verify_half_close(executable, unix):
                         if wire:
                             sock.sendall(wire)
 
-                    def receive(predicate, hold=None):
-                        deadline = time.monotonic() + 10
+                    def receive(predicate, hold=None, deadline=None):
+                        if deadline is None:
+                            deadline = time.monotonic() + 10
                         while not predicate():
                             sock.settimeout(max(.001, deadline - time.monotonic()))
                             wire = sock.recv(65536)
@@ -109,10 +111,10 @@ def verify_half_close(executable, unix):
                         deadline = time.monotonic() + 3
                         while True:
                             peer = request('/permit')
-                            receive(lambda: peer in ended)
-                            if statuses[peer] == '200':
+                            receive(lambda: peer in ended, deadline=deadline)
+                            if recovered(statuses[peer], bodies[peer], deadline, b'q'):
+                                sock.settimeout(10)
                                 break
-                            assert statuses[peer] == '429' and time.monotonic() < deadline, 'completion retained permit'
                         assert resets[sid] == (0 if input_ended else 1)
                     assert ready_workers(process) == workers, 'worker restart hid a failure'
                 assert stop(process) == 0

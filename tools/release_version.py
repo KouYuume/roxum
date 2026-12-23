@@ -19,13 +19,15 @@ import re
 import sys
 from pathlib import Path
 
+from integration_manifest import VERSION_CORE
+
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
 MANIFEST = ROOT / "integrations/compatibility.json"
 
 UNRELEASED = "Unreleased"
-RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
-PRERELEASE = re.compile(r"^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$")
+RELEASE = re.compile(rf"^{VERSION_CORE}$")
+PRERELEASE = re.compile(rf"^{VERSION_CORE}-[0-9A-Za-z.-]+$")
 KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
@@ -99,7 +101,7 @@ def sections(text):
             found[-1][1].append(line)
     titles = [title for title, _ in found]
     for title in titles:
-        if title != UNRELEASED and not RELEASE.match(title):
+        if title != UNRELEASED and not RELEASE.fullmatch(title):
             raise Invalid(f"`## {title}`: a section is `## {UNRELEASED}` or `## MAJOR.MINOR.PATCH`")
     if len(set(titles)) != len(titles):
         raise Invalid("a section appears twice")
@@ -133,7 +135,7 @@ def notes(version, text=None):
     """The changelog section for a version: its own section for a release,
     `## Unreleased` for a pre-release."""
     text = CHANGELOG.read_text() if text is None else text
-    title = UNRELEASED if PRERELEASE.match(version) else version
+    title = UNRELEASED if PRERELEASE.fullmatch(version) else version
     for found, body in sections(text):
         if found == title:
             return body
@@ -143,7 +145,7 @@ def notes(version, text=None):
 def release_version(manifest, text):
     """The version to publish, after checking that everything says the same."""
     version = manifest["core"]["version"]
-    if not RELEASE.match(version):
+    if not RELEASE.fullmatch(version):
         raise Invalid(f"the core version {version} is not a release version (MAJOR.MINOR.PATCH)")
     found = sections(text)
     if len(found) < 2 or found[1][0] != version:
@@ -155,7 +157,7 @@ def release_version(manifest, text):
     for integration in manifest["integrations"]:
         if not integration["package_root"].startswith("integrations/"):
             continue
-        if not RELEASE.match(integration["version"]):
+        if not RELEASE.fullmatch(integration["version"]):
             raise Invalid(f"{integration['name']} {integration['version']} is not a release version")
     return version
 

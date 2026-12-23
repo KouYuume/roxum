@@ -49,8 +49,8 @@ routes = Router.new
   compiled. Its type is `Router(model, tag, provided)`; an app with no route tags and no values passed from layers to
   handlers writes `Router(Model, [], {})`. `Router.build(routes, {})` closes it for `program`, which names only the
   model.
-- `Handler.static` serves a reply that does not depend on the request. Other handlers return `Try(Reply, Reply)`. Both sides are responses; `Err` is for replies that report a failure, and
-  middleware can tell them apart.
+- `Handler.static` serves a reply that does not depend on the request. Other handlers return `Try(Reply, Reply)`. Use `Err` to return an early reply with `?`.
+  `AfterHandler` sees the reply and its status. The pipeline has already removed the `Ok` or `Err` tag.
 
 ## Build and run
 

@@ -1,6 +1,10 @@
 """Shared integration package inputs and size limits."""
 
 
+VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
+VERSION_CORE = rf"({VERSION_NUMBER})\.({VERSION_NUMBER})\.({VERSION_NUMBER})"
+
+
 def package_files(package_root):
     return sorted(
         path

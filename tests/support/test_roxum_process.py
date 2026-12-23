@@ -1,12 +1,27 @@
 import os
+import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import expect_contract_marker
+from roxum_process import expect_contract_marker, resident_kib
 
 
 MARKER = b"roxum-contract-request-ok\n"
+
+
+class ResidentMemoryTests(unittest.TestCase):
+    @patch("roxum_process.subprocess.check_output")
+    def test_requires_a_positive_sample(self, output):
+        for value in ("", "invalid", "-1", "0"):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                output.return_value = value
+                resident_kib(42)
+        output.return_value = "  1\n"
+        self.assertEqual(resident_kib(42), 1)
+        output.side_effect = subprocess.CalledProcessError(1, "ps")
+        with self.assertRaises(subprocess.CalledProcessError):
+            resident_kib(42)
 
 
 class ContractMarkerTests(unittest.TestCase):
