@@ -466,14 +466,7 @@ pub const Session = struct {
                 request_host,
             );
         }) catch |conversion_error| switch (conversion_error) {
-            error.UnsupportedMethod => {
-                self.sendError(
-                    error_response.Kind.not_implemented,
-                    head.request_line.version,
-                );
-                return Outcome.close;
-            },
-            error.InvalidSpan, error.InvalidTarget => {
+            error.InvalidSpan => {
                 self.sendError(
                     error_response.Kind.bad_request,
                     head.request_line.version,

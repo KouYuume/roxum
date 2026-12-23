@@ -36,10 +36,10 @@ pub const RemoteAddress = union(enum) {
     },
 };
 
-pub const RequestError = error{
+pub const RequestError = HeadValidationError || ConversionError;
+
+const ConversionError = error{
     InvalidSpan,
-    InvalidTarget,
-    UnsupportedMethod,
     AllocationTooLarge,
     OutOfMemory,
 };
@@ -160,7 +160,7 @@ fn validateSegment(segment: []const u8) error{InvalidTarget}!void {
     }
 }
 
-/// Like `requestFromParsedBody`, for a head `validateParsedHead` already
+/// Builds a request from a head `validateParsedHead` already
 /// checked: its method and target are not parsed again.
 pub fn requestFromValidated(
     bytes: []const u8,
@@ -171,7 +171,7 @@ pub fn requestFromValidated(
     remote_address: RemoteAddress,
     request_id: []const u8,
     host: RequestHost,
-) RequestError!abi.HttpRequest {
+) ConversionError!abi.HttpRequest {
     return buildRequest(try validated.parsedFrom(bytes, request_line), versionOf(request_line), ParsedHeaders{ .bytes = bytes, .headers = headers }, body_source, remote_address, request_id, host);
 }
 
@@ -191,15 +191,7 @@ pub fn requestFromParsed(
     request_id: []const u8,
     host: RequestHost,
 ) RequestError!abi.HttpRequest {
-    return requestFromParsedBody(
-        bytes,
-        request_line,
-        headers,
-        .{ .bytes = body_bytes },
-        remote_address,
-        request_id,
-        host,
-    );
+    return buildRequest(try parseHead(bytes, request_line), versionOf(request_line), ParsedHeaders{ .bytes = bytes, .headers = headers }, BodySource{ .bytes = body_bytes }, remote_address, request_id, host);
 }
 
 pub const BodySource = union(enum) {
@@ -222,7 +214,7 @@ const ParsedHeaders = struct {
     fn len(self: @This()) usize {
         return self.headers.len;
     }
-    fn at(self: @This(), index: usize) RequestError!MetadataHeader {
+    fn at(self: @This(), index: usize) ConversionError!MetadataHeader {
         const header = self.headers[index];
         return .{ .name = try checkedSlice(self.bytes, header.name), .value = try checkedSlice(self.bytes, header.value) };
     }
@@ -232,7 +224,7 @@ const MetadataHeaders = struct {
     fn len(self: @This()) usize {
         return self.headers.len;
     }
-    fn at(self: @This(), index: usize) RequestError!MetadataHeader {
+    fn at(self: @This(), index: usize) ConversionError!MetadataHeader {
         return self.headers[index];
     }
 };
@@ -248,19 +240,7 @@ pub fn requestFromMetadata(metadata: Metadata, body: []const u8, remote: RemoteA
     return buildRequest(.{ .method = metadata.method, .raw_target = metadata.target, .target = target }, metadata.version, MetadataHeaders{ .headers = metadata.headers }, .{ .bytes = body }, remote, id, host);
 }
 
-fn requestFromParsedBody(
-    bytes: []const u8,
-    request_line: RequestLine,
-    headers: []const Header,
-    body_source: BodySource,
-    remote_address: RemoteAddress,
-    request_id: []const u8,
-    host: RequestHost,
-) RequestError!abi.HttpRequest {
-    return buildRequest(try parseHead(bytes, request_line), versionOf(request_line), ParsedHeaders{ .bytes = bytes, .headers = headers }, body_source, remote_address, request_id, host);
-}
-
-fn buildRequest(parsed_head: ParsedHead, version: abi.HttpVersion, headers: anytype, body_source: BodySource, remote_address: RemoteAddress, request_id: []const u8, host: RequestHost) RequestError!abi.HttpRequest {
+fn buildRequest(parsed_head: ParsedHead, version: abi.HttpVersion, headers: anytype, body_source: BodySource, remote_address: RemoteAddress, request_id: []const u8, host: RequestHost) ConversionError!abi.HttpRequest {
     var shared = try SharedBytes.init(
         try sharedLength(parsed_head, headers, request_id),
         host,
@@ -418,7 +398,7 @@ fn requestHeaders(
     headers: anytype,
     shared: *SharedBytes,
     host: RequestHost,
-) RequestError!abi.RocList(abi.HttpRequestHeader) {
+) ConversionError!abi.RocList(abi.HttpRequestHeader) {
     var result = try allocateRocList(
         abi.HttpRequestHeader,
         true,
@@ -453,13 +433,13 @@ fn sharedLength(
     parsed_head: ParsedHead,
     headers: anytype,
     request_id: []const u8,
-) RequestError!usize {
+) ConversionError!usize {
     var total: usize = 0;
     const add = struct {
-        fn list(sum: *usize, length: usize) RequestError!void {
+        fn list(sum: *usize, length: usize) ConversionError!void {
             sum.* = std.math.add(usize, sum.*, length) catch return error.AllocationTooLarge;
         }
-        fn str(sum: *usize, length: usize) RequestError!void {
+        fn str(sum: *usize, length: usize) ConversionError!void {
             if (!SharedBytes.isInline(length)) try list(sum, length);
         }
     };
@@ -493,7 +473,7 @@ const SharedBytes = struct {
         return length < @sizeOf(abi.RocStr);
     }
 
-    fn init(length: usize, host: RequestHost) RequestError!SharedBytes {
+    fn init(length: usize, host: RequestHost) ConversionError!SharedBytes {
         const backing = try allocateRocList(u8, false, length, host);
         return .{ .data = backing.elements_ptr, .length = length };
     }
@@ -552,7 +532,7 @@ const SharedBytes = struct {
 fn requestBodyFromSlice(
     bytes: []const u8,
     host: RequestHost,
-) RequestError!abi.HttpRequestBody {
+) ConversionError!abi.HttpRequestBody {
     var result: abi.HttpRequestBody = undefined;
     if (bytes.len == 0) {
         result.tag = abi.HttpRequestBodyTag.Empty;
@@ -627,7 +607,7 @@ fn ipv6ToRoc(segments: [8]u16) abi.HttpIpAddr {
 pub fn rocByteListFromSliceChecked(
     items: []const u8,
     host: RequestHost,
-) RequestError!abi.RocListWith(u8, false) {
+) ConversionError!abi.RocListWith(u8, false) {
     const result = try allocateRocList(
         u8,
         false,
@@ -644,7 +624,7 @@ fn allocateRocList(
     comptime elements_refcounted: bool,
     length: usize,
     host: RequestHost,
-) RequestError!abi.RocListWith(T, elements_refcounted) {
+) ConversionError!abi.RocListWith(T, elements_refcounted) {
     const List = abi.RocListWith(T, elements_refcounted);
     if (length == 0) return List.empty();
 
@@ -693,7 +673,7 @@ fn allocateRocList(
     };
 }
 
-fn encodeCapacity(length: usize) RequestError!usize {
+fn encodeCapacity(length: usize) ConversionError!usize {
     const maximum = std.math.maxInt(usize) >> 1;
     if (length > maximum) return error.AllocationTooLarge;
     return length << 1;
