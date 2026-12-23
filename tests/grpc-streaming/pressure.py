@@ -197,7 +197,7 @@ class Peer:
             self.flush()
 
 
-def rss_tree(pid):
+def rss_tree(pid, workers):
     """Resident bytes of the server supervisor and its workers (not this client)."""
     rows = [tuple(map(int, line.split())) for line in subprocess.check_output(
         ['ps', '-axo', 'pid=,ppid=,rss='], text=True).splitlines() if line.strip()]
@@ -207,7 +207,11 @@ def rss_tree(pid):
         if children <= included:
             break
         included |= children
-    return sum(rss * 1024 for child, _, rss in rows if child in included)
+    samples = {child: rss for child, _, rss in rows if child in included}
+    for expected in {pid, *workers}:
+        if samples.get(expected, 0) <= 0:
+            raise RuntimeError(f'missing or invalid RSS for PID {expected} in server tree: {samples}')
+    return sum(samples.values()) * 1024
 
 
 def verify(executable, unix, mode, backend):
@@ -218,12 +222,16 @@ def verify(executable, unix, mode, backend):
             process, transport = stack.enter_context(listener(executable, directory, errors, unix, mode, backend))
             workers = set(ready_workers(process))
             connect = transport.connect
+
+            def sample_rss():
+                return rss_tree(process.pid, workers)
+
             def verify_recovery():
                 with connect() as probe:
                     Peer(probe).consume(1, lambda _: None)
 
             if mode != 'proxy':
-                input_lifecycle.long_inputs(transport.channel, lambda: rss_tree(process.pid), backend)
+                input_lifecycle.long_inputs(transport.channel, sample_rss, backend)
                 input_lifecycle.interrupted_inputs(connect, transport.channel, verify_recovery)
                 input_lifecycle.deadlines(connect)
                 verify_recovery()
@@ -240,12 +248,12 @@ def verify(executable, unix, mode, backend):
                     peer.reset(stream)
                 samples = []
                 def checkpoint(count):
-                    samples.append((count, rss_tree(process.pid)))
+                    samples.append((count, sample_rss()))
                     # Probe while the long request is still alive: retaining its
                     # history must not be hidden by end-of-request cleanup.
                     with connect() as probe:
                         Peer(probe).echo()
-                # 32 MiB traverses an 8 MiB request budget, with fixed 64 KiB credit.
+                # The process shares an 8 MiB request budget across the stream and Echo.
                 count = 256 if mode == 'proxy' else 8192
                 stream, prefix = peer.stall(count, retain=True)
                 peer.consume(count, checkpoint, stream, prefix)

@@ -20,8 +20,18 @@ def check_initial_fields(headers):
     assert not any(k == 'grpc-status' for k, _ in headers), headers
 
 
-def await_marker(progress, expected, seconds):
+def await_marker(progress, expected, seconds, *, ack=None):
     deadline = time.monotonic() + seconds
+    if ack is not None:
+        call, index = ack
+        # next() otherwise waits for the whole RPC's 60-second timeout.
+        timer = threading.Timer(deadline - time.monotonic(), call.cancel)
+        timer.start()
+        try:
+            reply = next(call)
+        finally:
+            timer.cancel()
+        assert reply == messages.Update(sequence=index, text='ack'), reply
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             count = progress(timeout=min(5, remaining))
@@ -64,11 +74,9 @@ def long_inputs(channel_for_target, sample_rss, backend):
             samples = []
             try:
                 for ordinal, index in enumerate(checkpoints, 1):
-                    if duplex:
-                        assert next(call) == messages.Update(sequence=index, text='ack')
                     # The RPC is still open and its request iterator cannot run
                     # ahead. A concurrent Unary confirms application consumption.
-                    await_marker(progress, baseline + ordinal, 20)
+                    await_marker(progress, baseline + ordinal, 20, ack=(call, index) if duplex else None)
                     samples.append(sample_rss())
                     gates[index].set()
                 if duplex:

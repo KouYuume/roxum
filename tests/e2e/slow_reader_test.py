@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 import http.client
+import json
 import os
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import pathlib
 import select
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, children, expected_thread_count, ready_workers  # noqa: E402
+from roxum_process import read_port, expected_thread_count, ready_workers, stop  # noqa: E402
 
 LARGE_BYTES = 4 * 1024 * 1024
 
@@ -26,7 +28,10 @@ def quick_request(port):
             if not part:
                 break
             response.extend(part)
-    if not response.startswith(b"HTTP/1.1 200 "):
+    head, end, body = response.partition(b"\r\n\r\n")
+    fields = head.lower().split(b"\r\n")[1:]
+    framing = [line for line in fields if line.startswith((b"content-length:", b"transfer-encoding:"))]
+    if not end or not head.startswith(b"HTTP/1.1 200 ") or framing != [b"content-length: 0"] or body:
         raise RuntimeError(f"unexpected response: {bytes(response[:64])!r}")
     return time.monotonic() - started
 
@@ -117,25 +122,50 @@ def check_slow_stream_readers(port, worker_count):
             client.close()
 
 
-def check_abandoned_streams(server, port, worker_count):
+def check_disconnect_log(log, count, workers):
+    entries = (json.loads(line) for line in log if line.startswith(b"{"))
+    streams = [entry for entry in entries if entry.get("route") == "/stream-large"]
+    if len(streams) != count:
+        raise RuntimeError(f"expected {count} interrupted streams, saw {len(streams)}")
+    for entry in streams:
+        if (entry["pid"] not in workers or entry["status"] != 200 or entry["outcome"] != "client_closed"
+                or not 0 < entry["body_bytes"] < STREAM_BYTES):
+            raise RuntimeError(f"expected a client disconnect during the stream: {entry}")
+
+
+def check_abandoned_streams(executable, worker_count):
     # Clients that close mid-stream: the Roc thread releases each stream's
     # producer and heap. A leak or double free would end the worker (the
     # contract allocator build checks every stream), so the workers must
     # stay the same processes and keep answering.
-    workers = sorted(children(server.pid))
-    for _ in range(worker_count * 4):
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
-            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
-            client.sendall(b"GET /stream-large HTTP/1.1\r\nHost: x\r\n\r\n")
-            with http.client.HTTPResponse(client) as response:
-                response.begin()
-                if response.status != 200 or not response.chunked or response.read(1) != b"x":
-                    raise RuntimeError("stream did not start before disconnect")
-    time.sleep(1)
-    for _ in range(worker_count * 2):
-        quick_request(port)
-    if sorted(children(server.pid)) != workers:
-        raise RuntimeError("a worker restarted after clients abandoned their streams")
+    count = worker_count * 4
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as log:
+        pathlib.Path(directory, "test-access-log").write_text("json")
+        server = subprocess.Popen([os.path.abspath(executable)], cwd=directory, stdout=subprocess.PIPE,
+                                  stderr=log, start_new_session=True)
+        try:
+            port = read_port(server)
+            workers = set(ready_workers(server))
+            for _ in range(count):
+                with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+                    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+                    client.sendall(b"GET /stream-large HTTP/1.1\r\nHost: x\r\n\r\n")
+                    with http.client.HTTPResponse(client) as response:
+                        response.begin()
+                        # Read one complete writer payload before abandoning the rest.
+                        if response.status != 200 or not response.chunked or response.read(65536) != b"x" * 65536:
+                            raise RuntimeError("stream did not start before disconnect")
+            for _ in range(worker_count * 2):
+                quick_request(port)
+            if set(ready_workers(server)) != workers:
+                raise RuntimeError("a worker restarted after clients abandoned their streams")
+        finally:
+            status = stop(server)
+            server.stdout.close()
+        if status != 0:
+            raise RuntimeError(f"server shutdown returned {status}")
+        log.seek(0)
+        check_disconnect_log(log, count, workers)
 
 
 ECHO_BYTES = 16 * 1024
@@ -309,7 +339,6 @@ def main():
             b"POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello",
         )
         check_continue_behind_full_send_buffer(port)
-        check_abandoned_streams(server, port, worker_count)
 
         os.killpg(server.pid, signal.SIGTERM)
         if server.wait(timeout=6) != 0:
@@ -320,6 +349,7 @@ def main():
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)
             server.wait(timeout=6)
+    check_abandoned_streams(sys.argv[1], worker_count)
 
 
 if __name__ == "__main__":

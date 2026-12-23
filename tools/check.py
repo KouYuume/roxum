@@ -225,7 +225,8 @@ TESTS = [
                  ["bash", "tests/guide/docs.sh"]]),
     Test("test-e2e", {"echo": "tests/e2e/app.roc"},
          ["zig", "build", "test-e2e", "-Dopt={opt}", "-Dcontract-alloc={contract_bool}", "-De2e-readiness=false"],
-         env={"ROXUM_PREBUILT_EXE": "{exe:echo}"}, timing=True, alone=True),
+         env={"ROXUM_PREBUILT_EXE": "{exe:echo}"}, timing=True, alone=True,
+         checks=[["python3", "tests/e2e/test_recovery.py"]]),
 ]
 
 COMMANDS = [

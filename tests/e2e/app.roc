@@ -10,6 +10,7 @@ import pf.ResponseHeader
 import pf.HeaderName
 import pf.HeaderValue
 import pf.Extract
+import pf.File
 import pf.ResponseWriter
 import pf.Reply
 import pf.Log
@@ -59,6 +60,12 @@ init! = |{}| {
 		model: {},
 		listen: {
 			endpoint: Server.Endpoint.Tcp({ address: IpAddr.V4((127, 0, 0, 1)), port: 0 }),
+			# Only the disconnect fixture needs a completion record for each stream.
+			access_log: if File.read_utf8!("test-access-log", 4) == Ok("json") {
+				Server.AccessLog.JsonLines
+			} else {
+				Server.AccessLog.Off
+			},
 			timeouts: Server.Timeouts.defaults,
 			limits: Server.Limits.defaults,
 		},

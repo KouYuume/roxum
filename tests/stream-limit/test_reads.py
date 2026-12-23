@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import check_busy, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_busy, check_limit, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -23,6 +23,16 @@ def packets(data):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_long_stream_needs_the_same_worker_after_recovery(self):
+        ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        with (patch("verify.subprocess.Popen"), patch("verify.read_port", return_value=1234),
+              patch("verify.ready_workers", side_effect=[[7], [8]]),
+              patch("verify.socket.create_connection"),
+              patch("verify.read_head", side_effect=[HEAD, BUSY, BUSY, BUSY]),
+              patch("verify.request", side_effect=[ok, b"HTTP/1.1 200 OK\r\n\r\n", BUSY, FULL, FULL])):
+            with self.assertRaisesRegex(RuntimeError, "worker restart hid /long"):
+                check_limit("fixture")
+
     def test_slot_must_still_be_occupied_before_close(self):
         check_busy(BUSY)
         for response in (FULL, BUSY.replace(b"503", b"200"), BUSY[:-1]):
