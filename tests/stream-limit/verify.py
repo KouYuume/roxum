@@ -126,7 +126,8 @@ def check_limit(executable):
         stalled = []
         try:
             port = read_port(server)
-            worker_count = len(ready_workers(server))
+            workers = set(ready_workers(server))
+            worker_count = len(workers)
 
             for _ in range(worker_count * 4):
                 client = socket.create_connection(("127.0.0.1", port), timeout=5)
@@ -144,11 +145,17 @@ def check_limit(executable):
 
             # Responses that are not streams, and a stream answering HEAD,
             # need no stream slot.
-            for method, path in (("GET", "/"), ("HEAD", "/long")):
+            for method, path, expected in (("GET", "/", b"ok"), ("HEAD", "/long", b"")):
                 response = request(port, method, path)
-                if not response.startswith(b"HTTP/1.1 200 "):
+                head, separator, body = response.partition(b"\r\n\r\n")
+                if (not separator or not head.startswith(b"HTTP/1.1 200 ") or body != expected
+                        or (method == "GET" and not has_framing(head, b"content-length: 2"))):
                     raise RuntimeError(f"{method} {path} at the stream limit: {response[:40]!r}")
 
+            # Only a full set of workers guarantees that a fresh connection
+            # reaches an occupied slot. This includes the single-worker fixture.
+            if served == worker_count:
+                check_busy(request(port, "GET", "/short"))
             for client in stalled:
                 client.close()
             stalled.clear()
@@ -156,6 +163,8 @@ def check_limit(executable):
             # Closed streams give their slots back.
             for _ in range(worker_count * 2):
                 wait_for_slot(port, 5, "stream slots did not come back", interval=0.1)
+            if set(ready_workers(server)) != workers:
+                raise RuntimeError("worker restart hid /long cancellation failure")
 
             if stop(server) != 0:
                 raise RuntimeError(f"server shutdown returned {server.returncode}")

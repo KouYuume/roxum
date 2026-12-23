@@ -168,7 +168,7 @@ def check_negotiation(port, send, page_size):
               (expected, "accept-encoding", None, None, "kept",
                f"bytes */{page_size}" if expected == 416 else None, b""))
 
-    for path in ("/json", "/events-x", "/stream", "/file/page.html", "/pre/page.html"):
+    for path in ("/json", "/events-x", "/grpcatalog", "/stream", "/file/page.html", "/pre/page.html"):
         for fields in ({"accept-encoding": "br, identity;q=0"}, {"accept-encoding": "*;q=0"},
                        {"accept-encoding": "gzip;q=0", "Accept-Encoding": "identity;q=0"}):
             status, headers, body = send(port, path, fields)
@@ -181,7 +181,7 @@ def check_negotiation(port, send, page_size):
         expected = (406, "accept-encoding", b"") if size > 32 else (200, None, b"x" * size)
         check(f"identity refusal at {size} bytes", (status, headers.get("vary"), body), expected)
 
-    for path in ("/small", "/image", "/svg-extra", "/plain"):
+    for path in ("/small", "/image", "/svg-extra", "/grpc", "/plain"):
         status, headers, _ = send(port, path, {"accept-encoding": "*;q=0"})
         check(f"{path} remains outside negotiation", (status, headers.get("vary")), (200, None))
 
@@ -428,7 +428,7 @@ def main(executable):
         status, plain_headers, plain = request(port, "/json")
         check("/json without Accept-Encoding", (status, plain_headers.get("content-encoding"), plain_headers.get("vary")),
               (200, None, "accept-encoding"))
-        for path in ("/json", "/large", "/svg", "/events-x"):
+        for path in ("/json", "/large", "/svg", "/events-x", "/grpcatalog"):
             status, headers, body = request(port, path, GZIP)
             check(f"{path} compressed", (status, headers.get("content-encoding"), headers.get("vary")), (200, "gzip", "accept-encoding"))
             check(f"{path} decompresses", gzip.decompress(body), request(port, path)[2])
@@ -447,7 +447,7 @@ def main(executable):
 
         for path, label in (("/small", "a body of 32 bytes or less"), ("/image", "an image"),
                             ("/encoded", "an encoded body"), ("/narrow", "below the route's above_bytes"),
-                            ("/plain", "a route without the layer")):
+                            ("/grpc", "a gRPC response"), ("/plain", "a route without the layer")):
             status, headers, body = request(port, path, GZIP)
             expected_encoding = "br" if path == "/encoded" else None
             check(label, (status, headers.get("content-encoding")), (200, expected_encoding))

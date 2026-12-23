@@ -405,7 +405,7 @@ pub const Session = struct {
         });
         defer allocator_context.clearCurrent();
 
-        const use_stream = request_reader.hasBody(head.framing);
+        const use_stream = head.framing.hasBody();
         var body_stream: request_reader.BodyStream = undefined;
         var body_stream_active = false;
         defer if (body_stream_active) body_effect.deactivate();

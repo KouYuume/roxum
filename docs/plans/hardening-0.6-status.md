@@ -1002,3 +1002,33 @@ The [PostgreSQL compatibility inputs](../../integrations/compatibility.json)
 include the TOML file embedded by the example. The manifest failure matrix
 checks that omitting it invalidates the recorded digest. Release and
 manifest version checks require canonical ASCII decimal components.
+
+### Link generation and recovery checks
+
+On arm64mac, a nested `author.id` could replace the top-level `id` in
+`Path.url` on all three backends. The [link tests](../../platform/Path.roc)
+now require the error to name the outer field. The same backends preserved
+the values of 24 scalar inputs through link generation and route matching.
+The [compression tests](../../tests/compression/verify.py) distinguish gRPC
+from media types that merely share its prefix. The
+[routing guide](../guides/routing.md#testing-route-responses) explains when
+to test content coding with a listener.
+
+On arm64mac with tracking and dev, the [gRPC checks](../../tests/grpc-streaming/README.md)
+rejected a process snapshot missing the worker even with positive supervisor
+RSS, and a Chat acknowledgement held at the client for 21 seconds. The
+[stream limit check](../../tests/stream-limit/verify.py) rejected a simulated
+worker replacement after disconnect. The [HTTP/1 checks](../../tests/e2e/slow_reader_test.py)
+require a complete recovery response and an access log entry confirming each
+interrupted stream.
+
+The [Protobuf distribution](../../tools/protobuf_distribution.py) shares the
+core version grammar. The [release tests](../../tests/release/test_release_version.py)
+cover entries outside the changelog sections and hidden entries in HTML
+comments. The [runner](../../tools/check.py) lists and accepts `--only fuzz-router`
+on the two targets supported by the router campaign.
+
+The HTTP/1 reader, expectation check and event loop share the body framing
+decision. The framing and chunked parsers share the ASCII matching helper.
+The reader no longer re-exports an unused framing alias or forwards a
+deadline through a separate method.

@@ -136,7 +136,11 @@ def verify_duplex(channel):
 def wait_for_observation(observed, before):
     deadline = time.monotonic() + 5
     while (left := deadline - time.monotonic()) > 0:
-        if observed(timeout=min(3, left)) != before and time.monotonic() < deadline:
+        count = observed(timeout=min(3, left))
+        if count == before:
+            continue
+        assert count == before + 1, ('unexpected duplex input count', before, count)
+        if time.monotonic() < deadline:
             return
     raise AssertionError('duplex input stalled behind output')
 

@@ -10,6 +10,15 @@ pub const BodyFraming = union(enum) {
     none,
     content_length: u64,
     chunked,
+
+    /// Even an empty chunked body requires reading its terminating chunk.
+    pub fn hasBody(self: BodyFraming) bool {
+        return switch (self) {
+            BodyFraming.none => false,
+            BodyFraming.content_length => |length| length != 0,
+            BodyFraming.chunked => true,
+        };
+    }
 };
 
 const HeaderKind = enum {
@@ -44,15 +53,15 @@ const HeaderNameMatcher = struct {
                 't' => HeaderNameCandidate.transfer_encoding,
                 else => HeaderNameCandidate.other,
             },
-            HeaderNameCandidate.host => if (matchesAt("host", index, byte))
+            HeaderNameCandidate.host => if (syntax.matchesAt("host", index, byte))
                 HeaderNameCandidate.host
             else
                 HeaderNameCandidate.other,
-            HeaderNameCandidate.content_length => if (matchesAt("content-length", index, byte))
+            HeaderNameCandidate.content_length => if (syntax.matchesAt("content-length", index, byte))
                 HeaderNameCandidate.content_length
             else
                 HeaderNameCandidate.other,
-            HeaderNameCandidate.transfer_encoding => if (matchesAt("transfer-encoding", index, byte))
+            HeaderNameCandidate.transfer_encoding => if (syntax.matchesAt("transfer-encoding", index, byte))
                 HeaderNameCandidate.transfer_encoding
             else
                 HeaderNameCandidate.other,
@@ -246,7 +255,7 @@ const TransferEncodingTracker = struct {
 
     fn consumeCodingByte(self: *TransferEncodingTracker, byte: u8) void {
         self.coding_maybe_chunked = self.coding_maybe_chunked and
-            matchesAt("chunked", self.coding_length, byte);
+            syntax.matchesAt("chunked", self.coding_length, byte);
         self.coding_length += 1;
     }
 
@@ -370,8 +379,3 @@ pub const Tracker = struct {
         return HeadResult{ .framing = BodyFraming.none };
     }
 };
-
-fn matchesAt(expected: []const u8, index: usize, byte: u8) bool {
-    return index < expected.len and
-        std.ascii.toLower(byte) == expected[index];
-}

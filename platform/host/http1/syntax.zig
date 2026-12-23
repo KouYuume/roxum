@@ -198,6 +198,10 @@ fn invalidFieldBytes(block: FieldVector) FieldMask {
     return (below_space & not_tab) | is_delete;
 }
 
+pub fn matchesAt(lowercase: []const u8, index: usize, byte: u8) bool {
+    return index < lowercase.len and std.ascii.toLower(byte) == lowercase[index];
+}
+
 pub fn isOptionalWhitespace(byte: u8) bool {
     return byte == ' ' or byte == '\t';
 }

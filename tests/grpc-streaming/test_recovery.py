@@ -24,6 +24,33 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_rss_requires_supervisor_and_every_initial_worker(self):
+        rows = ['10 1 5', '11 10 2', '12 10 1']
+        for missing in ([], [rows[0]], rows[1:], rows[:2], rows[:2] + ['12 1 1']):
+            with self.subTest(rows=missing), patch.object(
+                pressure.subprocess, 'check_output', return_value='\n'.join(missing)
+            ):
+                with self.assertRaisesRegex(RuntimeError, 'RSS'):
+                    pressure.rss_tree(10, {11, 12})
+
+    def test_rss_checks_each_process_before_summing_the_tree(self):
+        for pid in (10, 11):
+            for rss in (-1, 0, 1):
+                # Include a descendant and an unrelated process in the same snapshot.
+                rows = f'10 1 {rss if pid == 10 else 2}\n11 10 {rss if pid == 11 else 2}\n12 11 3\n13 1 8'
+                with self.subTest(pid=pid, rss=rss), patch.object(pressure.subprocess, 'check_output', return_value=rows):
+                    if rss > 0:
+                        self.assertEqual(pressure.rss_tree(10, {11}), 6 * 1024)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, f'RSS for PID {pid}'):
+                            pressure.rss_tree(10, {11})
+
+    def test_duplex_observation_requires_one_new_message(self):
+        verify.wait_for_observation(Mock(side_effect=[2, 3]), 2)
+        for after in (0, 1, 4):
+            with self.subTest(after=after), self.assertRaisesRegex(AssertionError, 'duplex input count'):
+                verify.wait_for_observation(Mock(side_effect=[after]), 2)
+
     def test_duplex_observation_includes_last_echo(self):
         for elapsed in (4.999, 5, 5.001):
             with self.subTest(elapsed=elapsed), patch.object(verify, 'time', Clock()) as clock:
@@ -179,6 +206,57 @@ class RecoveryTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(AssertionError, 'checkpoint'):
                             input_lifecycle.await_marker(progress, 1, seconds)
+
+    def test_chat_ack_and_echo_share_the_checkpoint_deadline(self):
+        for ack_time, echo_time in ((19.999, 19.999), (20, None), (20.001, None), (19, 20)):
+            with self.subTest(ack=ack_time, echo=echo_time), patch.object(input_lifecycle, 'time', Clock()) as clock:
+                def ack():
+                    clock.now = ack_time
+                    return input_lifecycle.messages.Update(sequence=256, text='ack')
+
+                def progress(timeout):
+                    self.assertAlmostEqual(timeout, 20 - ack_time)
+                    clock.now = echo_time
+                    return 1
+
+                call = Mock()
+                call.__next__ = Mock(side_effect=ack)
+                probe = Mock(side_effect=progress)
+                if echo_time is not None and echo_time < 20:
+                    input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'checkpoint'):
+                        input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                self.assertEqual(probe.call_count, int(echo_time is not None))
+
+    def test_chat_ack_wait_is_cancellable_and_disarms_the_timer(self):
+        for stalled in (False, True):
+            with self.subTest(stalled=stalled), patch.object(input_lifecycle, 'time', Clock()), patch.object(
+                input_lifecycle.threading, 'Timer'
+            ) as timer:
+                call = Mock()
+                probe = Mock(return_value=1)
+
+                def ack():
+                    timer.assert_called_once_with(20, call.cancel)
+                    timer.return_value.start.assert_called_once_with()
+                    timer.return_value.cancel.assert_not_called()
+                    if stalled:
+                        timer.call_args.args[1]()
+                        raise input_lifecycle.grpc.RpcError()
+                    return input_lifecycle.messages.Update(sequence=256, text='ack')
+
+                call.__next__ = Mock(side_effect=ack)
+                if stalled:
+                    with self.assertRaises(input_lifecycle.grpc.RpcError):
+                        input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                    call.cancel.assert_called_once_with()
+                    probe.assert_not_called()
+                else:
+                    input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                    call.cancel.assert_not_called()
+                    probe.assert_called_once()
+                timer.return_value.cancel.assert_called_once_with()
 
     def test_marker_retry_shares_deadline(self):
         with patch.object(input_lifecycle, 'time', Clock()) as clock:

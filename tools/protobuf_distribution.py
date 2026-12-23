@@ -11,6 +11,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from integration_manifest import VERSION_CORE
+
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("release_integrations", ROOT / "tools/release-integrations.py")
 release_helpers = importlib.util.module_from_spec(_spec)
@@ -25,7 +27,8 @@ def compatibility(root=ROOT):
     schema_version = value.get('schema_version') if isinstance(value, dict) else None
     if type(schema_version) is not int or schema_version != 1:
         raise ValueError('unsupported Protobuf compatibility schema')
-    if not re.fullmatch(r'\d+\.\d+\.\d+', value['version']):
+    version = value.get('version')
+    if not isinstance(version, str) or not re.fullmatch(VERSION_CORE, version):
         raise ValueError('invalid Protobuf version')
     if not re.fullmatch(r'[0-9a-f]{40}', value['roc_revision']) or value['roc_revision'] != (root / '.roc-revision').read_text().strip():
         raise ValueError('Protobuf compiler compatibility is stale')

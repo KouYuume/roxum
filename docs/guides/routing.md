@@ -194,5 +194,8 @@ roc build --opt=dev --output=route-tests tests/guide/route-responses.roc
 `--check-init` runs initialization once, including any effects the app calls.
 An initialization error exits with status 1. Success exits with status 0 before
 the host binds a listener or starts serving traffic. These tests exercise Roc
-routing and finite responses. Use listener tests for wire framing, streaming
-and host resource limits.
+routing and finite responses. The returned response precedes content coding
+negotiation by [`Compression.layer`](files.md#compressing-responses). A handler's 200
+can still become a 406 when the client rejects all available codings. Use a
+listener test for that status, `Vary`, the encoded body, wire framing,
+streaming and host resource limits.

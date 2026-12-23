@@ -9,7 +9,7 @@ thread per process. The dev and speed backends run two. Regenerate the committed
 
 The upload fixture checks empty and multiple input messages, fragmented and coalesced envelopes, truncated input, and rejection before client half-close.
 
-The generated duplex client waits for its first acknowledgement before sending its second request. A separate call receives final status while its request iterator is still open. Both half-close orders run over direct TLS, cleartext TCP and Unix sockets, and through the TLS proxy. A direct HTTP/2 peer withholds stream credit after 8 KiB of a large reply. A separate Echo must confirm processing of the second request before five seconds elapse while output is blocked. The peer then resets the stream or restores credit and checks the completed envelope and error trailers. A small input also forces a codec allocation failure while output is stalled, exercising both reset and successful delivery of the remaining bytes followed by status 8.
+The generated duplex client waits for its first acknowledgement before sending its second request. A separate call receives final status while its request iterator is still open. Both half-close orders run over direct TLS, cleartext TCP and Unix sockets, and through the TLS proxy. A direct HTTP/2 peer withholds stream credit after 8 KiB of a large reply. While output is blocked, a separate Echo must observe the input counter increase by exactly one before five seconds elapse. The peer then resets the stream or restores credit and checks the completed envelope and error trailers. A small input also forces a codec allocation failure while output is stalled, exercising both reset and successful delivery of the remaining bytes followed by status 8.
 
 The server-streaming fixture covers ordered output, zero-message success, initial/trailing metadata,
 application failure before and after output, invalid success-as-failure status,
@@ -26,8 +26,10 @@ exercises streaming from extracted artifacts through the release verification.
 
 ## Resource and lifecycle acceptance
 
-`acceptance.roc` runs with two concurrent requests, one writer and an 8 MiB per-request
-memory budget. Direct TLS, cleartext TCP and Unix listeners exercise these workloads:
+`acceptance.roc` allows two concurrent requests and one writer per worker process.
+Requests in that process share an 8 MiB [request memory budget](../../docs/guides/deployment.md#limits-and-overload)
+that governs admission and outbound reads.
+Direct TLS, cleartext TCP and Unix listeners exercise these workloads.
 
 | RPC | Workload and observable result |
 |---|---|
@@ -37,14 +39,17 @@ memory budget. Direct TLS, cleartext TCP and Unix listeners exercise these workl
 | Deadline expiry | Withhold credit partway through a duplex response. A later client-streaming deadline expires on incomplete input. Restore duplex credit and check both calls' wire status (`DEADLINE_EXCEEDED`) and the incomplete response prefix. |
 | Shutdown | Signal the server after a duplex acknowledgement. On TCP, send a second message and half-close after GOAWAY. Require its acknowledgement, final OK and a clean exit. Direct TLS also requires authenticated EOF. On Unix, keep the request open past the drain timeout and require a forced exit and a diagnostic for the cut connection. |
 
-The server-streaming workload samples server-process-tree RSS at the same payload
-sizes as the input workloads. After the 4 MiB warmup, compiled-backend samples
-must stay within 8 MiB of the first sample. Interpreter RSS includes its compiler
-heap and is recorded for observation. All backends enforce the request budget
-and check the worker PID set before shutdown. Writer recovery must observe HTTP 200 before the
-five-second deadline, retrying only an admission rejection (503). Input checkpoints
-have five seconds after interruptions and 20 seconds during long uploads. Each Echo
-probe gets at most five seconds or the remaining time, whichever is shorter.
+Watch, Submit and Chat sample the server process tree's RSS at 4, 16 and 32 MiB.
+Each sample must include positive RSS values for the supervisor and every original
+worker. The RSS check allows up to 8 MiB of growth over the 4 MiB sample on compiled
+backends. Interpreter RSS includes its compiler heap and is recorded for observation.
+All backends check the worker PID set before shutdown.
+
+Writer recovery must observe HTTP 200 before the five-second deadline, retrying
+only an admission rejection (503). Input checkpoints have five seconds after
+interruptions and 20 seconds during long uploads. The Chat acknowledgement and
+the subsequent Echo share that checkpoint deadline. Each Echo probe gets at
+most five seconds or the remaining time, whichever is shorter.
 A result observed at or after the deadline fails the check. The raw Echo probe requires HTTP 200 and exactly one final `grpc-status` field with value 0.
 
 The TLS-proxy pressure workload uses 256 output messages within the 30-second

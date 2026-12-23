@@ -34,7 +34,8 @@ Path :: Str.{
 	## The path with each parameter filled in from the record `params`.
 	## Static segments keep existing escapes and encode characters such as
 	## `?` and `#` as path data. Fields hold a `Str`, an integer, a `Dec`, or
-	## a `Bool`. Values are percent-encoded, so one cannot add a segment.
+	## a `Bool`. A nested record is invalid at its outer field. Values are
+	## percent-encoded, so one cannot add a segment.
 	## The slashes of a `{*rest}` value separate segments.
 	## Fails for a parameter with no value (`MissingParam`), a
 	## value for no parameter (`UnknownParam`), or a value the router would refuse:
@@ -58,7 +59,14 @@ Path :: Str.{
 		rename_field = |_, name| name
 
 		encode_record : Path.Values, U64, (Path.Values, (Path.Values, Str, (Path.Values -> Try(Path.Values, [])) -> Try(Path.Values, [])) -> Try(Path.Values, [])) -> Try(Path.Values, [])
-		encode_record = |state, _, write_fields| write_fields(state, |fields, name, write_value| write_value({ ..fields, field: name }))
+		encode_record = |state, _, write_fields|
+			if Str.is_empty(state.field) {
+				write_fields(state, |fields, name, write_value| write_value({ ..fields, field: name }))
+			} else {
+				# An empty value is invalid for every parameter. Keep the outer
+				# name so a nested field can never supply another parameter.
+				Path.Format.encode_str("", state)
+			}
 
 		encode_str : Str, Path.Values -> Try(Path.Values, [])
 		encode_str = |value, state| Ok({ ..state, entries: List.append(state.entries, (state.field, value)) })
@@ -183,7 +191,14 @@ expect Path.url(article, { id: "." }) == Err(InvalidValue("id"))
 expect Path.url(article, { id: ".." }) == Err(InvalidValue("id"))
 # A value that is not in a record has no name.
 expect Path.url(article, "1") == Err(UnknownParam(""))
-expect Path.url(article, { id: { nested: "1" } }) == Err(UnknownParam("nested"))
+# A record inside a field cannot capture a parameter, even with the same name.
+expect Path.url(article, { id: { nested: "1" } }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: { id: "1" } }) == Err(InvalidValue("id"))
+expect Path.url(article, { id: {} }) == Err(InvalidValue("id"))
+expect Path.url(article, { author: { id: "1" } }) == Err(UnknownParam("author"))
+expect Path.url(article, { id: "2", author: { id: "1" } }) == Err(UnknownParam("author"))
+expect Path.url(article, { id: "2", user: { id: "1" } }) == Err(UnknownParam("user"))
+expect Path.url(article, { id: "2", author: {} }) == Err(UnknownParam("author"))
 expect Path.url(Path.new("/"), {}) == Ok("/")
 expect Path.url(Path.new("/users/"), {}) == Ok("/users/")
 expect Path.url(Path.new("/orgs/{org}/users/{id}"), { id: 2.U64, org: "a" }) == Ok("/orgs/a/users/2")

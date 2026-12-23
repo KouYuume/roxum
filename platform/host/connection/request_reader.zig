@@ -8,7 +8,6 @@ const net = @import("../net.zig");
 
 pub const maximum_head_bytes = request_limits.maximum_head_bytes;
 pub const maximum_wire_bytes = request_limits.maximum_wire_bytes;
-pub const BodyFraming = http1.BodyFraming;
 
 pub const Timeouts = struct {
     first_byte_milliseconds: u64,
@@ -97,15 +96,6 @@ pub const StreamOptions = struct {
     send_continue: bool = false,
     predecoded: ?Predecoded = null,
 };
-
-/// Whether a request with this framing has body bytes to read.
-pub fn hasBody(framing: http1.BodyFraming) bool {
-    return switch (framing) {
-        http1.BodyFraming.none => false,
-        http1.BodyFraming.content_length => |length| length != 0,
-        http1.BodyFraming.chunked => true,
-    };
-}
 
 pub const BodyStream = struct {
     reader: *Reader,
@@ -530,7 +520,7 @@ pub const Reader = struct {
     /// through `beginBodyStream`, so the reader never buffers a whole body.
     pub fn finish(self: *Reader, head: Head) Request {
         std.debug.assert(self.head_pending);
-        std.debug.assert(!hasBody(head.framing));
+        std.debug.assert(!head.framing.hasBody());
         self.consumed_length = head.length;
         self.head_pending = false;
         return .{
@@ -554,22 +544,9 @@ pub const Reader = struct {
         head: Head,
         body_timeout_milliseconds: u64,
     ) Error!BodyStream {
-        return self.beginBodyStreamUntil(
-            socket,
-            head,
-            try net.Deadline.afterMilliseconds(body_timeout_milliseconds),
-        );
-    }
-
-    /// Like `beginBodyStream` with an absolute deadline, such as one the
-    /// event loop started when the head was complete.
-    pub fn beginBodyStreamUntil(
-        self: *Reader,
-        socket: net.Socket,
-        head: Head,
-        deadline: net.Deadline,
-    ) Error!BodyStream {
-        return self.beginBodyStreamWith(socket, head, .{ .deadline = deadline });
+        return self.beginBodyStreamWith(socket, head, .{
+            .deadline = try net.Deadline.afterMilliseconds(body_timeout_milliseconds),
+        });
     }
 
     /// Like `beginBodyStream`, with the body's limits, whether `100

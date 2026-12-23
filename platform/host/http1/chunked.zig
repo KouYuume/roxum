@@ -111,7 +111,7 @@ const TrailerNameMatcher = struct {
         inline for (forbidden_trailer_names, 0..) |name, index| {
             const mask = @as(u32, 1) << index;
             if ((self.candidates & mask) != 0 and
-                !matchesAt(name, self.length, byte))
+                !syntax.matchesAt(name, self.length, byte))
             {
                 self.candidates &= ~mask;
             }
@@ -455,9 +455,4 @@ fn hexValue(byte: u8) ?u64 {
         'a'...'f' => byte - 'a' + 10,
         else => null,
     };
-}
-
-fn matchesAt(expected: []const u8, index: usize, byte: u8) bool {
-    return index < expected.len and
-        std.ascii.toLower(byte) == expected[index];
 }
