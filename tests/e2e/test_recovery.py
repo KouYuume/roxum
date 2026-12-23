@@ -1,5 +1,5 @@
 """Negative controls for replies after an interrupted streaming response."""
-import io
+import socket
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -35,17 +35,31 @@ class RecoveryTests(unittest.TestCase):
                 exchange_until(client, b"", b"\r\n\r\nhello", 1)
 
     @patch("slow_reader_test.STREAM_BYTES", 2)
-    def test_stream_checks_decoded_body(self):
-        for extra in (b"", b"1\r\nz\r\n"):
-            client = Mock()
-            client.makefile.return_value = io.BytesIO(
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nxx\r\n" + extra + b"0\r\n\r\n")
-            client.recv.return_value = b""
-            if extra:
-                with self.assertRaises(RuntimeError):
-                    read_stream_to_end(client)
-            else:
-                self.assertEqual(read_stream_to_end(client), 2)
+    def test_stream_requires_exact_body_and_complete_termination(self):
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        body = b"2\r\nxx\r\n"
+        end = b"0\r\n\r\n"
+        for wire, valid in (
+            (body + end, True),
+            (b"1\r\nx\r\n1\r\nx\r\n" + end, True),
+            (b"2\r\nxy\r\n" + end, False),
+            (body + b"1\r\nz\r\n" + end, False),
+            (body[:-2] + end, False),
+            (body + end[:-2], False),
+            (body + end[:-1], False),
+            (body + end + b"z", False),
+            (body + end + end, False),
+        ):
+            with self.subTest(wire=wire):
+                sender, client = socket.socketpair()
+                with sender, client:
+                    sender.sendall(head + wire)
+                    sender.shutdown(socket.SHUT_WR)
+                    if valid:
+                        self.assertEqual(read_stream_to_end(client), 2)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            read_stream_to_end(client)
 
     def test_probe_requires_a_complete_empty_200(self):
         head = b"HTTP/1.1 200 \r\nContent-Length: 0\r\n\r\n"

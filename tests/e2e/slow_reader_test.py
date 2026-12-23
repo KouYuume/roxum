@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -65,19 +66,30 @@ STREAM_BYTES = 64 * STREAM_PART_BYTES
 
 
 def read_stream_to_end(client):
-    """Reads a chunked `/stream-large` response sent with `Connection: close`
-    and returns how many body bytes (`x`) arrived."""
+    """Check the fixture's extension-free chunks and trailer-free completion."""
     client.settimeout(10)
-    with http.client.HTTPResponse(client) as response:
-        response.begin()
-        if response.status != 200 or not response.chunked:
-            raise RuntimeError("expected a chunked 200 response")
-        body = response.read()
-        if body != b"x" * STREAM_BYTES:
-            raise RuntimeError(f"unexpected stream body ({len(body)} bytes)")
-    if client.recv(1):
-        raise RuntimeError("unexpected bytes after stream")
-    return len(body)
+    # Keep one reader through EOF so buffered bytes after the terminator remain visible.
+    with client.makefile("rb") as reader:
+        if not reader.readline().startswith(b"HTTP/1.1 200 "):
+            raise RuntimeError("expected a 200 response")
+        headers = http.client.parse_headers(reader)
+        if headers.get_all("Transfer-Encoding") != ["chunked"] or "Content-Length" in headers:
+            raise RuntimeError("expected chunked streaming")
+        received = 0
+        while True:
+            line = reader.readline()
+            if not re.fullmatch(rb"[0-9a-fA-F]+\r\n", line):
+                raise RuntimeError(f"invalid chunk size: {line[:64]!r}")
+            size = int(line, 16)
+            if size == 0:
+                if reader.read(2) != b"\r\n" or reader.read(1):
+                    raise RuntimeError("expected a final empty line followed by EOF")
+                return received
+            if size > STREAM_BYTES - received or reader.read(size) != b"x" * size:
+                raise RuntimeError("unexpected stream body")
+            if reader.read(2) != b"\r\n":
+                raise RuntimeError("missing chunk delimiter")
+            received += size
 
 
 def check_slow_stream_readers(port, worker_count):
