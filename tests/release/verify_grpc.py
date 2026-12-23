@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT / 'tests/support'))
 from roxum_process import read_port, stop
 sys.path.insert(0, str(ROOT / 'tests/grpc-unary'))
 from proxy import make_credentials
+sys.path.insert(0, str(ROOT / 'tools'))
+from protobuf_distribution import release_helpers
 
 
 def run(command, cwd, env=None):
@@ -86,7 +88,7 @@ def verify(url, http_log):
                 environment = {**os.environ, 'ROC_CACHE_DIR': str(root / ('roc-' + variant)),
                                'XDG_CACHE_HOME': str(root / ('xdg-' + variant))}
                 executable = example / ('server-' + variant)
-                run([os.environ.get('ROC_BIN', 'roc'), 'build', '--opt=' + backend,
+                run([release_helpers.roc_compiler(), 'build', '--opt=' + backend,
                      '--output=' + str(executable), source], example, environment)
                 after = http_log.read_text()
                 for artifact in (platform, grpc, wire):

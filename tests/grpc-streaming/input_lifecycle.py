@@ -227,12 +227,18 @@ def expect_ack(sock, client):
     assert data == expected
 
 
+def check_forced_drain(elapsed):
+    # acceptance.roc configures a 2 s drain. Allow one timer tick for rounding.
+    assert elapsed >= 1.999, f"connection cut after {elapsed:.6f}s"
+
+
 def drain(process, connect, forced):
     with connect() as sock:
         client = begin(sock, '/streaming.Exchange/Chat')
         client.send_data(1, envelope(messages.Request(count=1)))
         sock.sendall(client.data_to_send())
         expect_ack(sock, client)
+        started = time.monotonic()
         os.killpg(process.pid, signal.SIGTERM)
         # hyper-h2 closes the connection on GOAWAY. Decode that frame here so
         # the admitted stream can finish a second exchange after the signal.
@@ -243,6 +249,8 @@ def drain(process, connect, forced):
             while True:
                 header = reader.read(9)
                 if not header:
+                    if forced:
+                        check_forced_drain(time.monotonic() - started)
                     break
                 assert len(header) == 9
                 size = int.from_bytes(header[:3], 'big')

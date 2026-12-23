@@ -177,7 +177,10 @@ HttpClient := [].{
 					$hop = next_hop(hop, message.status, target)?
 					$redirects = $redirects + 1
 				}
-				_ => return Ok(response_of(decoded!(client, hop.method, message, started, timeout)?))
+				_ => {
+					response = response_of(decoded!(client, hop.method, message, started, timeout)?)
+					return finish_response(response, started, timeout, Instant.now!({}))
+				}
 			}
 		}
 	}
@@ -302,6 +305,22 @@ decoded! = |client, method, message, started, timeout| {
 			Err(DecompressFailed) => return Err(HttpClientInvalidResponse("the body does not decompress as its content-encoding says"))
 		}
 		$pending = $pending.drop_last(1)
+	}
+}
+
+# A final read can cross the deadline even when no decoding is needed.
+finish_response : Response, Instant, U64, Instant -> Try(Response, [HttpClientTimedOut])
+finish_response = |response, started, timeout, now| {
+	_ = remaining_milliseconds(started, timeout, now)?
+	Ok(response)
+}
+
+expect {
+	started = Instant.from_nanoseconds(5_000_000)
+	finish = |ns| finish_response(Response.from_status(200), started, 1, Instant.from_nanoseconds(ns))
+	match (finish(5_999_999), finish(6_000_000), finish(6_000_001)) {
+		(Ok(response), Err(HttpClientTimedOut), Err(HttpClientTimedOut)) => response.status() == 200
+		_ => Bool.False
 	}
 }
 
@@ -436,7 +455,7 @@ attempt! = |client, hop, started, timeout, reuse_idle| {
 	)
 }
 
-## What is left of the exchange's time, rounded down; none left is
+## The I/O budget rounds up to whole milliseconds. At expiry return
 ## `HttpClientTimedOut`.
 remaining_milliseconds! : Instant, U64 => Try(U64, [HttpClientTimedOut])
 remaining_milliseconds! = |started, timeout| remaining_milliseconds(started, timeout, Instant.now!({}))

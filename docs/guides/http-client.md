@@ -111,8 +111,8 @@ returns `HttpClientBodyTooLarge`. The client checks compressed frames only when 
 Each decoding step requires a valid frame. Missing or invalid frames return `HttpClientInvalidResponse`,
 but a complete frame can decode to an empty body. Responses to HEAD
 and empty 204, 205 and 304 responses keep their original headers without decoding.
-The host decompresses off the request threads. The client checks the deadline before each step and before
-returning the decoded body. A step already in progress can finish after the deadline. With
+The host decompresses off the request threads. The client checks the deadline before each step and again
+before returning any successful response, including one that needs no decoding. A step already in progress can finish after the deadline. With
 `decompress: Bool.False`, nothing is added or decompressed.
 
 When decoding concatenated gzip members, the client joins their decompressed bytes in order.

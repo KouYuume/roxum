@@ -91,6 +91,13 @@ class Notes(unittest.TestCase):
     def test_a_release_uses_its_own_section(self):
         self.assertEqual(release_version.notes("0.1.0", RELEASED), "### Added\n\n- The first release.")
 
+    def test_prerelease_identifiers(self):
+        for suffix in ("rc.0", "rc.1", "rc.01x", "0-a", "-"):
+            self.assertEqual(release_version.notes("0.3.0-" + suffix, RELEASED), "")
+        for suffix in ("rc..2", "rc.01", ".rc", "rc.", "."):
+            with self.subTest(suffix=suffix), self.assertRaises(Invalid):
+                release_version.notes("0.3.0-" + suffix, RELEASED)
+
     def test_a_prerelease_uses_unreleased(self):
         text = "# Changelog\n\n## Unreleased\n\n### Fixed\n\n- A fix.\n"
         self.assertEqual(release_version.notes("0.3.0-dev", text), "### Fixed\n\n- A fix.")

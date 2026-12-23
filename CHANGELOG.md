@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `roxum-http-client` returns `HttpClientTimedOut` when a response completes at or after the deadline, including responses that need no decoding.
+- `protoc-gen-roc` rejects module names reserved by the pinned Roc compiler before writing files. Enum constants such as `VALUE` no longer conflict with codec parameters.
 - `Path.url` requires a flat parameter record. A nested record now yields `InvalidValue` for a declared parameter or `UnknownParam` for an extra field, both naming the outer field. A nested field can no longer supply or override a route parameter.
 - `Compression.layer` now negotiates compression for media types such as `application/grpcatalog` that share a prefix with gRPC. These responses can receive gzip or a 406. gRPC and gRPC-Web types, including their message format suffixes, remain excluded.
 - `Path.new` rejects static segments that decode to `.` or `..` because URL resolution removes them.

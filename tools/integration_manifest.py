@@ -3,6 +3,10 @@
 
 VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
 VERSION_CORE = rf"({VERSION_NUMBER})\.({VERSION_NUMBER})\.({VERSION_NUMBER})"
+# A numeric prerelease identifier has no leading zero. Other identifiers
+# must contain at least one letter or hyphen.
+PRERELEASE_ID = rf"(?:{VERSION_NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+PRERELEASE_SUFFIX = rf"-{PRERELEASE_ID}(?:\.{PRERELEASE_ID})*"
 
 
 def package_files(package_root):

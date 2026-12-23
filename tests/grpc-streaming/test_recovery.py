@@ -24,6 +24,12 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_forced_drain_waits_for_timeout(self):
+        with self.assertRaises(AssertionError):
+            input_lifecycle.check_forced_drain(1.998)
+        for elapsed in (1.999, 2.0, 2.001):
+            input_lifecycle.check_forced_drain(elapsed)
+
     def test_rss_requires_supervisor_and_every_initial_worker(self):
         rows = ['10 1 5', '11 10 2', '12 10 1']
         for missing in ([], [rows[0]], rows[1:], rows[:2], rows[:2] + ['12 1 1']):

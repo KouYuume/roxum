@@ -189,7 +189,7 @@
         "tests/http-client/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "447c32187bbedc4af51a0ccca54a348b80e33bd8324aa50d607059e0cc0f3bc0",
+      "compatibility_sha256": "ec5cd345dfdaea589240c3cd26d0b56adfd22fa5aefe6125434062121742da8c",
       "max_unpacked_bytes": 131072
     },
     {
@@ -319,7 +319,7 @@
         "tests/grpc-streaming/pressure.py",
         "tests/grpc-streaming/transport.py"
       ],
-      "compatibility_sha256": "8c1ed3210ce8b326c39436b789b4fd5d80bd1b412d8353c6dd83e79a601e52be",
+      "compatibility_sha256": "c72e62d44a7c5eae7707515885f7473f2cbf6610c312e080bc88272c64b0f001",
       "max_unpacked_bytes": 65536
     }
   ]

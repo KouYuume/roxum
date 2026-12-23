@@ -60,7 +60,9 @@ compiler than their runtime.
 - Message names matching `[A-Z][A-Za-z0-9]*` and field names matching
   `[a-z][a-z0-9]*(?:_[a-z0-9]+)*`. Roc keywords, conflicting built-in names,
   `Builtin`, `Main`, `ProtobufWire`, `ProtobufScalar`, and case-insensitive module
-  collisions are rejected.
+  collisions are rejected. Reserved module names include auto-imported Roc types
+  such as `Json`, `Range` and `Stream`. Enum constants such as `VALUE` keep their
+  lowercase names even when a codec needs a local variable with the same name.
 - Reserved schema names/ranges and source metadata do not change codec behavior.
   `protoc` validates schema declarations before invoking the plugin.
 - In codec-only mode, files may contain services; the plugin ignores service declarations and their

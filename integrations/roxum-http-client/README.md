@@ -29,7 +29,7 @@ The app names roc-lang/http by the same URL as this package, so that both use th
 
 ## Settings
 
-`HttpClient.Config`: `timeout_milliseconds` (30 s, the whole exchange including redirects; a request's
+`HttpClient.Config`: `timeout_milliseconds` (30 s, the whole exchange including redirects and the final response check; a request's
 `with_timeout` takes precedence), `maximum_body_bytes` (8 MiB), `maximum_redirects` (10),
 `retry_on_stale_connection` (on), and `ca` (`HttpClient.Ca.System`, or `HttpClient.Ca.File(path)` for a PEM file).
 `client!` fails when the CA certificates cannot be loaded, so call it in `init!`.

@@ -206,6 +206,13 @@ def main():
         lambda data: data["integrations"][0].update(compatibility_sha256="0" * 64),
         "compatibility lock is stale",
     )
+    for suffix in ("rc..2", ".rc", "rc.", "rc.01", "."):
+        for refresh in (False, True):
+            expect_failure(
+                f"invalid prerelease {suffix}",
+                lambda data: data["core"].update(version=BASE["core"]["version"].split("-")[0] + "-" + suffix),
+                "invalid version", refresh=refresh,
+            )
     for version in ("00.5.0", "0.05.0", "0.5.00", "０.５.０", "0.5.0\n"):
         expect_failure(
             f"noncanonical version {version}",
