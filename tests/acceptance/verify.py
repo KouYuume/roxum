@@ -242,6 +242,8 @@ def in_progress(port):
         time.sleep(0.1)
         check("all three active before disconnect", get(port, "/path/static")[0], 503)
     time.sleep(0.6)
+    check("after clients left", get(port, "/path/static")[::2], (200, b"static"))
+
     # Each 100 proves admission. Withhold the bodies to keep the recovered slots occupied.
     with ExitStack() as stack:
         for count in range(1, 4):

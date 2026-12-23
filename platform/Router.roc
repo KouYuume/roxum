@@ -705,11 +705,12 @@ before_routing! = |checks, model, head| {
 }
 
 ## Finds the route for the (possibly changed) request and runs it inside its
-## layers. A 405 or a bad parameter runs only the path's layers; a missing path
-## runs only its fallback's. The route is named when the reply came from the
-## matched route's stages or handler, or from a custom fallback or
-## bad-parameter answer that ran. A 405, the default 404, and a stage that
-## stopped before a fallback or bad-parameter answer leave it unnamed.
+## layers. MethodNotAllowed and BadPath run only the path's layers. NotFound
+## runs only the fallback's layers. The matched route's stages and handler
+## keep its name regardless of status. A BadPath answer keeps that name and
+## a custom NotFound answer gets `fallback`. MethodNotAllowed, the default
+## NotFound response and a stage that stops before a fallback or BadPath
+## answer leave the route unnamed.
 dispatch_routed! = |router, model, head, request|
 	match trie_best_match(router.nodes, request.path) {
 		NoMatch =>
