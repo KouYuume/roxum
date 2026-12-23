@@ -1477,11 +1477,7 @@ pub const Loop = struct {
         const item = &self.handoff.connections[slot];
         const parser = item.head_parser orelse shared;
         const plan = bodyPlan(parser, item.bytes());
-        const bodyless = if (parser.bodyFraming()) |framing| switch (framing) {
-            http1.BodyFraming.none => true,
-            http1.BodyFraming.content_length => |length| length == 0,
-            http1.BodyFraming.chunked => false,
-        } else false;
+        const bodyless = if (parser.bodyFraming()) |framing| !framing.hasBody() else false;
         if (!bodyless) item.read_exhausted = false;
         if (item.head_parser == null and shared != &self.parser and shared.isComplete()) {
             item.adoptParsedHead(shared);

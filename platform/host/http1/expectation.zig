@@ -26,7 +26,7 @@ pub fn decide(
 
     if (!found) return Decision.none;
     if (version != parser.HttpVersion.http_1_1) return Decision.none;
-    if (!hasRequestContent(framing)) return Decision.none;
+    if (!framing.hasBody()) return Decision.none;
     return Decision.send_continue;
 }
 
@@ -43,14 +43,6 @@ fn parseContinueList(value: []const u8) ?bool {
     return found;
 }
 
-fn hasRequestContent(framing: parser.BodyFraming) bool {
-    return switch (framing) {
-        parser.BodyFraming.none => false,
-        parser.BodyFraming.content_length => |length| length != 0,
-        parser.BodyFraming.chunked => true,
-    };
-}
-
 test "expectation decisions cover request content boundaries" {
     const cases = [_]struct {
         request: []const u8,
@@ -58,6 +50,10 @@ test "expectation decisions cover request content boundaries" {
     }{
         .{
             .request = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n",
+            .expected = Decision.none,
+        },
+        .{
+            .request = "POST / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n\r\n",
             .expected = Decision.none,
         },
         .{
