@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Path.url` requires a flat parameter record. A nested record now yields `InvalidValue` for a declared parameter or `UnknownParam` for an extra field, both naming the outer field. A nested field can no longer supply or override a route parameter.
+- `Compression.layer` now negotiates compression for media types such as `application/grpcatalog` that share a prefix with gRPC. These responses can receive gzip or a 406. gRPC and gRPC-Web types, including their message format suffixes, remain excluded.
 - `Path.new` rejects static segments that decode to `.` or `..` because URL resolution removes them.
 - `MultipartBody.Parser.phase` includes `Closing`. Handle it in exhaustive matches while the parser waits for the end of the closing delimiter line.
 - HTTP/1 access logs and diagnostics now report only the path for absolute-form targets. An omitted path appears as `/`.

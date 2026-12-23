@@ -17,7 +17,7 @@ import Reply
 ## The layer negotiates a content coding for in-memory bodies and files
 ## larger than `above_bytes`. Streams skip the size check. The layer skips
 ## negotiation for statuses 204, 205, and 304, responses with a
-## `Content-Encoding` field, images other than SVG, gRPC, and server-sent
+## `Content-Encoding` field, images other than SVG, gRPC, gRPC-Web and server-sent
 ## events. Eligible responses get `Vary: Accept-Encoding`.
 ##
 ## When the client accepts gzip, both protocols can compress whole bodies
@@ -170,7 +170,13 @@ Compression := [].{
 			}
 			media = Str.trim(name).with_ascii_lowercased()
 			image = Str.starts_with(media, "image/") and media != "image/svg+xml"
-			!(image or Str.starts_with(media, "application/grpc") or media == "text/event-stream")
+			# gRPC and gRPC-Web can have a message format suffix such as +proto.
+			base = match Str.split_first(media, "+") {
+				Ok({ before, after: _ }) => before
+				Err(_) => media
+			}
+			grpc = base == "application/grpc" or base == "application/grpc-web" or base == "application/grpc-web-text"
+			!(image or grpc or media == "text/event-stream")
 		}
 }
 
@@ -260,7 +266,12 @@ expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderNa
 expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "image/svg+xml-extra" }])
 expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "Text/Event-Stream; charset=utf-8" }])
 expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "text/event-stream-x" }])
-expect !Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc+proto" }], 1000, 32)
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc" }])
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "Application/GRPC+proto; charset=utf-8" }])
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc-web+proto" }])
+expect !Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc-web-text" }])
+expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpcatalog" }])
+expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/grpc-web-extra+proto" }])
 expect Compression.eligible(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "application/json" }], 1000, 32)
 
 # Vary must include negotiation for both encoded and identity responses,

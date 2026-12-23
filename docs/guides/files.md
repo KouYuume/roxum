@@ -114,8 +114,10 @@ routes =
 The layer negotiates a content coding for in-memory bodies and files larger than `above_bytes`
 (32 by default). It skips the size check for streams because their length is unknown when the
 writer starts. It excludes responses with a `Content-Encoding` field, images other than SVG,
-gRPC, and server-sent events. The layer matches `image/svg+xml` and `text/event-stream` exactly,
-ignoring case and parameters such as `charset=utf-8`. Each eligible response gets
+gRPC, gRPC-Web and server-sent events. The layer matches `image/svg+xml` and `text/event-stream` exactly,
+ignoring case and parameters such as `charset=utf-8`. It excludes `application/grpc`, `application/grpc-web`
+and `application/grpc-web-text`, including message format suffixes such as `+proto`.
+Other media types such as `application/grpcatalog` remain eligible. Each eligible response gets
 `Vary: Accept-Encoding`, even when the client declines gzip. The host compresses off the request threads.
 
 For eligible responses, `Compression.layer` uses gzip when available and accepted. Otherwise it sends the

@@ -312,7 +312,8 @@ Router(model, tag, provided) :: {
 
 	## Routes `request` through the router's layer and matched handler, and
 	## converts the resulting `Reply` into an `Http.Response`. Both `Ok` and
-	## `Err` replies from handlers become responses.
+	## `Err` replies from handlers become responses. This response precedes
+	## content coding negotiation by `Compression.layer`, including its 406.
 	dispatch! = |router, initial, model, request| (Router.dispatch_with_route!(router, initial, model, request)).response
 
 	## Like `dispatch!`, and also names the route pattern that answered: the

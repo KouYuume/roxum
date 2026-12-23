@@ -96,6 +96,8 @@ expect round_trip(Path.url(user_path, { id: "%2F" }), "id", "%2F")
 expect round_trip(Path.url(file_path, { rest: "a b/c" }), "rest", "a b/c")
 expect round_trip(Path.url(file_path, { rest: "a/b/" }), "rest", "a/b/")
 expect Path.url(user_path, { id: "a//b" }) == Err(InvalidValue("id"))
+expect Path.url(user_path, { id: "42", author: { id: "7" } }) == Err(UnknownParam("author"))
+expect Path.url(user_path, { id: { id: "7" } }) == Err(InvalidValue("id"))
 
 # An escaped literal and an escaped parameter both match the original route.
 doc_path = Path.new("/docs/a?b/%2f/{id}")

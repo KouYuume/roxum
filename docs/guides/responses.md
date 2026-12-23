@@ -132,6 +132,9 @@ Path.url(article, { id: id })   # Ok("/articles/42"), for an id of 42
 The record's fields hold a `Str`, an integer, a `Dec`, or a `Bool`. Write the name out for a single field: in Roc, `{ id }`
 is a block whose value is `id`, not a record, and `Path.url` answers `Err(UnknownParam(""))`. A name is not checked against the pattern at compile
 time. `Path.url` returns `Err(MissingParam(name))` or `Err(UnknownParam(name))` for a missing or extra field.
+Pass a flat record. For example, `Path.url(article, { id: "42", author: { id: "7" } })` returns
+`Err(UnknownParam("author"))`. A nested value for a declared parameter, such as `{ id: { id: "7" } }`,
+returns `Err(InvalidValue("id"))`.
 
 `Path.new` checks slash-prefixed patterns using the [routing rules](routing.md). Parameter names must be
 unique and a catch-all must come last. For links, `Path.new` also rejects consecutive slashes anywhere
