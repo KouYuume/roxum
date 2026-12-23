@@ -11,9 +11,16 @@ from h2.settings import SettingCodes
 class FileClient:
     def __init__(self, sock):
         self.sock = sock
+        self.deadline = None
         self.client = H2Connection(config=H2Configuration(header_encoding="utf-8"))
         self.client.initiate_connection()
         self.sock.sendall(self.client.data_to_send())
+
+    def remaining(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("file recovery deadline expired")
+        return left
 
     def send(self, path, headers=None, method="GET"):
         stream = self.client.get_next_available_stream_id()
@@ -24,6 +31,8 @@ class FileClient:
         return stream
 
     def receive(self):
+        if self.deadline is not None:
+            self.sock.settimeout(self.remaining())
         data = self.sock.recv(65536)
         if not data:
             raise RuntimeError("HTTP/2 connection closed during file response")
@@ -121,16 +130,18 @@ def verify_quota(port, worker, open_files):
         peer.client.reset_stream(blocked)
         sock.sendall(peer.client.data_to_send())
 
-        deadline = time.monotonic() + 5
+        peer.deadline = time.monotonic() + 5
         while True:
+            sock.settimeout(peer.remaining())
             status, _, body = peer.request(port, "/files/a.txt")
+            left = peer.remaining()
             if status != 503:
                 assert (status, body) == (200, b"hello")
                 break
-            if time.monotonic() >= deadline:
-                raise RuntimeError("reset file stream retained its writer slot")
-            time.sleep(0.02)
-        while open_files(worker) > baseline:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("reset file stream retained its descriptor")
-            time.sleep(0.02)
+            time.sleep(min(0.02, left))
+        while True:
+            count = open_files(worker)
+            left = peer.remaining()
+            if count <= baseline:
+                break
+            time.sleep(min(0.02, left))

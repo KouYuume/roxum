@@ -8,8 +8,8 @@ import HostRateCounter
 ## shares it. Each process has its own, so with `processes: 4` a key is counted
 ## separately in each of the four, and a restart starts from nothing.
 ##
-## The memory for `max_keys` keys is reserved when the counter is made, at most 192
-## bytes a key, and touched only as keys arrive. A key itself is not kept, only a
+## The memory for `max_keys` keys is reserved when the counter is made, up to
+## `max(384, 192 * max_keys)` bytes of table storage before page rounding. A key itself is not kept, only a
 ## keyed 128-bit hash of it.
 RateCounter :: { handle : U64, window_ms : U64 }.{
 	## A key's counts. `elapsed_ms` says how far this window has gone, of

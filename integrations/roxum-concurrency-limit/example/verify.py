@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
 from http_status import read_status, remaining  # noqa: E402
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import read_port, ready_workers, stop  # noqa: E402
 
 def get(port, path):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -77,12 +77,16 @@ def main(executable):
     ) as server:
         try:
             port = read_port(server)
+            workers = ready_workers(server)
+            assert len(workers) == 1
             with contextlib.ExitStack() as resources:
                 check_limit(resources, port)
                 check_keys(resources, port)
                 check_full(resources, port)
                 check_ends(port)
+                assert ready_workers(server) == workers, "worker changed during stream recovery"
                 check_held_count(port)
+                assert ready_workers(server) == workers, "worker changed during key recovery"
         finally:
             status = stop(server)
         diagnostics.seek(0)

@@ -146,7 +146,7 @@ def interrupted_inputs(connect, channel_for_target, verify_recovery):
                         verify_slots(probe, begin(probe, upload), 1, before + 2)
 
 
-def response(sock, client, status, stream=1):
+def response(sock, client, status, stream=1, *, initial_received=False):
     statuses, data = [], bytearray()
     ended = False
     while not ended:
@@ -155,7 +155,11 @@ def response(sock, client, status, stream=1):
         for event in client.receive_data(wire):
             if getattr(event, 'stream_id', None) != stream:
                 continue
-            if isinstance(event, (ResponseReceived, TrailersReceived)):
+            if isinstance(event, ResponseReceived):
+                assert not initial_received
+                check_initial_fields(event.headers)
+                initial_received = True
+            if isinstance(event, TrailersReceived):
                 statuses.extend(v for k, v in event.headers if k == 'grpc-status')
             if isinstance(event, DataReceived):
                 data.extend(event.data)
@@ -164,7 +168,7 @@ def response(sock, client, status, stream=1):
             if isinstance(event, StreamReset):
                 assert ended and event.error_code == 0, event
         sock.sendall(client.data_to_send())
-    assert statuses == [status], statuses
+    assert initial_received and statuses == [status], statuses
     return data
 
 
@@ -194,7 +198,7 @@ def deadlines(connect):
             assert response(upload, other, '4') == b''
         client.increment_flow_control_window(131072, stream_id=1)
         sock.sendall(client.data_to_send())
-        prefix.extend(response(sock, client, '4'))
+        prefix.extend(response(sock, client, '4', initial_received=True))
         frame = envelope(messages.Update(sequence=1, text='y' * 65536))
         assert len(prefix) < len(frame) and frame.startswith(prefix), len(prefix)
 

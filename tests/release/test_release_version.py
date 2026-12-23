@@ -142,6 +142,13 @@ class ReleaseVersion(unittest.TestCase):
                 with self.assertRaisesRegex(Invalid, "still has entries"):
                     release_version.release_version(manifest(), pending)
 
+    def test_pending_entry_with_tab_or_continuation(self):
+        for entry in ("-\tPending", "-\n  Pending"):
+            for category, reason in (("", "must follow a change category heading"), ("### Fixed\n\n", "still has entries")):
+                text = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n{category}{entry}\n")
+                with self.subTest(entry=entry, category=category), self.assertRaisesRegex(Invalid, reason):
+                    release_version.release_version(manifest(), text)
+
     def test_trailing_empty_list_marker_is_not_an_entry(self):
         for marker in ("- ", "   - "):
             with self.subTest(marker=marker):

@@ -108,12 +108,6 @@ const expected_request_timeout_response =
     "Connection: close\r\n" ++
     "\r\n";
 
-const expected_content_too_large_response =
-    "HTTP/1.1 413 Content Too Large\r\n" ++
-    "Content-Length: 0\r\n" ++
-    "Connection: close\r\n" ++
-    "\r\n";
-
 const expected_uri_too_long_response =
     "HTTP/1.1 414 URI Too Long\r\n" ++
     "Content-Length: 0\r\n" ++

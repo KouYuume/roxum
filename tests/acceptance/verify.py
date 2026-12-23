@@ -5,7 +5,6 @@ scope is in tests/router-scopes, thread counts in tests/listen-options, and the
 limits other than requests in progress in tests/admission."""
 import gzip
 import http.client
-import os
 import pathlib
 import socket
 import subprocess
@@ -191,7 +190,7 @@ def ranges(port):
         ("items=0-1", 200, whole, None),
     ):
         actual, headers, received = get(port, "/files/ten.txt", {"Range": value})
-        check(f"range {value}", (actual, received if status != 416 else b"", headers.get("content-range")), (status, body, content_range))
+        check(f"range {value}", (actual, received, headers.get("content-range")), (status, body, content_range))
 
 
 def compression(port):
@@ -226,11 +225,10 @@ def in_progress(port):
         over = count == 3
         try:
             status = get(port, "/path/static")[0]
-        except (http.client.HTTPException, OSError):
-            status = None
-        check(f"with {count} in progress", status in (503, None) if over else status == 200, True)
-        for thread in threads:
-            thread.join()
+            check(f"with {count} in progress", status, 503 if over else 200)
+        finally:
+            for thread in threads:
+                thread.join()
         check(f"the {count} in progress", results, [200] * count)
     time.sleep(0.2)
     check("after they finish", get(port, "/path/static")[0], 200)

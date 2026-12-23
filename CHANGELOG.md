@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- HTTP/1 access logs and diagnostics now report only the path for absolute-form targets. An omitted path appears as `/`.
+
 - `Compression.layer` now matches `image/svg+xml` and `text/event-stream` exactly, ignoring case and parameters. It skips `image/svg+xml-extra` and negotiates `text/event-stream-x`, which can now receive gzip or a 406 response.
 - For `MethodNotAllowed` and `BadPath`, the router now selects the fallback using the path after `before_routing`, just as for `NotFound`. A later `BeforeBody` rewrite updates the path the fallback sees without switching to another router's fallback.
 - The platform-only helper `Compression.plan` now takes `Stream` or `File({ size, range_requested })` as its fourth argument in place of `Err(Unknown)` or `Ok(size)`. Applications should use `Compression.layer`.

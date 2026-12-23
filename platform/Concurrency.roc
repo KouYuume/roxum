@@ -7,8 +7,8 @@ import HostConcurrency
 ## shares it. Each process has its own, so with `processes: 4` a key is held
 ## separately in each of the four.
 ##
-## The memory for `max_keys` keys is reserved when the limiter is made, at most 96
-## bytes a key, and touched only as keys arrive. A key itself is not kept, only a
+## The memory for `max_keys` keys is reserved when the limiter is made, up to
+## `max(192, 96 * max_keys)` bytes of table storage before page rounding. A key itself is not kept, only a
 ## keyed 128-bit hash of it.
 Concurrency :: U64.{
 	## A limiter that holds at most `max_keys` keys at once, 1 to 268,435,456.

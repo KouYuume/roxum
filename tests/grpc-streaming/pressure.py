@@ -101,10 +101,23 @@ class Peer:
         return events
 
     def echo(self):
+        timeout = self.sock.gettimeout()
+        deadline = time.monotonic() + 5
+        try:
+            self.sock.settimeout(min(timeout, 5))
+            self._echo(deadline)
+        finally:
+            self.sock.settimeout(timeout)
+
+    def _echo(self, deadline):
         stream = self.begin('Echo', 42)
         data, statuses, heads = bytearray(), [], []
         while True:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, 'Echo deadline expired'
+            self.sock.settimeout(remaining)
             events = self.receive()
+            assert time.monotonic() < deadline, 'Echo deadline expired'
             for event in events:
                 if isinstance(event, ResponseReceived) and event.stream_id == stream:
                     heads.append(event.headers)

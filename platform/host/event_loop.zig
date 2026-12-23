@@ -328,8 +328,7 @@ pub const Connection = struct {
         _ = parser.feed(head_bytes);
         const headers = if (parser.requestLine()) |line| blk: {
             entry.method.set(line.method.slice(head_bytes));
-            const target = line.target.slice(head_bytes);
-            entry.path.set(target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len]);
+            entry.path.set(@import("bridge.zig").requestPath(line, head_bytes));
             break :blk parser.headers();
         } else &.{};
         entry.request_id = request_id.decide(source, headers, head_bytes);
