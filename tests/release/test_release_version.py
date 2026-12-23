@@ -163,7 +163,7 @@ class ReleaseVersion(unittest.TestCase):
                     release_version.release_version(manifest(), pending)
 
     def test_pending_list_entries_require_a_category_and_release(self):
-        for entry in ("-\tPending", "-\n  Pending", "* Pending", "+ Pending", "1. Pending",
+        for entry in ("> - Pending", ">> 1. Pending", "-\tPending", "-\n  Pending", "* Pending", "+ Pending", "1. Pending",
                       "1) Pending", "10.\n    Pending", "*\n  Pending"):
             for category, reason in (("", "must follow a change category heading"), ("### Fixed\n\n", "still has entries")):
                 text = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n{category}{entry}\n")
@@ -236,8 +236,25 @@ class ReleaseVersion(unittest.TestCase):
                 self.assertTrue(release_version.has_entries(item + "\n   Visible."))
         self.assertTrue(release_version.has_entries("- <!-- internal --> Visible."))
 
-    def test_comments_and_nested_markers_need_visible_item_text(self):
-        for item in ("- > <!-- hidden -->", "- >> <!-- hidden -->", "- > <!--\n  > hidden\n  > -->",
+    def test_list_padding_before_indented_code(self):
+        for padding in (4, 5, 6):
+            for source in ("<!-- Fix -->", "[](/guide)"):
+                with self.subTest(padding=padding, source=source):
+                    item = "-" + " " * padding + source
+                    self.assertEqual(release_version.has_entries(item), padding > 4)
+
+    def test_items_without_visible_change_text(self):
+        for item in ("- > - <!-- hidden -->", "- <br> <!-- hidden -->", "- [](#note) <!-- hidden -->",
+                     '- [](/guide "Step (")', "- [](<https://example.org/foo)>)", "- [](/guide 'Step )')",
+                     "- [][guide]\n\n[guide]: /guide", '- [](/guide\n  "title")',
+                     "- [][guide] <!-- hidden -->\n\n[guide]: /guide",
+                     '- [](/guide\n  "title") <!-- hidden -->', "- [<!-- hidden -->](/guide)", "- [<br>](/guide)",
+                     "- > - <br>\n  > - [note]: /guide",
+                     '- > [](/guide\n  "Fix")', '- > [](/guide\n"Fix")', '- [](/guide\n"Fix")',
+                     "- [](<foo Fix>)", "- [][guide]\n\nDetails\n\n[guide]: /guide",
+                     "- [][guide]\n\n> [guide]: /guide", "- [][guide]\n\n>> [guide]: /guide", "> Outside.",
+                     "- [][Guide]\n\n[guide]: /a(b)", "- [](foo(bar))", "- [](<https://example.org/x(y)>)", "- > - <!--\n  >   hidden\n  >   -->",
+                     "- > <!-- hidden -->", "- >> <!-- hidden -->", "- > <!--\n  > hidden\n  > -->",
                      "- [note]: https://example.org", '- [note]: /guide "Guide"', "- <br>", "- [](#note)",
                      "<!--\n--> <!--\n- Hidden.\n-->", "- -", "-\n  -", "- - <!-- hidden -->",
                      "-\n  - <!-- hidden -->", "1. <!--\n   --> <!--\n   hidden\n   -->"):
@@ -248,8 +265,17 @@ class ReleaseVersion(unittest.TestCase):
                 pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Added\n\n{item}")
                 self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
 
-    def test_visible_text_after_a_comment_counts_in_the_same_item(self):
-        for item in ("- > Visible.", "- [Guide](/guide)", "- [note]: /guide\n  Visible.",
+    def test_visible_item_text_counts_in_both_sections(self):
+        for item in ("- > <!--\n  Visible.", "- > > <!--\n  > Visible.", "- > - <!--\n  > Visible.",
+                     "- [<!-- a -->Visible<!-- b -->](/guide)", "- <br> [note]: Fix", "- [](/guide) [note]: Fix",
+                     "- <!-- hidden --> [note]: Fix", '- [](/guide\n  > "Fix")',
+                     "- [](<foo\n  Fix>)", "- [][guide]\n\nDetails\n[guide]: /guide",
+                     "- [][guide]\n\n> Details\n> [guide]: /guide",
+                     "- [ ]: Fix", "- [note]: /guide)", "- [note]: /guide(", "- [][missing]",
+                     "- [][guide]\n\n- [guide]: /guide)", "- [](/guide\n  Visible.",
+                     "- [](foo visible change)", "- [](foo(bar) text)", "- [](<foo> text)",
+                     "- > - Visible.", "- [](foo(bar)) Visible.", "- [](unclosed", "- <br> <!-- hidden --> Visible.",
+                     "- > Visible.", "- [Guide](/guide)", "- [note]: /guide\n  Visible.",
                      "- > <!-- note --> Visible.", "- <!-- note\n  --> Visible.", "-\n  <!-- note --> Visible.",
                      "1. <!-- a\n   --> <!-- b --> Visible.", "- - <!-- hidden -->\n    Visible.",
                      "-\n  - <!-- hidden -->\n  Visible."):

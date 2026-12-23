@@ -44,6 +44,18 @@ class RecoveryTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         read_large(client)
 
+    @patch("slow_reader_test.LARGE_BYTES", 2)
+    def test_incomplete_header_parsing_cannot_hide_conflicting_framing(self):
+        for trailing in (b"Transfer-Encoding: chunked", b"Content-Length: 3"):
+            with self.subTest(trailing=trailing):
+                wire = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nBroken\r\n" + trailing + b"\r\n\r\nxx"
+                client = Mock()
+                client.recv.return_value = wire
+                with self.assertRaises(RuntimeError):
+                    read_large(client)
+                with self.assertRaises(RuntimeError):
+                    check_echoes(wire, 1, b"xx")
+
     def test_echo_requires_exact_content_and_no_extra_bytes(self):
         head = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"
         check_echoes((head + b"hello") * 2, 2, b"hello")

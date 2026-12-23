@@ -39,6 +39,8 @@ def quick_request(port):
 
 
 def check_fixed_length(headers, expected):
+    if headers.defects:
+        raise RuntimeError(f"malformed response headers: {headers.defects}")
     if headers.get_all("Content-Length") != [str(expected)] or "Transfer-Encoding" in headers:
         raise RuntimeError(f"expected a single Content-Length of {expected} and no transfer encoding")
 
