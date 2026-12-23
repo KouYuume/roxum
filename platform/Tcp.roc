@@ -105,18 +105,7 @@ Tcp := [].{
 	## if the worker cannot register another lease.
 	with! : Tcp.Pool, (Tcp.Connection => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])) => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])
 	with! = |Tcp.Pool.(pool), use!| {
-		connection = match HostTcp.acquire!(pool) {
-			Lent(handle) => handle
-			ResolveFailed => return Err(TcpResolveFailed)
-			ResolveTimedOut => return Err(TcpResolveTimedOut)
-			ConnectFailed => return Err(TcpConnectFailed)
-			ConnectTimedOut => return Err(TcpConnectTimedOut)
-			TlsFailed => return Err(TcpTlsFailed)
-			Busy => return Err(TcpBusy)
-		}
-		result = use!(Tcp.Connection.(connection))
-		HostTcp.release!(connection)
-		result
+		use_connection!(HostTcp.acquire!(pool), use!)
 	}
 
 	## Where `with_origin!` connects: a host, a port, and the TLS to use.
@@ -148,18 +137,7 @@ Tcp := [].{
 	with_origin! : Tcp.Origin, U64, (Tcp.Connection => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])) => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])
 	with_origin! = |Tcp.Origin.({ host, port, tls, reuse_idle }), timeout_milliseconds, use!| {
 		(code, ca_file) = tls_code(tls)
-		connection = match HostTcp.acquire_origin!({ host, port, tls: code, ca_file, reuse_idle, timeout_milliseconds }) {
-			Lent(handle) => handle
-			ResolveFailed => return Err(TcpResolveFailed)
-			ResolveTimedOut => return Err(TcpResolveTimedOut)
-			ConnectFailed => return Err(TcpConnectFailed)
-			ConnectTimedOut => return Err(TcpConnectTimedOut)
-			TlsFailed => return Err(TcpTlsFailed)
-			Busy => return Err(TcpBusy)
-		}
-		result = use!(Tcp.Connection.(connection))
-		HostTcp.release!(connection)
-		result
+		use_connection!(HostTcp.acquire_origin!({ host, port, tls: code, ca_file, reuse_idle, timeout_milliseconds }), use!)
 	}
 
 	## The process-wide limits of the origin pools `with_origin!` uses:
@@ -264,6 +242,22 @@ Tcp := [].{
 			Released => Err(TcpReleased)
 			Overloaded => Err(TcpOverloaded)
 		}
+}
+
+use_connection! : HostTcp.Acquired, (Tcp.Connection => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])) => Try(a, [TcpResolveFailed, TcpResolveTimedOut, TcpConnectFailed, TcpConnectTimedOut, TcpTlsFailed, TcpBusy, ..errors])
+use_connection! = |acquired, use!| {
+	connection = match acquired {
+		Lent(handle) => handle
+		ResolveFailed => return Err(TcpResolveFailed)
+		ResolveTimedOut => return Err(TcpResolveTimedOut)
+		ConnectFailed => return Err(TcpConnectFailed)
+		ConnectTimedOut => return Err(TcpConnectTimedOut)
+		TlsFailed => return Err(TcpTlsFailed)
+		Busy => return Err(TcpBusy)
+	}
+	result = use!(Tcp.Connection.(connection))
+	HostTcp.release!(connection)
+	result
 }
 
 count_parts : Server.Count -> (Bool, U64)
