@@ -244,22 +244,42 @@ def without_path(executable, directory):
         raise RuntimeError(f"queue_us missing: {lines[0]!r}")
 
 
+def listening_ports(pid):
+    """Only count TCP listeners held by this supervisor."""
+    if sys.platform == "darwin":
+        output = subprocess.check_output(
+            ["lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"], text=True)
+        return sorted(int(line.rsplit(":", 1)[1]) for line in output.splitlines() if line.startswith("n"))
+    proc = pathlib.Path(f"/proc/{pid}")
+    sockets = set()
+    for fd in (proc / "fd").iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:
+            continue
+    ports = []
+    for table in ("tcp", "tcp6"):
+        path = proc / "net" / table
+        if table == "tcp6" and not path.exists():
+            continue
+        for row in path.read_text().splitlines()[1:]:
+            fields = row.split()
+            if fields[3] == "0A" and f"socket:[{fields[9]}]" in sockets:
+                ports.append(int(fields[1].split(":")[1], 16))
+    return sorted(ports)
+
+
 def off(executable, directory):
-    port = free_port()
     with running_server(executable, directory, "off") as server:
         check("route", server.request("GET", "/users/42"), (200, b"user\n"))
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=2).close()
-            raise RuntimeError("an admin port listens with Server.Metrics.Off")
-        except ConnectionRefusedError:
-            pass
+        check("metrics off listeners", listening_ports(server.process.pid), [server.port])
         lines, other = server.finish()
     check("lines", lines, [])
     check("other stderr", other, [])
 
 
-def admin(port, method, path):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+def admin(port, method, path, timeout=10):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=min(timeout, 10))
     try:
         connection.request(method, path)
         response = connection.getresponse()
@@ -283,9 +303,9 @@ SAMPLE = re.compile(r'([a-z_]+)(?:\{(.*)\})? (\S+)')
 LABEL = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
 
 
-def scrape(port):
+def scrape(port, timeout=10):
     """The admin port's samples: {(name, ((label, value), ...)): value}."""
-    status, body = admin(port, "GET", "/metrics")
+    status, body = admin(port, "GET", "/metrics", timeout)
     check("/metrics status", status, 200)
     samples = {}
     for line in body.decode().splitlines():
@@ -305,10 +325,14 @@ def requests_total(route, method, status, outcome="handled"):
 
 def wait_for(condition, label, timeout=15):
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if condition():
+    while (remaining := deadline - time.monotonic()) > 0:
+        satisfied = condition(remaining)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if satisfied:
             return
-        time.sleep(0.05)
+        time.sleep(min(0.05, remaining))
     raise RuntimeError(f"timed out waiting for {label}")
 
 
@@ -326,8 +350,8 @@ def check_writes(executable, directory, cases, *, disconnect):
     with running_server(executable, directory, "json_lines", metrics_port=port,
                         write_timeout_milliseconds=timeout_ms) as server:
         for count, (route, _) in enumerate(cases, 1):
-            def recorded():
-                return scrape(port).get(("roxum_queue_wait_seconds_count", ())) == count
+            def recorded(remaining):
+                return scrape(port, remaining).get(("roxum_queue_wait_seconds_count", ())) == count
 
             # Keep the receive window too small for the body. Only the disconnect
             # cases read the status and close before the server records the outcome.
@@ -384,7 +408,7 @@ def interrupted_streams(executable, directory):
             check("stream before disconnect", (response.status, response.read(len(body))), (200, body))
         client.close()
         # Both interrupted requests must be recorded before starting the drain.
-        wait_for(lambda: scrape(port).get(("roxum_queue_wait_seconds_count", ())) == 2, "the crash and disconnect", timeout=5)
+        wait_for(lambda t: scrape(port, t).get(("roxum_queue_wait_seconds_count", ())) == 2, "the crash and disconnect", timeout=5)
         samples = scrape(port)
 
         client.request("GET", "/stream/2", headers={"Accept-Encoding": "gzip"})
@@ -419,6 +443,28 @@ def interrupted_streams(executable, directory):
     check("writer crash bytes", samples.get(("roxum_http_response_body_bytes_total", (("route", crash_route),))), 3)
     check("disconnect count", samples.get(requests_total(route, "GET", "200", "client_closed")), 1)
     check("disconnect bytes", samples.get(("roxum_http_response_body_bytes_total", (("route", route),))), len(body))
+
+
+def route_labels(executable, directory):
+    # Status alone cannot tell which branch of dispatch answered.
+    cases = [("GET", "/denied", 405, "/denied"),
+             ("POST", "/denied", 404, None),
+             ("GET", "/nowhere", 404, "fallback")]
+    port = free_port()
+    with running_server(executable, directory, "json_lines_with_path", metrics_port=port) as server:
+        check("metrics listeners", listening_ports(server.process.pid), sorted([server.port, port]))
+        for method, path, status, _ in cases:
+            check(path, server.request(method, path)[0], status)
+        wait_for(lambda t: scrape(port, t).get(("roxum_queue_wait_seconds_count", ())) == len(cases),
+                 "route labels")
+        samples = scrape(port)
+        lines, other = server.finish()
+    check("diagnostics", other, [])
+    for line, (_, _, _, route) in zip(lines, cases):
+        check("route field present", "route" in line, route is not None)
+    check("route labels", [(e["method"], e["path"], e["status"], e.get("route")) for e in lines], cases)
+    for method, path, status, route in cases:
+        check(path, samples.get(requests_total(route or "", method, str(status))), 1)
 
 
 def metrics(executable, directory):
@@ -488,12 +534,12 @@ def check_metrics(server, port, delay_port):
     # restart, and keeps what the worker counted.
     [worker] = children(server.process.pid)
     os.kill(worker, 9)
-    wait_for(lambda: scrape(port).get(("roxum_worker_restarts_total", ())) == 1, "the restart to be counted")
-    wait_for(lambda: admin(port, "GET", "/ready")[0] == 200, "the restarted worker")
+    wait_for(lambda t: scrape(port, t).get(("roxum_worker_restarts_total", ())) == 1, "the restart to be counted")
+    wait_for(lambda t: admin(port, "GET", "/ready", t)[0] == 200, "the restarted worker")
     check("route after the restart", server.request("GET", "/users/42"), (200, b"user\n"))
     # The client can receive the body before the worker records completion.
     counter = requests_total("/users/{id}", "GET", "200")
-    wait_for(lambda: scrape(port).get(counter) == 3, "the count across the restart to reach 3", timeout=5)
+    wait_for(lambda t: scrape(port, t).get(counter) == 3, "the count across the restart to reach 3", timeout=5)
 
     # While a request holds the drain open, `/ready` answers 503.
     busy_result = []
@@ -501,7 +547,7 @@ def check_metrics(server, port, delay_port):
     busy.start()
     time.sleep(0.2)
     os.kill(server.process.pid, 15)
-    wait_for(lambda: admin(port, "GET", "/ready")[0] == 503, "/ready to answer 503 in the drain", timeout=5)
+    wait_for(lambda t: admin(port, "GET", "/ready", t)[0] == 503, "/ready to answer 503 in the drain", timeout=5)
     busy.join(timeout=30)
     check("busy", busy_result, [(200, b"busy\n")])
     lines, other = server.finish(signaled=True)
@@ -511,7 +557,7 @@ def check_metrics(server, port, delay_port):
 
 def main(executable):
     with tempfile.TemporaryDirectory(prefix="roxum-observability-") as directory:
-        for case in [with_path, without_path, off, interrupted_streams, interrupted_writes, metrics]:
+        for case in [with_path, without_path, off, route_labels, interrupted_streams, interrupted_writes, metrics]:
             case(executable, directory)
             print(f"  {case.__name__}: ok")
 

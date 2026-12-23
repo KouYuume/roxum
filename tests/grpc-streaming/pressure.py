@@ -131,7 +131,8 @@ class Peer:
                     assert len(heads) == 1 and statuses == ['0'], (heads, statuses)
                     assert len(data) >= 5 and data[0] == 0
                     assert len(data) == 5 + int.from_bytes(data[1:5], 'big')
-                    assert messages.Update.FromString(data[5:]).sequence == 42
+                    reply = messages.Update.FromString(data[5:])
+                    assert (reply.sequence, reply.text) == (42, "echo"), reply
                     return
 
     def stall(self, count=8192, retain=False):

@@ -3,6 +3,7 @@
 reports/2026-11-01-axum-parity-review.md, in one backend and allocator. Layer
 scope is in tests/router-scopes, thread counts in tests/listen-options, and the
 limits other than requests in progress in tests/admission."""
+from contextlib import ExitStack
 import gzip
 import http.client
 import pathlib
@@ -15,7 +16,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from http_status import read_status  # noqa: E402
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import read_port, ready_workers, stop  # noqa: E402
 
 JSON = {"content-type": "application/json"}
 
@@ -234,14 +235,20 @@ def in_progress(port):
     check("after they finish", get(port, "/path/static")[0], 200)
 
     # A client that leaves: its request still ends, and its slot comes back.
-    clients = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(3)]
-    for client in clients:
-        client.sendall(b"GET /sleep/300 HTTP/1.1\r\nHost: x\r\n\r\n")
-    time.sleep(0.1)
-    for client in clients:
-        client.close()
+    with ExitStack() as stack:
+        for _ in range(3):
+            client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
+            client.sendall(b"GET /sleep/300 HTTP/1.1\r\nHost: x\r\n\r\n")
+        time.sleep(0.1)
+        check("all three active before disconnect", get(port, "/path/static")[0], 503)
     time.sleep(0.6)
-    check("after clients left", get(port, "/path/static")[0], 200)
+    # Each 100 proves admission. Withhold the bodies to keep the recovered slots occupied.
+    with ExitStack() as stack:
+        for count in range(1, 4):
+            client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
+            client.sendall(b"POST /whole HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n")
+            check(f"recovered slot {count}", read_status(client, time.monotonic() + 5), 100)
+        check("fourth request after recovery", get(port, "/path/static")[0], 503)
 
 
 def main(executable):
@@ -253,10 +260,13 @@ def main(executable):
         server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True)
         try:
             port = read_port(server)
+            workers = ready_workers(server)
             for step in (json_media_types, whole_limit, read_ahead, stream_limit, paths, ranges, compression, in_progress):
                 step(port)
+            check("same workers after recovery", ready_workers(server), workers)
         finally:
-            stop(server)
+            status = stop(server)
+        check("exit status", status, 0)
 
 
 if __name__ == "__main__":

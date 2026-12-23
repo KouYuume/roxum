@@ -41,12 +41,14 @@ class RecoveryTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'duplex input'):
                         verify.wait_for_observation(observe, 0)
 
-    def test_echo_requires_http_success_and_one_status(self):
-        payload = pressure.messages.Update(sequence=42).SerializeToString()
-        data = bytes([0]) + len(payload).to_bytes(4, 'big') + payload
-        for code, values in [('200', ['0']), ('500', ['0']), ('200', []),
-                             ('200', ['13', '0']), ('200', ['0', '13']), ('200', ['0', '0'])]:
-            with self.subTest(code=code, values=values):
+    def test_echo_requires_http_success_one_status_and_expected_payload(self):
+        for code, values, text in [
+            ('200', ['0'], 'echo'), ('500', ['0'], 'echo'), ('200', [], 'echo'),
+            ('200', ['13', '0'], 'echo'), ('200', ['0', '13'], 'echo'), ('200', ['0', '0'], 'echo'),
+            ('200', ['0'], ''), ('200', ['0'], 'different'),
+        ]:
+            with self.subTest(code=code, values=values, text=text):
+                data = input_lifecycle.envelope(pressure.messages.Update(sequence=42, text=text))
                 sock = Mock()
                 sock.gettimeout.return_value = 10
                 peer = pressure.Peer(sock)
@@ -56,7 +58,7 @@ class RecoveryTests(unittest.TestCase):
                     TrailersReceived(stream_id=1, headers=[('grpc-status', v) for v in values]),
                     StreamEnded(stream_id=1),
                 ])
-                if code == '200' and values == ['0']:
+                if code == '200' and values == ['0'] and text == 'echo':
                     peer.echo()
                 else:
                     with self.assertRaises(AssertionError):
@@ -87,7 +89,7 @@ class RecoveryTests(unittest.TestCase):
                 def receive():
                     clock.now = elapsed
                     return [ResponseReceived(stream_id=1, headers=[(':status', '200')]),
-                            DataReceived(stream_id=1, data=input_lifecycle.envelope(pressure.messages.Update(sequence=42)), flow_controlled_length=7),
+                            DataReceived(stream_id=1, data=input_lifecycle.envelope(pressure.messages.Update(sequence=42, text='echo')), flow_controlled_length=13),
                             TrailersReceived(stream_id=1, headers=[('grpc-status', '0')]),
                             StreamEnded(stream_id=1)]
                 peer.receive = receive

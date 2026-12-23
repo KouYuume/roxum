@@ -318,7 +318,8 @@ Router(model, tag, provided) :: {
 	## Like `dispatch!`, and also names the route pattern that answered: the
 	## matched route's pattern, with any nest prefix and static segments in
 	## normalized form. Literal braces at pattern boundaries stay escaped.
-	## A custom fallback is named `fallback`. A 405, the default 404, and a
+	## A custom NotFound fallback is named `fallback`. MethodNotAllowed,
+	## the default NotFound response, and a
 	## reply a layer made before a fallback or bad-parameter answer ran have none.
 	## The platform calls this for each request; the access log names the route.
 	dispatch_with_route! = |Router.(router), initial, model, request| dispatch_router!(router, initial, model, request)

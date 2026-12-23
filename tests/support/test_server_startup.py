@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from roxum_process import stop
 
@@ -69,6 +69,19 @@ class Debug(StartupFailure, unittest.TestCase):
 
 class GracefulShutdown(StartupFailure, unittest.TestCase):
     verify = verifier("graceful-shutdown")
+
+    def test_timeout_is_neither_eof_nor_refusal(self):
+        connection = Mock()
+        connection.sock.recv.side_effect = [b"", ConnectionResetError(), TimeoutError()]
+        self.assertTrue(self.verify.closed_by_server(connection))
+        self.assertTrue(self.verify.closed_by_server(connection))
+        with self.assertRaises(TimeoutError):
+            self.verify.closed_by_server(connection)
+        with patch.object(self.verify.socket, "create_connection", side_effect=[ConnectionResetError(), ConnectionRefusedError(), TimeoutError()]):
+            self.assertFalse(self.verify.refuses_connections(1))
+            self.assertTrue(self.verify.refuses_connections(1))
+            with self.assertRaises(TimeoutError):
+                self.verify.refuses_connections(1)
 
     def arguments(self, directory):
         return "unused", directory, 12345, 20000

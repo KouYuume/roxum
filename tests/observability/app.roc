@@ -95,15 +95,16 @@ routes =
 			MethodRouter.get(Handler.static(|{}| Reply.status(200)))
 				.layer([Middleware.Stage.BeforeBody(|_model, _head| Err(Reply.status(403)))]),
 		)
+		.route("/denied", MethodRouter.get(Handler.static(|{}| Reply.status(405))))
 		.route("/replaced", MethodRouter.get(Handler.static(|{}| Reply.text("inner\n"))).layer([Middleware.Stage.AfterHandler(|_model, _head, _reply| Reply.text("replaced\n"))]))
 		.route("/crash", MethodRouter.get(Handler.pure(crash_reply)))
 		.route("/busy/{milliseconds}", MethodRouter.get(Handler.effectful(busy!)))
 		.route("/wait/{milliseconds}", MethodRouter.get(Handler.effectful(wait!)))
 		.fallback(
-			|reason, _model, _head|
+			|reason, _model, head|
 				match reason {
 					Router.Unmatched.NotFound => Ok(Reply.text("fallback\n").with_status(404))
-					Router.Unmatched.MethodNotAllowed(_) => Ok(Reply.status(405))
+					Router.Unmatched.MethodNotAllowed(_) => Ok(Reply.status(if head.path == "/denied" { 404 } else { 405 }))
 					Router.Unmatched.BadPath => Ok(Reply.status(400))
 				},
 		)

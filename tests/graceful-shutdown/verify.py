@@ -150,8 +150,11 @@ def check(label, actual, expected):
 def refuses_connections(port):
     try:
         socket.create_connection(("127.0.0.1", port), timeout=2).close()
-    except OSError:
+    except ConnectionRefusedError:
         return True
+    except ConnectionResetError:
+        # The listener can close during connect. Probe again for refusal.
+        return False
     return False
 
 
@@ -177,7 +180,7 @@ def closed_by_server(connection):
     connection.sock.settimeout(2)
     try:
         return connection.sock.recv(1) == b""
-    except OSError:
+    except ConnectionResetError:
         return True
 
 
