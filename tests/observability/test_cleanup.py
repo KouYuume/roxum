@@ -10,6 +10,21 @@ from unittest.mock import patch
 import verify
 
 
+class DeadlineTests(unittest.TestCase):
+    def test_observation_must_finish_before_deadline(self):
+        for elapsed in (4.999, 5, 5.001):
+            with self.subTest(elapsed=elapsed), patch("verify.time.monotonic", side_effect=[0, 0, elapsed]):
+                def observed(remaining):
+                    self.assertEqual(remaining, 5)
+                    return True
+
+                if elapsed < 5:
+                    verify.wait_for(observed, "record", 5)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "timed out"):
+                        verify.wait_for(observed, "record", 5)
+
+
 class CleanupTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

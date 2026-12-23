@@ -318,7 +318,8 @@ Router(model, tag, provided) :: {
 	## Like `dispatch!`, and also names the route pattern that answered: the
 	## matched route's pattern, with any nest prefix and static segments in
 	## normalized form. Literal braces at pattern boundaries stay escaped.
-	## A custom fallback is named `fallback`. A 405, the default 404, and a
+	## A custom NotFound fallback is named `fallback`. MethodNotAllowed,
+	## the default NotFound response, and a
 	## reply a layer made before a fallback or bad-parameter answer ran have none.
 	## The platform calls this for each request; the access log names the route.
 	dispatch_with_route! = |Router.(router), initial, model, request| dispatch_router!(router, initial, model, request)
@@ -704,11 +705,12 @@ before_routing! = |checks, model, head| {
 }
 
 ## Finds the route for the (possibly changed) request and runs it inside its
-## layers. A 405 or a bad parameter runs only the path's layers; a missing path
-## runs only its fallback's. The route is named when the reply came from the
-## matched route's stages or handler, or from a custom fallback or
-## bad-parameter answer that ran. A 405, the default 404, and a stage that
-## stopped before a fallback or bad-parameter answer leave it unnamed.
+## layers. MethodNotAllowed and BadPath run only the path's layers. NotFound
+## runs only the fallback's layers. The matched route's stages and handler
+## keep its name regardless of status. A BadPath answer keeps that name and
+## a custom NotFound answer gets `fallback`. MethodNotAllowed, the default
+## NotFound response and a stage that stops before a fallback or BadPath
+## answer leave the route unnamed.
 dispatch_routed! = |router, model, head, request|
 	match trie_best_match(router.nodes, request.path) {
 		NoMatch =>

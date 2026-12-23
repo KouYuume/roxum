@@ -27,7 +27,6 @@ UNRELEASED = "Unreleased"
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 PRERELEASE = re.compile(r"^\d+\.\d+\.\d+-[0-9A-Za-z.-]+$")
 KINDS = ("Breaking changes", "Added", "Fixed")
-ENTRY = re.compile(r"^ {0,3}-(?: |$)")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -95,7 +94,7 @@ def sections(text):
         elif line.startswith("#"):
             raise Invalid(f"unexpected heading `{line}`")
         elif found:
-            if not has_kind and ENTRY.match(line.expandtabs(4)):
+            if not has_kind and LIST_MARKER.match(line.expandtabs(4)):
                 raise Invalid(f"entry in `## {found[-1][0]}` must follow a change category heading")
             found[-1][1].append(line)
     titles = [title for title, _ in found]
@@ -122,11 +121,11 @@ def has_entries(body):
                 return True
             continuation_indent = None
         line = line.expandtabs(4)
-        marker = ENTRY.match(line) if structural else None
+        marker = LIST_MARKER.match(line) if structural else None
         if marker:
             if line[marker.end():].strip():
                 return True
-            continuation_indent = line.index("-") + 2
+            continuation_indent = len(marker[0].rstrip(" ")) + 1
     return False
 
 

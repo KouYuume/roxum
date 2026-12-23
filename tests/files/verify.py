@@ -304,7 +304,20 @@ def check_slow_reader(port):
             client.close()
 
 
-def check_no_open_files(port, worker):
+def has_open_file(worker, target):
+    if platform.system() == "Linux":
+        for fd in pathlib.Path(f"/proc/{worker}/fd").iterdir():
+            try:
+                if fd.samefile(target):
+                    return True
+            except FileNotFoundError:
+                continue
+        return False
+    names = subprocess.check_output(["lsof", "-nP", "-p", str(worker), "-Fn"], text=True)
+    return f"n{target.resolve()}" in names.splitlines()
+
+
+def check_no_open_files(port, worker, target):
     """Clients that go half way leave no file open."""
     baseline = open_files(worker)
     for _ in range(20):
@@ -318,10 +331,11 @@ def check_no_open_files(port, worker):
     deadline = time.monotonic() + 5
     while True:
         count = open_files(worker)
+        still_open = has_open_file(worker, target)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError(f"files left open: {count} descriptors, {baseline} before")
-        if count <= baseline + 2:
+            raise RuntimeError(f"{target} open={still_open}, files left open: {count} descriptors, {baseline} before")
+        if not still_open and count <= baseline + 2:
             break
         time.sleep(min(0.1, remaining))
 
@@ -412,7 +426,7 @@ def run_checks(server, port, public):
     public.rmdir()
     moved.rename(public)
     print("opened root after rename: PASS")
-    check_no_open_files(port, workers[0])
+    check_no_open_files(port, workers[0], public / "big.bin")
     print("clients that go half way: PASS")
     if stop(server) != 0:
         raise RuntimeError(f"server shutdown returned {server.returncode}")

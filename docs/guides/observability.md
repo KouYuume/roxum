@@ -51,7 +51,7 @@ Each worker then writes one JSON line on stderr per response:
 |---|---|
 | `time` | When the response was done, in RFC 3339 UTC to the millisecond |
 | `method` | The request method; left out when the host answered before reading a request line |
-| `route` | The route pattern that answered, with any nest prefix, such as `/api/{tenant}/users/{id}`, or `fallback` for a custom fallback; left out for a 405, the default 404, and answers the app did not give |
+| `route` | The route pattern that answered, with any nest prefix, such as `/api/{tenant}/users/{id}`, or `fallback` for a custom NotFound fallback. Omitted for MethodNotAllowed, the default NotFound response, and answers the app did not give |
 | `path` | The original encoded path without scheme, authority or query (an omitted path becomes `/`); only with `Server.AccessLog.JsonLinesWithPath` |
 | `status` | The recorded response status, or 0 if no status was recorded before an HTTP/2 reset |
 | `outcome` | Why the response is what it is; see below |
@@ -77,6 +77,8 @@ and the counter increases by eight.
 A request for `/items/%7bid%7d` that matches the static route `/items/%7Bid%7D` uses `/items/%7Bid%7D` as its
 `route` in logs and metrics. The optional `path` field keeps the original spelling. Requests that match
 `/items/{id}` have separate request and response byte counters.
+
+The router chooses the label by how it selected the handler, independently of the final status. A matched route returning 405 keeps its pattern. A custom fallback answering `MethodNotAllowed` with 404 has no label. A `BadPath` answer keeps the matched pattern. A layer answering before a fallback or bad-parameter answer runs has no label.
 
 When an `AfterHandler` stage replaces an answering route's reply, the log and metrics keep the answering route pattern. This also applies to a custom fallback and to a route whose parameter was rejected.
 
@@ -195,8 +197,7 @@ readinessProbe:
 | `roxum_access_log_dropped_total` | counter | | Access log lines dropped because stderr fell behind |
 | `roxum_metrics_dropped_total` | counter | | Requests not counted by route because too many label combinations were seen |
 
-- `route` is the route pattern, as in the access log; `""` for a 405, the default 404, and answers the app did not
-  give. An app with more than 512 route patterns gets `""` for all of them, with a warning at startup.
+- `route` is the route pattern, as in the access log; `""` when the access log omits the route. An app with more than 512 route patterns gets `""` for all of them, with a warning at startup.
 - `status` is the exact code, and `outcome` is as in the access log.
 - `origin` is the pool's `host:port`. For `HttpClient`, the host uses lowercase ASCII, so requests to
   `https://EXAMPLE.com` and `https://example.com` both count toward `example.com:443` in the wait and hold

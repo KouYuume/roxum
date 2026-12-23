@@ -38,7 +38,7 @@ HostTcp := [].{
 	## - `ResolveFailed`, `ResolveTimedOut`: the host name did not resolve.
 	## - `ConnectFailed`, `ConnectTimedOut`: no address accepted a connection.
 	## - `TlsFailed`: the TLS handshake failed, such as for an untrusted certificate.
-	## - `Busy`: every connection stayed in use until the acquire timeout.
+	## - `Busy`: the pool stayed full until the deadline or the worker could not register a lease.
 	Acquired := [Lent(U64), ResolveFailed, ResolveTimedOut, ConnectFailed, ConnectTimedOut, TlsFailed, Busy]
 
 	## - `Unsent`: the write failed before the kernel accepted any byte, so

@@ -56,9 +56,6 @@ PgProtocol := [].{
 	simple_query : Str -> List(U8)
 	simple_query = |sql| message('Q', cstring(sql))
 
-	terminate : List(U8)
-	terminate = message('X', [])
-
 	## Splits the first complete backend message off `buffer`.
 	next_message : List(U8) -> [Message({ kind : U8, body : List(U8) }, List(U8)), NeedMore, Malformed]
 	next_message = |buffer| {

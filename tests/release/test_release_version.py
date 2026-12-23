@@ -142,12 +142,26 @@ class ReleaseVersion(unittest.TestCase):
                 with self.assertRaisesRegex(Invalid, "still has entries"):
                     release_version.release_version(manifest(), pending)
 
-    def test_pending_entry_with_tab_or_continuation(self):
-        for entry in ("-\tPending", "-\n  Pending"):
+    def test_pending_list_entries_require_a_category_and_release(self):
+        for entry in ("-\tPending", "-\n  Pending", "* Pending", "+ Pending", "1. Pending",
+                      "1) Pending", "10.\n    Pending", "*\n  Pending"):
             for category, reason in (("", "must follow a change category heading"), ("### Fixed\n\n", "still has entries")):
                 text = RELEASED.replace("## Unreleased\n", f"## Unreleased\n\n{category}{entry}\n")
                 with self.subTest(entry=entry, category=category), self.assertRaisesRegex(Invalid, reason):
                     release_version.release_version(manifest(), text)
+
+    def test_ordered_marker_requires_one_to_nine_digits(self):
+        for delimiter in (".", ")"):
+            for digits, counts in ((0, False), (1, True), (2, True), (8, True), (9, True), (10, False)):
+                entry = "1" * digits + delimiter + " Change."
+                with self.subTest(entry=entry):
+                    self.assertEqual(release_version.has_entries(entry), counts)
+
+    def test_ordered_continuation_needs_the_marker_width_and_one_space(self):
+        for indent, counts in ((3, False), (4, True), (5, True)):
+            with self.subTest(indent=indent):
+                entry = "10.\n" + " " * indent + "Change."
+                self.assertEqual(release_version.has_entries(entry), counts)
 
     def test_trailing_empty_list_marker_is_not_an_entry(self):
         for marker in ("- ", "   - "):

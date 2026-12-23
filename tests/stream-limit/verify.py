@@ -306,6 +306,10 @@ def check_waiting_limit(executable):
         try:
             port = read_port(server)
 
+            workers = ready_workers(server)
+            if len(workers) != 1:
+                raise RuntimeError(f"expected one worker, got {workers}")
+
             def waiting_request():
                 client = socket.create_connection(("127.0.0.1", port), timeout=10)
                 client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
@@ -351,10 +355,14 @@ def check_waiting_limit(executable):
             if peer.recv(1) != b"":
                 raise RuntimeError("the gate connection stayed open after the client went")
             wait_for_slot(port, 1, "the stream's place did not come back when its client went")
+            if ready_workers(server) != workers:
+                raise RuntimeError("worker restart hid gate stream cancellation failure")
         finally:
             for client in clients + peers:
                 client.close()
-            stop(server)
+            status = stop(server)
+        if status != 0:
+            raise RuntimeError(f"server shutdown returned {status}")
 
 
 def main():
