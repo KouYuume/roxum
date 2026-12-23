@@ -59,7 +59,8 @@ def read_large(client):
         raise RuntimeError("large body content differs")
 
 
-STREAM_BYTES = 64 * 64 * 1024
+STREAM_PART_BYTES = 64 * 1024
+STREAM_BYTES = 64 * STREAM_PART_BYTES
 
 
 def read_stream_to_end(client):
@@ -132,8 +133,9 @@ def check_disconnect_log(log, count, workers):
     if len(ids) != count or not all(ids):
         raise RuntimeError("missing or duplicate interrupted stream request ID")
     for entry in streams:
+        written = entry["body_bytes"]
         if (entry["pid"] not in workers or entry["status"] != 200 or entry["outcome"] != "client_closed"
-                or not 0 < entry["body_bytes"] < STREAM_BYTES):
+                or not 0 < written < STREAM_BYTES or written % STREAM_PART_BYTES != 0):
             raise RuntimeError(f"expected a client disconnect during the stream: {entry}")
 
 
@@ -156,8 +158,9 @@ def check_abandoned_streams(executable, worker_count):
                     client.sendall(b"GET /stream-large HTTP/1.1\r\nHost: x\r\n\r\n")
                     with http.client.HTTPResponse(client) as response:
                         response.begin()
-                        # Read one complete writer payload before abandoning the rest.
-                        if response.status != 200 or not response.chunked or response.read(65536) != b"x" * 65536:
+                        # Reaching the next part requires the first chunk's trailing CRLF.
+                        prefix = STREAM_PART_BYTES + 1
+                        if response.status != 200 or not response.chunked or response.read(prefix) != b"x" * prefix:
                             raise RuntimeError("stream did not start before disconnect")
             for _ in range(worker_count * 2):
                 quick_request(port)

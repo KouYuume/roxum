@@ -244,12 +244,6 @@ COMMANDS = [
     Command("test-http1-release", ["zig", "build", "test-http1-release"], "zig"),
     Command("fuzz", ["tools/fuzz.sh", "10000"], "zig"),
 ]
-# roc-fuzz 0.7.0 ships arm64mac and x64musl hosts only. The pure module and
-# differential tests still run on every supported roxum target.
-if ((sys.platform == "darwin" and os.uname().machine == "arm64") or
-        (sys.platform.startswith("linux") and os.uname().machine == "x86_64")):
-    COMMANDS.append(Command("fuzz-protobuf", ["bash", "tools/fuzz-roc-protobuf.sh"], "cache"))
-    COMMANDS.append(Command("fuzz-router", ["zig", "build", "fuzz-router"], "cache"))
 # The thread sanitizer runs on Linux only: under some macOS environments a
 # fault never becomes a signal (a parent's exception port takes it), and
 # the sanitized test then spins instead of ending.
@@ -405,16 +399,22 @@ def main():
         parser.error("--jobs must be a positive integer")
     if arguments.timing_jobs < 1:
         parser.error("--timing-jobs must be a positive integer")
+    target = roc_target()
+    tests = TESTS
+    commands = COMMANDS.copy()
+    # roc-fuzz 0.7.0 ships hosts for these Roc targets. Python can report
+    # x86_64 under Rosetta even when the build targets arm64mac.
+    if target in ("arm64mac", "x64musl"):
+        commands.append(Command("fuzz-protobuf", ["bash", "tools/fuzz-roc-protobuf.sh"], "cache"))
+        commands.append(Command("fuzz-router", ["zig", "build", "fuzz-router"], "cache"))
     if arguments.list:
-        for item in TESTS + COMMANDS:
+        for item in tests + commands:
             print(item.name)
         return
 
-    tests = TESTS
-    commands = COMMANDS
     if arguments.only:
-        tests = [test for test in TESTS if test.name == arguments.only]
-        commands = [command for command in COMMANDS if command.name == arguments.only]
+        tests = [test for test in tests if test.name == arguments.only]
+        commands = [command for command in commands if command.name == arguments.only]
         if not tests and not commands:
             raise SystemExit(f"no test or command named {arguments.only}")
     else:
@@ -424,7 +424,6 @@ def main():
         shutil.rmtree(OUT / "bin" / test.name, ignore_errors=True)
         shutil.rmtree(OUT / "run" / test.name, ignore_errors=True)
 
-    target = roc_target()
     started = time.monotonic()
     # Only a full run on a committed tree is recorded for the pre-push hook
     # (tools/verify_local_check.py).

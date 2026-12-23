@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from slow_reader_test import STREAM_BYTES, check_disconnect_log, quick_request
+from slow_reader_test import STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, quick_request
 
 
 class RecoveryTests(unittest.TestCase):
@@ -22,11 +22,14 @@ class RecoveryTests(unittest.TestCase):
                         quick_request(1234)
 
     def test_only_interrupted_streams_from_original_workers_count(self):
-        entry = dict(route="/stream-large", status=200, outcome="client_closed", body_bytes=1, pid=7, request_id="a")
-        for length in (0, 1, STREAM_BYTES - 1, STREAM_BYTES, STREAM_BYTES + 1):
+        part = STREAM_PART_BYTES
+        entry = dict(route="/stream-large", status=200, outcome="client_closed", body_bytes=part, pid=7, request_id="a")
+        # Only complete writes before the final part count as an interrupted stream.
+        for length in (0, 1, part - 1, part, part + 1, 2 * part, STREAM_BYTES - part,
+                       STREAM_BYTES - 1, STREAM_BYTES, STREAM_BYTES + 1):
             with self.subTest(length=length):
                 log = [json.dumps(dict(entry, body_bytes=length)).encode()]
-                if 0 < length < STREAM_BYTES:
+                if length in (part, 2 * part, STREAM_BYTES - part):
                     check_disconnect_log(log, 1, {7})
                 else:
                     with self.assertRaises(RuntimeError):
@@ -38,7 +41,7 @@ class RecoveryTests(unittest.TestCase):
     def test_each_client_requires_its_own_disconnect_record(self):
         def record(request_id):
             return json.dumps(dict(route="/stream-large", status=200, outcome="client_closed",
-                                   body_bytes=65536, pid=7, request_id=request_id)).encode()
+                                   body_bytes=STREAM_PART_BYTES, pid=7, request_id=request_id)).encode()
 
         check_disconnect_log([record("a"), record("b")], 2, {7})
         for request_id in ("a", "", None):

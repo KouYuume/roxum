@@ -40,7 +40,7 @@ class Invalid(Exception):
 
 
 def changelog_lines(lines):
-    """Yield the original line for release notes and the text to check for entries and headings."""
+    """Yield the original line, its structural text, and whether it supplies list item text."""
     fence = ""
     comment = False
     item_indents = [0]
@@ -64,26 +64,32 @@ def changelog_lines(lines):
                 item_indents.append(item_indents[-1] + width)
                 content = content[item.end():]
         marker = FENCE.match(content)
-        if comment:
-            comment = "-->" not in content
-            yield line, ""
-        elif fence:
+        if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
-            yield line, ""
-        elif COMMENT.match(content):
-            # Keep an item's marker so an indented continuation can supply its text.
-            prefix, _, rest = line.partition("<!--")
-            _, end, suffix = rest.partition("-->")
-            while suffix.lstrip().startswith("<!--"):
-                _, end, suffix = suffix.lstrip()[4:].partition("-->")
-            comment = not end
-            yield line, prefix + suffix if starts_item else ""
+            yield line, "", False
+            continue
+        structural = line
+        if comment or COMMENT.match(content):
+            # A closing line can contain more comments and then visible item text.
+            if not comment:
+                content = content.partition("<!--")[2]
+            while True:
+                _, end, content = content.partition("-->")
+                comment = not end
+                content = content.lstrip()
+                if not content.startswith("<!--"):
+                    break
+                content = content[4:]
+            if not starts_item:
+                structural = ""
         elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker[1]
-            yield line, line
-        else:
-            yield line, line if starts_item or not THEMATIC_BREAK.fullmatch(content) else ""
+        elif THEMATIC_BREAK.fullmatch(content):
+            yield line, "", False
+            continue
+        # The stack also covers indented continuations and empty parent items.
+        yield line, structural, len(item_indents) > 1 and bool(content.strip())
 
 
 def sections(text):
@@ -93,7 +99,7 @@ def sections(text):
         raise Invalid("CHANGELOG.md must start with `# Changelog`")
     found = []
     has_kind = False
-    for line, visible in changelog_lines(lines[1:]):
+    for line, visible, _ in changelog_lines(lines[1:]):
         if visible.startswith("## "):
             found.append((line[3:].strip(), []))
             has_kind = False
@@ -127,21 +133,7 @@ def sections(text):
 
 
 def has_entries(body):
-    continuation_indent = None
-    for _, line in changelog_lines(body.splitlines()):
-        if not line.strip():
-            continue
-        if continuation_indent is not None:
-            if line.expandtabs(4).startswith(" " * continuation_indent):
-                return True
-            continuation_indent = None
-        line = line.expandtabs(4)
-        marker = LIST_MARKER.match(line)
-        if marker:
-            if line[marker.end():].strip():
-                return True
-            continuation_indent = len(marker[0].rstrip(" ")) + 1
-    return False
+    return any(has_text for _, _, has_text in changelog_lines(body.splitlines()))
 
 
 def notes(version, text=None):

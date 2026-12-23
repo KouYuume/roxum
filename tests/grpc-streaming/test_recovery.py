@@ -229,6 +229,35 @@ class RecoveryTests(unittest.TestCase):
                         input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
                 self.assertEqual(probe.call_count, int(echo_time is not None))
 
+    def test_chat_ack_wait_is_cancellable_and_disarms_the_timer(self):
+        for stalled in (False, True):
+            with self.subTest(stalled=stalled), patch.object(input_lifecycle, 'time', Clock()), patch.object(
+                input_lifecycle.threading, 'Timer'
+            ) as timer:
+                call = Mock()
+                probe = Mock(return_value=1)
+
+                def ack():
+                    timer.assert_called_once_with(20, call.cancel)
+                    timer.return_value.start.assert_called_once_with()
+                    timer.return_value.cancel.assert_not_called()
+                    if stalled:
+                        timer.call_args.args[1]()
+                        raise input_lifecycle.grpc.RpcError()
+                    return input_lifecycle.messages.Update(sequence=256, text='ack')
+
+                call.__next__ = Mock(side_effect=ack)
+                if stalled:
+                    with self.assertRaises(input_lifecycle.grpc.RpcError):
+                        input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                    call.cancel.assert_called_once_with()
+                    probe.assert_not_called()
+                else:
+                    input_lifecycle.await_marker(probe, 1, 20, ack=(call, 256))
+                    call.cancel.assert_not_called()
+                    probe.assert_called_once()
+                timer.return_value.cancel.assert_called_once_with()
+
     def test_marker_retry_shares_deadline(self):
         with patch.object(input_lifecycle, 'time', Clock()) as clock:
             timeouts = []

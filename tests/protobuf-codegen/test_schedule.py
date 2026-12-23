@@ -21,34 +21,44 @@ spec.loader.exec_module(check)
 
 
 class Schedule(unittest.TestCase):
-    def test_router_fuzz_is_listed_and_selectable_only_on_supported_hosts(self):
-        def router_jobs(*args):
+    def test_roc_fuzz_jobs_follow_the_build_target(self):
+        runners = {
+            'fuzz-protobuf': ['bash', 'tools/fuzz-roc-protobuf.sh'],
+            'fuzz-router': ['zig', 'build', 'fuzz-router'],
+        }
+
+        def fuzz_jobs(target, *args):
             jobs = []
 
             def run_job(name, argv, *unused):
-                if name == 'fuzz-router':
+                if name in runners:
                     jobs.append(argv)
 
-            self.run_schedule(run_job, lambda *args: set(), lambda *args: None, *args)
+            self.run_schedule(run_job, lambda *args: set(), lambda *args: None, *args, target=target)
             return jobs
 
-        for system, machine, supported in (
-            ('darwin', 'arm64', True), ('linux', 'x86_64', True), ('linux', 'aarch64', False),
+        for system, machine, target, supported in (
+            ('darwin', 'arm64', 'arm64mac', True),
+            ('darwin', 'x86_64', 'arm64mac', True),  # Python under Rosetta
+            ('linux', 'x86_64', 'x64musl', True),
+            ('linux', 'aarch64', 'arm64musl', False),
         ):
             host = SimpleNamespace(machine=machine)
             with patch.object(sys, 'platform', system), patch.object(check.os, 'uname', return_value=host):
                 commands = runpy.run_path(str(ROOT / 'tools/check.py'))['COMMANDS']
             with self.subTest(system=system, machine=machine), patch.object(check, 'COMMANDS', commands):
-                with patch.object(sys, 'argv', ['check.py', '--list']), contextlib.redirect_stdout(io.StringIO()) as output:
+                with patch.object(check, 'roc_target', return_value=target), patch.object(
+                    sys, 'argv', ['check.py', '--list']
+                ), contextlib.redirect_stdout(io.StringIO()) as output:
                     check.main()
-                self.assertEqual(output.getvalue().splitlines().count('fuzz-router'), int(supported))
-                expected = [['zig', 'build', 'fuzz-router']] if supported else []
-                self.assertEqual(router_jobs(), expected)
-                if supported:
-                    self.assertEqual(router_jobs('--only', 'fuzz-router'), expected)
-                else:
-                    with self.assertRaisesRegex(SystemExit, 'no test or command named fuzz-router'):
-                        router_jobs('--only', 'fuzz-router')
+                self.assertCountEqual(fuzz_jobs(target), list(runners.values()) if supported else [])
+                for name, argv in runners.items():
+                    self.assertEqual(output.getvalue().splitlines().count(name), int(supported))
+                    if supported:
+                        self.assertEqual(fuzz_jobs(target, '--only', name), [argv])
+                    else:
+                        with self.assertRaisesRegex(SystemExit, f'no test or command named {name}'):
+                            fuzz_jobs(target, '--only', name)
 
     def test_invalid_worker_counts_are_rejected_before_cleanup(self):
         for option in ('--jobs', '--timing-jobs'):
@@ -279,11 +289,11 @@ exit "$RESULT"
                     self.assertFalse(pathlib.Path(observed.read_text().strip()).exists())
                     observed.unlink()
 
-    def run_schedule(self, run_job, build_all, verify, *args, install_host=lambda allocator: None):
+    def run_schedule(self, run_job, build_all, verify, *args, install_host=lambda allocator: None, target='arm64musl'):
         with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
             for name, value in [('OUT', pathlib.Path(directory)), ('LOGS', pathlib.Path(directory) / 'logs'),
                                 ('run_job', run_job), ('build_all', build_all), ('verify', verify),
-                                ('install_host', install_host), ('roc_target', lambda: 'arm64musl'),
+                                ('install_host', install_host), ('roc_target', lambda: target),
                                 ('REPORT', check.Report())]:
                 stack.enter_context(patch.object(check, name, value))
             stack.enter_context(patch.dict(check.os.environ, {'ROC_SRC': ''}))
