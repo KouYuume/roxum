@@ -237,7 +237,9 @@ class ReleaseVersion(unittest.TestCase):
         self.assertTrue(release_version.has_entries("- <!-- internal --> Visible."))
 
     def test_comments_and_nested_markers_need_visible_item_text(self):
-        for item in ("<!--\n--> <!--\n- Hidden.\n-->", "- -", "-\n  -", "- - <!-- hidden -->",
+        for item in ("- > <!-- hidden -->", "- >> <!-- hidden -->", "- > <!--\n  > hidden\n  > -->",
+                     "- [note]: https://example.org", '- [note]: /guide "Guide"', "- <br>", "- [](#note)",
+                     "<!--\n--> <!--\n- Hidden.\n-->", "- -", "-\n  -", "- - <!-- hidden -->",
                      "-\n  - <!-- hidden -->", "1. <!--\n   --> <!--\n   hidden\n   -->"):
             with self.subTest(item=item):
                 released = RELEASED.replace("- A change.", item)
@@ -247,7 +249,8 @@ class ReleaseVersion(unittest.TestCase):
                 self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
 
     def test_visible_text_after_a_comment_counts_in_the_same_item(self):
-        for item in ("- <!-- note\n  --> Visible.", "-\n  <!-- note --> Visible.",
+        for item in ("- > Visible.", "- [Guide](/guide)", "- [note]: /guide\n  Visible.",
+                     "- > <!-- note --> Visible.", "- <!-- note\n  --> Visible.", "-\n  <!-- note --> Visible.",
                      "1. <!-- a\n   --> <!-- b --> Visible.", "- - <!-- hidden -->\n    Visible.",
                      "-\n  - <!-- hidden -->\n  Visible."):
             with self.subTest(item=item):

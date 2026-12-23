@@ -38,6 +38,11 @@ def quick_request(port):
     return time.monotonic() - started
 
 
+def check_fixed_length(headers, expected):
+    if headers.get_all("Content-Length") != [str(expected)] or "Transfer-Encoding" in headers:
+        raise RuntimeError(f"expected a single Content-Length of {expected} and no transfer encoding")
+
+
 def read_large(client):
     client.settimeout(10)
     response = bytearray()
@@ -47,12 +52,11 @@ def read_large(client):
             raise RuntimeError("connection closed before response head")
         response.extend(part)
     head, body = response.split(b"\r\n\r\n", 1)
-    if not head.startswith(b"HTTP/1.1 200 "):
+    reader = io.BytesIO(head)
+    if not reader.readline().startswith(b"HTTP/1.1 200 "):
         raise RuntimeError(f"unexpected response head: {bytes(head)!r}")
-    length = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length:"))
-    if length != LARGE_BYTES:
-        raise RuntimeError(f"unexpected content length {length}")
-    while len(body) < length:
+    check_fixed_length(http.client.parse_headers(reader), LARGE_BYTES)
+    while len(body) < LARGE_BYTES:
         part = client.recv(1024 * 1024)
         if not part:
             raise RuntimeError(f"connection closed after {len(body)} body bytes")
@@ -296,8 +300,7 @@ def check_echoes(wire, count, payload, suffix=b""):
         if not reader.readline().startswith(b"HTTP/1.1 200 "):
             raise RuntimeError("missing pipelined 200")
         headers = http.client.parse_headers(reader)
-        if headers.get_all("Content-Length") != [str(len(payload))] or "Transfer-Encoding" in headers:
-            raise RuntimeError("unexpected echo framing")
+        check_fixed_length(headers, len(payload))
         if reader.read(len(payload)) != payload:
             raise RuntimeError("incomplete or incorrect echo")
     if reader.read() != suffix:

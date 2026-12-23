@@ -32,6 +32,9 @@ KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+QUOTE = re.compile(r"^ {0,3}> ?")
+REFERENCE = re.compile(r""" {0,3}\[[^\[\]]+\]:\s*(?:<[^>]+>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*""")
+EMPTY_INLINE = re.compile(r"(?:\s|<br\s*/?>|\[\s*\]\([^)]*\))+", re.IGNORECASE)
 COMMENT = re.compile(r"^ {0,3}<!--")
 
 
@@ -63,6 +66,9 @@ def changelog_lines(lines):
                     width = len(item[0].rstrip(" ")) + 1
                 item_indents.append(item_indents[-1] + width)
                 content = content[item.end():]
+        if len(item_indents) > 1:
+            while quote := QUOTE.match(content):
+                content = content[quote.end():]
         marker = FENCE.match(content)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
@@ -89,7 +95,9 @@ def changelog_lines(lines):
             yield line, "", False
             continue
         # The stack also covers indented continuations and empty parent items.
-        yield line, structural, len(item_indents) > 1 and bool(content.strip())
+        visible_item = (len(item_indents) > 1 and bool(content.strip())
+                        and not REFERENCE.fullmatch(content) and not EMPTY_INLINE.fullmatch(content))
+        yield line, structural, visible_item
 
 
 def sections(text):

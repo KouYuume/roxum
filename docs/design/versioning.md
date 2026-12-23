@@ -25,6 +25,8 @@ Each integration declares supported core versions in `integrations/compatibility
 
 ## Releasing
 
+A release needs at least one list item with visible change text. Leave no such items under `## Unreleased`. Comments, empty quotes, line breaks, empty links and single-line link reference definitions alone do not describe a change.
+
 A release is a pull request from `develop` into `main` that sets the versions and moves the changelog entries:
 
 1. Review behavior and defaults against the previous release, and check the public API with `roc bump`.
