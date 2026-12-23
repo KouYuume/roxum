@@ -22,7 +22,7 @@ class RecoveryTests(unittest.TestCase):
                         quick_request(1234)
 
     def test_only_interrupted_streams_from_original_workers_count(self):
-        entry = dict(route="/stream-large", status=200, outcome="client_closed", body_bytes=1, pid=7)
+        entry = dict(route="/stream-large", status=200, outcome="client_closed", body_bytes=1, pid=7, request_id="a")
         for length in (0, 1, STREAM_BYTES - 1, STREAM_BYTES, STREAM_BYTES + 1):
             with self.subTest(length=length):
                 log = [json.dumps(dict(entry, body_bytes=length)).encode()]
@@ -34,6 +34,16 @@ class RecoveryTests(unittest.TestCase):
         for change in (dict(pid=8), dict(outcome="handled"), dict(outcome="timeout"), dict(status=503), dict(route="/")):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 check_disconnect_log([json.dumps(dict(entry, **change)).encode()], 1, {7})
+
+    def test_each_client_requires_its_own_disconnect_record(self):
+        def record(request_id):
+            return json.dumps(dict(route="/stream-large", status=200, outcome="client_closed",
+                                   body_bytes=65536, pid=7, request_id=request_id)).encode()
+
+        check_disconnect_log([record("a"), record("b")], 2, {7})
+        for request_id in ("a", "", None):
+            with self.subTest(request_id=request_id), self.assertRaisesRegex(RuntimeError, "request ID"):
+                check_disconnect_log([record("a"), record(request_id)], 2, {7})
 
 
 if __name__ == "__main__":

@@ -127,6 +127,10 @@ def check_disconnect_log(log, count, workers):
     streams = [entry for entry in entries if entry.get("route") == "/stream-large"]
     if len(streams) != count:
         raise RuntimeError(f"expected {count} interrupted streams, saw {len(streams)}")
+    # The fixture generates a distinct request ID for each client.
+    ids = {entry.get("request_id") for entry in streams}
+    if len(ids) != count or not all(ids):
+        raise RuntimeError("missing or duplicate interrupted stream request ID")
     for entry in streams:
         if (entry["pid"] not in workers or entry["status"] != 200 or entry["outcome"] != "client_closed"
                 or not 0 < entry["body_bytes"] < STREAM_BYTES):

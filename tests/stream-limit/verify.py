@@ -148,7 +148,8 @@ def check_limit(executable):
             for method, path, expected in (("GET", "/", b"ok"), ("HEAD", "/long", b"")):
                 response = request(port, method, path)
                 head, separator, body = response.partition(b"\r\n\r\n")
-                if not separator or not head.startswith(b"HTTP/1.1 200 ") or body != expected:
+                if (not separator or not head.startswith(b"HTTP/1.1 200 ") or body != expected
+                        or (method == "GET" and not has_framing(head, b"content-length: 2"))):
                     raise RuntimeError(f"{method} {path} at the stream limit: {response[:40]!r}")
 
             # Only a full set of workers guarantees that a fresh connection

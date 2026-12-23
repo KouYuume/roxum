@@ -23,15 +23,22 @@ def packets(data):
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_long_stream_needs_the_same_worker_after_recovery(self):
-        ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    def run_long_stream_check(self, root, worker):
         with (patch("verify.subprocess.Popen"), patch("verify.read_port", return_value=1234),
-              patch("verify.ready_workers", side_effect=[[7], [8]]),
+              patch("verify.ready_workers", side_effect=[[7], [worker]]),
               patch("verify.socket.create_connection"),
               patch("verify.read_head", side_effect=[HEAD, BUSY, BUSY, BUSY]),
-              patch("verify.request", side_effect=[ok, b"HTTP/1.1 200 OK\r\n\r\n", BUSY, FULL, FULL])):
-            with self.assertRaisesRegex(RuntimeError, "worker restart hid /long"):
-                check_limit("fixture")
+              patch("verify.request", side_effect=[root, b"HTTP/1.1 200 OK\r\n\r\n", BUSY, FULL, FULL])):
+            check_limit("fixture")
+
+    def test_long_stream_needs_the_same_worker_after_recovery(self):
+        with self.assertRaisesRegex(RuntimeError, "worker restart hid /long"):
+            self.run_long_stream_check(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 8)
+
+    def test_at_limit_probe_requires_the_declared_body_length(self):
+        for length in (1, 3):
+            with self.subTest(length=length), self.assertRaisesRegex(RuntimeError, "GET / at the stream limit"):
+                self.run_long_stream_check(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\nok" % length, 7)
 
     def test_slot_must_still_be_occupied_before_close(self):
         check_busy(BUSY)
