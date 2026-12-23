@@ -64,6 +64,12 @@ class Sections(unittest.TestCase):
                     release_version.sections(text)
                 self.assertIn(f"entry in `## {section}`", str(error.exception))
 
+    def test_entries_before_unreleased_are_rejected(self):
+        for entry in ("- Pending", "   * Pending", "1. Pending"):
+            text = RELEASED.replace("## Unreleased", f"Introduction.\n\n{entry}\n\n## Unreleased")
+            with self.subTest(entry=entry), self.assertRaisesRegex(Invalid, "before any"):
+                release_version.sections(text)
+
     def test_compares_versions_as_numbers(self):
         titles = release_version.sections("# Changelog\n\n## Unreleased\n\n## 0.10.0\n\n## 0.9.0\n")
         self.assertEqual([title for title, _ in titles], ["Unreleased", "0.10.0", "0.9.0"])
@@ -201,6 +207,33 @@ class ReleaseVersion(unittest.TestCase):
         text = RELEASED.replace("- A change.", "    - Example.")
         with self.assertRaisesRegex(Invalid, "has no entries"):
             release_version.release_version(manifest(), text)
+
+    def test_comments_are_preserved_but_cannot_supply_a_heading_or_entry(self):
+        comment = "<!--\n## 0.9.0\n### Added\n- Example.\n-->"
+        for indent in ("", "   "):
+            with self.subTest(indent=indent):
+                block = indent + comment
+                text = RELEASED.replace("## Unreleased", f"{block}\n\n## Unreleased\n\n{block}")
+                self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+                self.assertEqual(release_version.notes("0.3.0-dev", text), block)
+                released = RELEASED.replace("- A change.", block)
+                with self.assertRaisesRegex(Invalid, "has no entries"):
+                    release_version.release_version(manifest(), released)
+        with self.assertRaisesRegex(Invalid, "must follow a change category"):
+            release_version.sections(RELEASED.replace("### Breaking changes", "<!--\n### Fixed\n-->"))
+
+    def test_comment_only_items_do_not_count(self):
+        for item in ("- <!-- hidden -->", "- <!-- a --> <!-- b -->", "-\n  <!-- hidden -->", "1. <!--\n   hidden\n   -->"):
+            with self.subTest(item=item):
+                self.assertFalse(release_version.has_entries(item))
+                self.assertTrue(release_version.has_entries(item + "\n   Visible."))
+        self.assertTrue(release_version.has_entries("- <!-- internal --> Visible."))
+
+    def test_comments_and_fences_do_not_open_inside_each_other(self):
+        for example in ("<!--\n```\n-->", "```\n<!--\n```", "<!-- hidden -->"):
+            with self.subTest(example=example):
+                text = RELEASED.replace("- A change.", example + "\n- A change.")
+                self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
 
     def test_fenced_examples_do_not_count_as_entries_or_headings(self):
         for marker in ("`", "~"):

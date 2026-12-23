@@ -249,6 +249,7 @@ COMMANDS = [
 if ((sys.platform == "darwin" and os.uname().machine == "arm64") or
         (sys.platform.startswith("linux") and os.uname().machine == "x86_64")):
     COMMANDS.append(Command("fuzz-protobuf", ["bash", "tools/fuzz-roc-protobuf.sh"], "cache"))
+    COMMANDS.append(Command("fuzz-router", ["zig", "build", "fuzz-router"], "cache"))
 # The thread sanitizer runs on Linux only: under some macOS environments a
 # fault never becomes a signal (a parent's exception port takes it), and
 # the sanitized test then spins instead of ending.
@@ -437,8 +438,6 @@ def main():
     # machine.
     preparation = preparation_jobs(tests)
     cache_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "cache"]
-    if not arguments.only and target in ("x64musl", "arm64mac"):
-        cache_lane.append(("fuzz-router", ["zig", "build", "fuzz-router"], None))
     zig_lane = [(command.name, command.argv, command.env) for command in commands if command.lane == "zig"]
     pool_commands = [(command.name, command.argv, command.env) for command in commands if command.lane == "pool"]
 

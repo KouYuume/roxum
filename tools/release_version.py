@@ -32,6 +32,7 @@ KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+COMMENT = re.compile(r"^ {0,3}<!--")
 
 
 class Invalid(Exception):
@@ -39,8 +40,9 @@ class Invalid(Exception):
 
 
 def changelog_lines(lines):
-    """Yield each line and whether it can contain a heading or change entry."""
+    """Yield the original line for release notes and the text to check for entries and headings."""
     fence = ""
+    comment = False
     item_indents = [0]
     for line in lines:
         content = line.expandtabs(4)
@@ -49,9 +51,10 @@ def changelog_lines(lines):
             while leading < item_indents[-1]:
                 item_indents.pop()
                 fence = ""
+                comment = False
         content = content[item_indents[-1]:]
         starts_item = False
-        if not fence:
+        if not fence and not comment:
             while not THEMATIC_BREAK.fullmatch(content) and (item := LIST_MARKER.match(content)):
                 starts_item = True
                 # An empty marker has one implied space of list padding.
@@ -61,15 +64,26 @@ def changelog_lines(lines):
                 item_indents.append(item_indents[-1] + width)
                 content = content[item.end():]
         marker = FENCE.match(content)
-        if fence:
+        if comment:
+            comment = "-->" not in content
+            yield line, ""
+        elif fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
-            yield line, False
+            yield line, ""
+        elif COMMENT.match(content):
+            # Keep an item's marker so an indented continuation can supply its text.
+            prefix, _, rest = line.partition("<!--")
+            _, end, suffix = rest.partition("-->")
+            while suffix.lstrip().startswith("<!--"):
+                _, end, suffix = suffix.lstrip()[4:].partition("-->")
+            comment = not end
+            yield line, prefix + suffix if starts_item else ""
         elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker[1]
-            yield line, starts_item
+            yield line, line
         else:
-            yield line, starts_item or not THEMATIC_BREAK.fullmatch(content)
+            yield line, line if starts_item or not THEMATIC_BREAK.fullmatch(content) else ""
 
 
 def sections(text):
@@ -79,25 +93,24 @@ def sections(text):
         raise Invalid("CHANGELOG.md must start with `# Changelog`")
     found = []
     has_kind = False
-    for line, structural in changelog_lines(lines[1:]):
-        if not structural:
-            if found:
-                found[-1][1].append(line)
-        elif line.startswith("## "):
+    for line, visible in changelog_lines(lines[1:]):
+        if visible.startswith("## "):
             found.append((line[3:].strip(), []))
             has_kind = False
-        elif line.startswith("### "):
+            continue
+        if visible.startswith("### "):
             if not found:
                 raise Invalid(f"`{line}` comes before any `## ` section")
             if line[4:].strip() not in KINDS:
                 raise Invalid(f"`{line}` in {found[-1][0]}: use one of " + ", ".join(f"`### {kind}`" for kind in KINDS))
             has_kind = True
-            found[-1][1].append(line)
-        elif line.startswith("#"):
+        elif visible.startswith("#"):
             raise Invalid(f"unexpected heading `{line}`")
-        elif found:
-            if not has_kind and LIST_MARKER.match(line.expandtabs(4)):
-                raise Invalid(f"entry in `## {found[-1][0]}` must follow a change category heading")
+        elif not has_kind and LIST_MARKER.match(visible.expandtabs(4)):
+            if not found:
+                raise Invalid(f"`{line}` comes before any `## ` section")
+            raise Invalid(f"entry in `## {found[-1][0]}` must follow a change category heading")
+        if found:
             found[-1][1].append(line)
     titles = [title for title, _ in found]
     for title in titles:
@@ -115,7 +128,7 @@ def sections(text):
 
 def has_entries(body):
     continuation_indent = None
-    for line, structural in changelog_lines(body.splitlines()):
+    for _, line in changelog_lines(body.splitlines()):
         if not line.strip():
             continue
         if continuation_indent is not None:
@@ -123,7 +136,7 @@ def has_entries(body):
                 return True
             continuation_indent = None
         line = line.expandtabs(4)
-        marker = LIST_MARKER.match(line) if structural else None
+        marker = LIST_MARKER.match(line)
         if marker:
             if line[marker.end():].strip():
                 return True

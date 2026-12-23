@@ -35,8 +35,16 @@ class Compatibility(unittest.TestCase):
                 manifest.write_text(json.dumps(document))
                 with self.subTest(document=document), self.assertRaisesRegex(ValueError, schema_error):
                     distribution.compatibility(root)
-            for field, value in [('version', 'invalid'),
-                                 ('generator_version', '0.2.0'), ('roc_revision', 'old'), ('roc_release', ''),
+            # Matching versions must still have three canonical ASCII components.
+            for version in ('0.0.0', '1.2.10'):
+                manifest.write_text(json.dumps({**original, 'version': version, 'generator_version': version}))
+                with self.subTest(version=version):
+                    self.assertEqual(distribution.compatibility(root)['version'], version)
+            for version in ('invalid', '00.1.1', '0.01.1', '0.1.01', '０.１.１', '0.1.1\n', None):
+                manifest.write_text(json.dumps({**original, 'version': version, 'generator_version': version}))
+                with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'invalid Protobuf version'):
+                    distribution.compatibility(root)
+            for field, value in [('generator_version', '0.2.0'), ('roc_revision', 'old'), ('roc_release', ''),
                                  ('schema_subset', 'proto2'), ('max_unpacked_bytes', 0),
                                  ('max_unpacked_bytes', -1), ('max_unpacked_bytes', True)]:
                 manifest.write_text(json.dumps({**original, field: value}))

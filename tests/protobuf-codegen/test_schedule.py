@@ -4,11 +4,13 @@ import errno
 import importlib.util
 import io
 import pathlib
+import runpy
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -19,6 +21,35 @@ spec.loader.exec_module(check)
 
 
 class Schedule(unittest.TestCase):
+    def test_router_fuzz_is_listed_and_selectable_only_on_supported_hosts(self):
+        def router_jobs(*args):
+            jobs = []
+
+            def run_job(name, argv, *unused):
+                if name == 'fuzz-router':
+                    jobs.append(argv)
+
+            self.run_schedule(run_job, lambda *args: set(), lambda *args: None, *args)
+            return jobs
+
+        for system, machine, supported in (
+            ('darwin', 'arm64', True), ('linux', 'x86_64', True), ('linux', 'aarch64', False),
+        ):
+            host = SimpleNamespace(machine=machine)
+            with patch.object(sys, 'platform', system), patch.object(check.os, 'uname', return_value=host):
+                commands = runpy.run_path(str(ROOT / 'tools/check.py'))['COMMANDS']
+            with self.subTest(system=system, machine=machine), patch.object(check, 'COMMANDS', commands):
+                with patch.object(sys, 'argv', ['check.py', '--list']), contextlib.redirect_stdout(io.StringIO()) as output:
+                    check.main()
+                self.assertEqual(output.getvalue().splitlines().count('fuzz-router'), int(supported))
+                expected = [['zig', 'build', 'fuzz-router']] if supported else []
+                self.assertEqual(router_jobs(), expected)
+                if supported:
+                    self.assertEqual(router_jobs('--only', 'fuzz-router'), expected)
+                else:
+                    with self.assertRaisesRegex(SystemExit, 'no test or command named fuzz-router'):
+                        router_jobs('--only', 'fuzz-router')
+
     def test_invalid_worker_counts_are_rejected_before_cleanup(self):
         for option in ('--jobs', '--timing-jobs'):
             for count in ('-1', '0'):
