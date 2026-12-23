@@ -1,7 +1,6 @@
 """Maps compared by values, independently of dictionary serialization order."""
 import math
 import struct
-from scalar_cases import varint
 from unsigned_cases import packed
 
 
