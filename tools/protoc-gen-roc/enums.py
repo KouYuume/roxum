@@ -32,14 +32,25 @@ def emit(symbol):
              'import wire.ProtobufScalar', '', f'{name} := I32.{{', '\tis_eq : _']
     for value in symbol.descriptor.value:
         lines += [f'\t{value.name.lower()} : {name}', f'\t{value.name.lower()} = {name}.({value.number})']
-    lines += [f'\tfrom_number : I32 -> {name}', f'\tfrom_number = |number| {name}.(number)',
-              f'\tto_number : {name} -> I32', f'\tto_number = |{name}.(number)| number',
+    constants = {value.name.lower() for value in symbol.descriptor.value}
+
+    def local(base):
+        candidate = base
+        while candidate in constants:
+            candidate = 'local_' + candidate
+        return candidate
+
+    number, numbers = local('number'), local('numbers')
+    reader, writer = local('reader'), local('writer')
+    after, value = local('after'), local('value')
+    lines += [f'\tfrom_number : I32 -> {name}', f'\tfrom_number = |{number}| {name}.({number})',
+              f'\tto_number : {name} -> I32', f'\tto_number = |{name}.({number})| {number}',
               f'\tread_int32 : ProtobufWire.Reader -> Try(({name}, ProtobufWire.Reader), ProtobufWire.Error)',
-              '\tread_int32 = |reader| {', '\t\t(number, after) = ProtobufScalar.read_int32(reader)?',
-              f'\t\tOk(({name}.from_number(number), after))', '\t}',
+              f'\tread_int32 = |{reader}| {{', f'\t\t({number}, {after}) = ProtobufScalar.read_int32({reader})?',
+              f'\t\tOk(({name}.from_number({number}), {after}))', '\t}',
               f'\twrite_int32 : ProtobufWire.Writer, {name} -> Try(ProtobufWire.Writer, ProtobufWire.Error)',
-              f'\twrite_int32 = |writer, value| ProtobufScalar.write_int32(writer, {name}.to_number(value))',
+              f'\twrite_int32 = |{writer}, {value}| ProtobufScalar.write_int32({writer}, {name}.to_number({value}))',
               f'\tread_packed_int32 : ProtobufWire.Reader -> Try((List({name}), ProtobufWire.Reader), ProtobufWire.Error)',
-              '\tread_packed_int32 = |reader| {', '\t\t(numbers, after) = ProtobufScalar.read_packed_int32(reader)?',
-              f'\t\tOk((numbers.map({name}.from_number), after))', '\t}', '}', '']
+              f'\tread_packed_int32 = |{reader}| {{', f'\t\t({numbers}, {after}) = ProtobufScalar.read_packed_int32({reader})?',
+              f'\t\tOk(({numbers}.map({name}.from_number), {after}))', '\t}', '}', '']
     return '\n'.join(lines)

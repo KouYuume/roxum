@@ -1,12 +1,66 @@
 """Negative controls for replies after an interrupted streaming response."""
+import socket
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from slow_reader_test import STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, quick_request
+from large_body_test import read_response
+from slow_reader_test import (STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, check_echoes,
+                              exchange_until, quick_request, read_stream_to_end)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_upload_count_must_match_declared_length(self):
+        body = b"67108864"
+        for length in (7, 8, 9):
+            client = Mock()
+            client.recv.side_effect = [b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % length + body, b""]
+            with self.subTest(length=length):
+                if length == len(body):
+                    self.assertEqual(read_response(client)[1], body)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        read_response(client)
+
+    def test_echo_requires_exact_content_and_no_extra_bytes(self):
+        head = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"
+        check_echoes((head + b"hello") * 2, 2, b"hello")
+        for body in (b"", b"hell", b"other", b"hello!"):
+            with self.subTest(body=body), self.assertRaises(RuntimeError):
+                check_echoes(head + body, 1, b"hello")
+        client = Mock()
+        client.recv.side_effect = [head + b"hell", b""]
+        with patch("slow_reader_test.select.select", return_value=([client], [], [])):
+            with self.assertRaisesRegex(RuntimeError, "EOF"):
+                exchange_until(client, b"", b"\r\n\r\nhello", 1)
+
+    @patch("slow_reader_test.STREAM_BYTES", 2)
+    def test_stream_requires_exact_body_and_complete_termination(self):
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        body = b"2\r\nxx\r\n"
+        end = b"0\r\n\r\n"
+        for wire, valid in (
+            (body + end, True),
+            (b"1\r\nx\r\n1\r\nx\r\n" + end, True),
+            (b"2\r\nxy\r\n" + end, False),
+            (body + b"1\r\nz\r\n" + end, False),
+            (body[:-2] + end, False),
+            (body + end[:-2], False),
+            (body + end[:-1], False),
+            (body + end + b"z", False),
+            (body + end + end, False),
+        ):
+            with self.subTest(wire=wire):
+                sender, client = socket.socketpair()
+                with sender, client:
+                    sender.sendall(head + wire)
+                    sender.shutdown(socket.SHUT_WR)
+                    if valid:
+                        self.assertEqual(read_stream_to_end(client), 2)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            read_stream_to_end(client)
+
     def test_probe_requires_a_complete_empty_200(self):
         head = b"HTTP/1.1 200 \r\nContent-Length: 0\r\n\r\n"
         for response in (head, b"HTTP/1.1 200 ", head[:-1], head + b"x", head.replace(b"200", b"503"),

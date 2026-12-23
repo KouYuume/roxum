@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-from integration_manifest import VERSION_CORE
+from integration_manifest import PRERELEASE_SUFFIX, VERSION_CORE
 
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
@@ -27,7 +27,7 @@ MANIFEST = ROOT / "integrations/compatibility.json"
 
 UNRELEASED = "Unreleased"
 RELEASE = re.compile(rf"^{VERSION_CORE}$")
-PRERELEASE = re.compile(rf"^{VERSION_CORE}-[0-9A-Za-z.-]+$")
+PRERELEASE = re.compile(rf"^{VERSION_CORE}{PRERELEASE_SUFFIX}$")
 KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")

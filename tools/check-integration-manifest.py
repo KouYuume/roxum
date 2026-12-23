@@ -6,13 +6,13 @@ import re
 import sys
 from pathlib import Path
 
-from integration_manifest import VERSION_CORE, VERSION_NUMBER, package_files, unpacked_size_limit
+from integration_manifest import PRERELEASE_SUFFIX, VERSION_CORE, VERSION_NUMBER, package_files, unpacked_size_limit
 
 
 PLATFORM_DEPENDENCY = re.compile(r'\bpf\s*:\s*platform\s*"([^"]+)"')
 
 
-VERSION = re.compile(rf"^{VERSION_CORE}(?:-[0-9A-Za-z.-]+)?$")
+VERSION = re.compile(rf"^{VERSION_CORE}(?:{PRERELEASE_SUFFIX})?$")
 CARET = re.compile(rf"^\^({VERSION_NUMBER})\.({VERSION_NUMBER})$")
 
 

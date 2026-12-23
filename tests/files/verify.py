@@ -8,6 +8,7 @@ root, a large file without the worker's memory growing, other requests going
 on beside a client that does not read, and no file left open by clients
 that go half way.
 """
+from contextlib import ExitStack
 from email.utils import formatdate
 import http.client
 import json
@@ -286,25 +287,30 @@ def check_big(port, worker, public):
         raise RuntimeError(f"big: a 32 MiB file grew the worker by {grown:.1f} MiB")
 
 
-def check_slow_reader(port):
+def start_file(stack, port):
+    client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=10))
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    client.sendall(b"GET /files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
+    response = stack.enter_context(http.client.HTTPResponse(client))
+    response.begin()
+    check("interrupted file", (response.status, response.length), (200, BIG_BYTES))
+    check("first file byte", len(response.read(1)), 1)
+
+
+def check_slow_reader(port, worker, target):
     """Clients that take a big file and do not read: other requests go on."""
-    clients = []
-    try:
+    with ExitStack() as stack:
         for _ in range(8):
-            client = socket.create_connection(("127.0.0.1", port), timeout=10)
-            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-            client.sendall(b"GET /files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
-            clients.append(client)
+            start_file(stack, port)
         time.sleep(0.3)
         for _ in range(5):
             started = time.monotonic()
-            check("quick", fetch(port, "/quick")[0], 200)
+            check("quick", fetch(port, "/quick")[::3], (200, b"quick"))
             elapsed = time.monotonic() - started
             if elapsed > 0.5:
                 raise RuntimeError(f"a request took {elapsed:.2f} s beside clients that do not read")
-    finally:
-        for client in clients:
-            client.close()
+        if not has_open_file(worker, target):
+            raise RuntimeError("no pending file transfer during quick requests")
 
 
 def has_open_file(worker, target):
@@ -324,13 +330,8 @@ def check_no_open_files(port, worker, target):
     """Clients that go half way leave no file open."""
     baseline = open_files(worker)
     for _ in range(20):
-        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
-            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-            client.sendall(b"GET /files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n")
-            with http.client.HTTPResponse(client) as response:
-                response.begin()
-                check("interrupted file", (response.status, response.length), (200, BIG_BYTES))
-                check("first file byte", len(response.read(1)), 1)
+        with ExitStack() as stack:
+            start_file(stack, port)
     deadline = time.monotonic() + 5
     while True:
         count = open_files(worker)
@@ -416,7 +417,7 @@ def run_checks(server, port, public):
     print("validators, conditional requests, ranges, directories, precompressed files: PASS")
     check_big(port, workers[0], public)
     print("a 32 MiB file: PASS")
-    check_slow_reader(port)
+    check_slow_reader(port, workers[0], public / "big.bin")
     print("clients that do not read: PASS")
     moved = public.rename(public.with_name("renamed"))
     public.mkdir()

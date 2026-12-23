@@ -36,7 +36,15 @@ WIRE_TYPES = {d.FieldDescriptorProto.TYPE_UINT64, d.FieldDescriptorProto.TYPE_FI
 PACKABLE_TYPES = (set(SCALARS) | {ENUM}) - {d.FieldDescriptorProto.TYPE_STRING, d.FieldDescriptorProto.TYPE_BYTES}
 FLOAT_TYPES = {d.FieldDescriptorProto.TYPE_FLOAT, d.FieldDescriptorProto.TYPE_DOUBLE}
 KEYWORDS = set('app package platform provides exposes imports import as if then else match when is expect dbg crash return var for in while and or not where type alias implements with exposing generates has hosted interface module packages requires targets break'.split())
-RESERVED = {'Builtin', 'ProtobufScalar', 'ProtobufWire', 'List', 'Try', 'U64', 'U32', 'U8', 'Bool', 'Str', 'Main', 'Box', 'Dec', 'F32', 'F64', 'I8', 'I16', 'I32', 'I64', 'I128', 'U16', 'U128', 'Set', 'Dict'}
+# Auto-imported types in the pinned compiler's builtin_type_specs cannot name modules.
+RESERVED = {
+    'Builtin', 'ProtobufScalar', 'ProtobufWire', 'Main',
+    'List', 'Try', 'Bool', 'Str', 'Box', 'Dec', 'F32', 'F64', 'Set', 'Dict',
+    'Json', 'Range', 'Stream', 'Encoding', 'Hasher', 'Iter', 'Crypto', 'Numeral',
+    'Utf8Problem', 'Utf16Problem', 'Utf32Problem',
+    'I8', 'I16', 'I32', 'I64', 'I128', 'U8', 'U16', 'U32', 'U64', 'U128',
+    'U8x16', 'I8x16', 'U16x8', 'I16x8', 'U32x4', 'I32x4', 'U64x2', 'I64x2',
+}
 
 
 def repeated(field):

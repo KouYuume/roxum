@@ -174,7 +174,7 @@ expect {
                 (extracted / 'consumer.roc').rename(extracted / 'Consumer.roc')
                 environment = {**os.environ, 'ROC_CACHE_DIR': str(temporary / 'roc-cache'),
                                'XDG_CACHE_HOME': str(temporary / 'xdg-cache')}
-                positive = subprocess.run([os.environ.get('ROC_BIN', 'roc'), 'test', 'main.roc'],
+                positive = subprocess.run([distribution.release_helpers.roc_compiler(), 'test', 'main.roc'],
                                           cwd=extracted, env=environment, capture_output=True, text=True)
                 positive_output = positive.stdout + positive.stderr
                 assert positive.returncode == 0 and 'All (1) tests passed' in positive_output, positive_output
@@ -183,7 +183,7 @@ expect {
                 # a package without executing its expectations is insufficient.
                 consumer = extracted / 'Consumer.roc'
                 consumer.write_text(consumer.read_text().replace('node.value == 7', 'node.value == 8'))
-                negative = subprocess.run([os.environ.get('ROC_BIN', 'roc'), 'test', 'main.roc'],
+                negative = subprocess.run([distribution.release_helpers.roc_compiler(), 'test', 'main.roc'],
                                           cwd=extracted, env=environment, capture_output=True, text=True)
                 negative_output = negative.stdout + negative.stderr
                 assert '1 failed' in negative_output and '0 compiler errors' in negative_output, negative_output

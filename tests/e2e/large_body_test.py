@@ -33,17 +33,19 @@ def read_response(client):
             raise RuntimeError(f"connection closed before a response head: {bytes(data)!r}")
         data.extend(part)
     head, body = bytes(data).split(b"\r\n\r\n", 1)
-    length = next(
-        int(line.split(b":", 1)[1])
-        for line in head.split(b"\r\n")
-        if line.lower().startswith(b"content-length:")
-    )
+    fields = head.lower().split(b"\r\n")[1:]
+    lengths = [line.split(b":", 1)[1].strip() for line in fields if line.startswith(b"content-length:")]
+    if len(lengths) != 1 or not lengths[0].isdigit() or any(line.startswith(b"transfer-encoding:") for line in fields):
+        raise RuntimeError("expected one Content-Length")
+    length = int(lengths[0])
     body = bytearray(body)
     while len(body) < length:
         part = client.recv(65536)
         if not part:
             raise RuntimeError("connection closed inside a response body")
         body.extend(part)
+    if len(body) != length:
+        raise RuntimeError("response exceeds Content-Length")
     return head, bytes(body)
 
 

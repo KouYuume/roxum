@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import http.client
+import io
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -64,19 +66,30 @@ STREAM_BYTES = 64 * STREAM_PART_BYTES
 
 
 def read_stream_to_end(client):
-    """Reads a chunked `/stream-large` response sent with `Connection: close`
-    and returns how many body bytes (`x`) arrived."""
+    """Check the fixture's extension-free chunks and trailer-free completion."""
     client.settimeout(10)
-    response = bytearray()
-    while True:
-        part = client.recv(1024 * 1024)
-        if not part:
-            break
-        response.extend(part)
-    head, _, body = bytes(response).partition(b"\r\n\r\n")
-    if not head.startswith(b"HTTP/1.1 200 ") or not body.endswith(b"0\r\n\r\n"):
-        raise RuntimeError(f"unexpected stream response: {head[:60]!r} ... {body[-20:]!r}")
-    return body.count(b"x")
+    # Keep one reader through EOF so buffered bytes after the terminator remain visible.
+    with client.makefile("rb") as reader:
+        if not reader.readline().startswith(b"HTTP/1.1 200 "):
+            raise RuntimeError("expected a 200 response")
+        headers = http.client.parse_headers(reader)
+        if headers.get_all("Transfer-Encoding") != ["chunked"] or "Content-Length" in headers:
+            raise RuntimeError("expected chunked streaming")
+        received = 0
+        while True:
+            line = reader.readline()
+            if not re.fullmatch(rb"[0-9a-fA-F]+\r\n", line):
+                raise RuntimeError(f"invalid chunk size: {line[:64]!r}")
+            size = int(line, 16)
+            if size == 0:
+                if reader.read(2) != b"\r\n" or reader.read(1):
+                    raise RuntimeError("expected a final empty line followed by EOF")
+                return received
+            if size > STREAM_BYTES - received or reader.read(size) != b"x" * size:
+                raise RuntimeError("unexpected stream body")
+            if reader.read(2) != b"\r\n":
+                raise RuntimeError("missing chunk delimiter")
+            received += size
 
 
 def check_slow_stream_readers(port, worker_count):
@@ -270,9 +283,25 @@ def exchange_until(client, data, marker, seconds):
         if readable:
             part = client.recv(1024 * 1024)
             if not part:
-                break
+                raise RuntimeError(f"EOF before {marker!r}")
             response.extend(part)
+    if data:
+        raise RuntimeError(f"received {marker!r} with {len(data)} bytes unsent")
     return bytes(response)
+
+
+def check_echoes(wire, count, payload, suffix=b""):
+    reader = io.BytesIO(wire)
+    for _ in range(count):
+        if not reader.readline().startswith(b"HTTP/1.1 200 "):
+            raise RuntimeError("missing pipelined 200")
+        headers = http.client.parse_headers(reader)
+        if headers.get_all("Content-Length") != [str(len(payload))] or "Transfer-Encoding" in headers:
+            raise RuntimeError("unexpected echo framing")
+        if reader.read(len(payload)) != payload:
+            raise RuntimeError("incomplete or incorrect echo")
+    if reader.read() != suffix:
+        raise RuntimeError("unexpected data after echoes")
 
 
 def check_continue_behind_full_send_buffer(port):
@@ -287,13 +316,12 @@ def check_continue_behind_full_send_buffer(port):
             # Smaller buffers make Linux crawl once reading starts (see main).
             client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
             last = b"POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n"
-            before = exchange_until(client, ECHO_REQUEST * count + last, b"HTTP/1.1 100 Continue\r\n\r\n", 60)
+            interim = b"HTTP/1.1 100 Continue\r\n\r\n"
+            before = exchange_until(client, ECHO_REQUEST * count + last, interim, 60)
+            check_echoes(before, count, b"y" * ECHO_BYTES, interim)
             after = exchange_until(client, b"hello", b"\r\n\r\nhello", 60)
-            response = before + after
-            if response.count(b"HTTP/1.1 200 ") != count + 1:
-                raise RuntimeError(f"pipelined requests behind 100 Continue got {response.count(b'HTTP/1.1 200 ')} of {count + 1} answers")
-            if before.count(b"HTTP/1.1 200 ") != count:
-                raise RuntimeError("100 Continue came before the earlier responses")
+            check_echoes(after, 1, b"hello")
+
 
 def main():
     server = subprocess.Popen(

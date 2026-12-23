@@ -1011,14 +1011,23 @@ def verify_stream_output(executable, unix):
                 for marker in ('invalid terminal fields accepted', 'repeated finish accepted', 'write after finish accepted', 'invalid expiry registration changed deadline', 'expiry trailers registered after headers'):
                     assert marker not in diagnostic, diagnostic
                 entries = [json.loads(line) for line in diagnostic.splitlines() if line.startswith('{')]
+                def entry_for(request_id):
+                    matches = [entry for entry in entries if entry.get('request_id') == request_id]
+                    assert len(matches) == 1, (request_id, matches)
+                    return matches[0]
+
                 for attempts in attempt_ids.values():
                     for rejected in attempts[:-1]:
-                        matches = [entry for entry in entries if entry.get('request_id') == rejected]
-                        assert len(matches) == 1 and matches[0]['status'] == 503 and matches[0]['outcome'] == 'stream_limit', matches
-                for sid, outcome in ((73, 'timeout'), (75, 'timeout'), (77, 'handled'), (125, 'client_closed')):
-                    matches = [entry for entry in entries if entry.get('request_id') == attempt_ids[sid][-1]]
-                    assert len(matches) == 1 and matches[0]['outcome'] == outcome, (sid, matches)
-                    assert matches[0].get('route') in ('/stream-terminal-pending', '/stream-terminal-expiry', '/stream-terminal-wins')
+                        entry = entry_for(rejected)
+                        assert entry['status'] == 503 and entry['outcome'] == 'stream_limit', entry
+                for sid, route, outcome in (
+                    (73, '/stream-terminal-pending', 'timeout'),
+                    (75, '/stream-terminal-expiry', 'timeout'),
+                    (77, '/stream-terminal-wins', 'handled'),
+                    (125, '/stream-terminal-wins', 'client_closed'),
+                ):
+                    entry = entry_for(attempt_ids[sid][-1])
+                    assert (entry.get('route'), entry['outcome']) == (route, outcome), (sid, entry)
 
                 for sid, route, status, method in (
                     (5, '/stream-empty', 503, 'GET'),
@@ -1027,9 +1036,8 @@ def verify_stream_output(executable, unix):
                     (61, '/stream-not-modified', 304, 'GET'),
                     (63, '/stream-output', 200, 'HEAD'),
                 ):
-                    matches = [entry for entry in entries if entry.get('request_id') == attempt_ids[sid][-1]
-                               and entry.get('status') == status and entry.get('method') == method]
-                    assert len(matches) == 1 and matches[0].get('route') == route, (route, matches)
+                    entry = entry_for(attempt_ids[sid][-1])
+                    assert (entry.get('route'), entry['status'], entry['method']) == (route, status, method), (sid, entry)
             except BaseException:
                 stop(process)
                 errors.seek(0)

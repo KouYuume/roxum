@@ -90,6 +90,15 @@ class GracefulShutdown(StartupFailure, unittest.TestCase):
 class Files(unittest.TestCase):
     verify = verifier("files")
 
+    def test_slow_reader_requires_started_transfer(self):
+        with patch.object(self.verify.socket, "create_connection") as connect, patch.object(
+            self.verify.http.client, "HTTPResponse"
+        ) as response:
+            response.return_value.__enter__.return_value.status = 503
+            with self.assertRaisesRegex(RuntimeError, "interrupted file"):
+                self.verify.check_slow_reader(1234, 1, "big.bin")
+            connect.return_value.__exit__.assert_called_once()
+
     def test_missing_root_cannot_publish_port(self):
         for output, status in [("", 1), ("12345\n", 1), ("", 0)]:
             with self.subTest(output=output, status=status), patch.object(subprocess, "Popen") as launch:

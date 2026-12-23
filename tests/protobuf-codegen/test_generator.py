@@ -1,4 +1,5 @@
 """Descriptor contract tests; protoc normally rejects structurally invalid input first."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -119,6 +120,27 @@ class Generator(unittest.TestCase):
         self.assertEqual(first.SerializeToString(), g.generate(req).SerializeToString())
         self.assertEqual([f.name for f in first.file], ['Sample.roc', 'main.roc'])
 
+    def test_reserved_modules_fail_before_output(self):
+        for name in ('Json Range Stream Encoding Hasher Iter Crypto Numeral Utf8Problem Utf16Problem Utf32Problem '
+                     'U8x16 I8x16 U16x8 I16x8 U32x4 I32x4 U64x2 I64x2').split():
+            with self.subTest(name=name):
+                self.reject(lambda req, file, message, field: file.message_type.add(name=name))
+
+    def test_enum_constants_do_not_shadow_codec_locals(self):
+        req, file, _, _ = request()
+        enum = file.enum_type.add(name='State')
+        for i, name in enumerate('NUMBER NUMBERS AFTER READER WRITER VALUE LOCAL_VALUE'.split()):
+            enum.value.add(name=name, number=i)
+        root = pathlib.Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory(dir=root / 'zig-out') as directory:
+            req.parameter = 'wire=../../libraries/roc-protobuf/package/main.roc'
+            result = g.generate(req)
+            self.assertFalse(result.error)
+            for source in result.file:
+                (pathlib.Path(directory) / source.name).write_text(source.content)
+            subprocess.run([os.environ.get('ROC_BIN', 'roc'), 'check', '--no-cache',
+                            str(pathlib.Path(directory) / 'main.roc')], check=True)
+
     def test_protoc_rejects_without_partial_output(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         # Valid messages preceding an unsupported declaration must not be emitted.
@@ -126,6 +148,7 @@ class Generator(unittest.TestCase):
                 ('message Bad { enum Choice { option deprecated = true; ZERO = 0; } repeated Choice value = 1; }', b'invalid.proto:.Bad.Choice:'),
                 ('message Bad { Bad child = 1; } message BadRecursive {}', b'recursive component module name collision'),
                 ('message Bad { oneof choice { uint64 unset = 1; } }', b'invalid.proto:.Bad.choice:'),
+                ('enum Json { STYLE = 0; }', b'invalid.proto:.Json:'),
                 ('message Builtin { uint64 value = 1; }', b'invalid.proto:.Builtin:'),
                 ('message BUILTIN { uint64 value = 1; }', b'invalid.proto:.BUILTIN:')]:
             with self.subTest(declaration=declaration), tempfile.TemporaryDirectory() as directory:

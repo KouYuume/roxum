@@ -29,7 +29,6 @@ const fiber_wait = @import("fiber_wait.zig");
 ///. Each costs one descriptor, a small slot, and a head buffer: at most
 /// `initial_buffer_bytes` while the connection is idle, up to the head limit
 /// while a head is arriving: an idle one about 4 KiB.
-pub const default_maximum_connections: u32 = 4096;
 pub const largest_maximum_connections: u32 = 65_536;
 
 const initial_buffer_bytes: usize = 4 * 1024;
@@ -718,15 +717,11 @@ const PrebufferBody = union(enum) {
     chunked_start: usize,
 };
 
-const Prebuffer = struct {
-    body: PrebufferBody,
-};
-
 const BodyPlan = union(enum) {
     /// Hand the request over now: it has no body, a Content-Length body
     /// larger than the loop receives (the handler's reads wait for it), `Expect: 100-continue`, or an error to answer.
     dispatch_now,
-    prebuffer: Prebuffer,
+    prebuffer: PrebufferBody,
 };
 
 /// Decides, from a parser that just finished, whether the loop waits for
@@ -756,7 +751,7 @@ fn bodyPlan(parser: *const http1.Parser, head_bytes: []const u8) BodyPlan {
         connection.Screen.proceed => |proceed| if (proceed.send_continue)
             BodyPlan.dispatch_now
         else
-            BodyPlan{ .prebuffer = .{ .body = body } },
+            BodyPlan{ .prebuffer = body },
     };
 }
 
@@ -1494,11 +1489,11 @@ pub const Loop = struct {
         }
     }
 
-    fn startBody(self: *Loop, slot: u32, prebuffer: Prebuffer) void {
+    fn startBody(self: *Loop, slot: u32, prebuffer: PrebufferBody) void {
         const item = &self.handoff.connections[slot];
         const body_deadline = self.after(self.limits.request_body_timeout_milliseconds);
         item.prefetch.body_deadline = body_deadline;
-        switch (prebuffer.body) {
+        switch (prebuffer) {
             PrebufferBody.content_length_end => |end| item.body_end = end,
             PrebufferBody.chunked_start => |start| item.chunked_body = ChunkedBody{ .start = start, .decoded_end = start },
         }
@@ -2567,7 +2562,7 @@ test "the loop waits only for a Content-Length body within the limit" {
             BodyPlan.dispatch_now => try std.testing.expect(!case.prebuffer),
             BodyPlan.prebuffer => |prebuffer| {
                 try std.testing.expect(case.prebuffer);
-                const end = prebuffer.body.content_length_end;
+                const end = prebuffer.content_length_end;
                 try std.testing.expectEqual(head.len + case.length, end);
                 try std.testing.expect(end <= request_limits.maximum_wire_bytes);
             },
@@ -2693,7 +2688,7 @@ test "invalid framing and framing out of proportion to the data are answered" {
 }
 
 test "requests past the queue timeout leave every queue" {
-    var handoff = try Handoff.init(default_maximum_connections);
+    var handoff = try Handoff.init(8);
     defer {
         std.heap.page_allocator.free(handoff.connections);
         std.heap.page_allocator.free(handoff.free_slots);
