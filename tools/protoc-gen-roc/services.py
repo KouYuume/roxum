@@ -65,8 +65,6 @@ def emit(request, identities, paths):
             lines.extend('import ' + name for name in binding_imports({m[4] for m in methods}))
             duplex_states = {field: 'state_' + field.removeprefix('duplex_')
                              for field, _, _, _, runtime in methods if runtime == 'GrpcDuplex'}
-            if duplex_states:
-                lines.append('import grpc.GrpcDuplex')
             handler_type = 'Handlers(' + ', '.join(['model', *duplex_states.values()]) + ')'
             limits_type = '{ unary : GrpcUnary.Limits, streaming : GrpcServerStream.Limits }' if streaming and unary else ('GrpcServerStream.Limits' if streaming else 'GrpcUnary.Limits')
             lines += ['import ' + name for name in sorted(imports)]
