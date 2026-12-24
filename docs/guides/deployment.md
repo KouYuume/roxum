@@ -303,8 +303,8 @@ much per request.
 
 Streams: when a process already writes `maximum_streams` streams, a handler that returns another stream is
 answered `503` before its head is sent, and the stream never runs; the handler's own effects have already happened.
-Responses that are not streams, and streams answering `HEAD`, do not count. Each refusal logs a warning with the
-request.
+Responses that are not streams, and streams answering `HEAD`, do not count. HTTP/1 rate-limits stream refusal warnings to one per second per session.
+Enable access logging to count individual `stream_limit` outcomes on either protocol.
 
 ## Logs
 

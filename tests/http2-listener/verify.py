@@ -165,6 +165,10 @@ def verify(executable, unix, debug=False):
                         assert borrowed.recv(1) == b'', 'reset did not close borrowed TCP'
                     finally:
                         borrowed.close()
+                    stream += 2
+                    request(stream, method='TRACE')
+                    receive([], [stream])
+                    assert stream not in headers
                     # A reset must leave this connection usable after cleanup.
                     stream += 2
                     request(stream, body=b'after reset')
@@ -394,6 +398,8 @@ def verify(executable, unix, debug=False):
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
                 assert any(entry.get('request_id') == 'trusted-id' for entry in entries), entries
+                rejected = [e for e in entries if e['method'] == 'TRACE']
+                assert [(e['status'], e['outcome']) for e in rejected] == [(0, 'bad_request')], rejected
                 # A rejected finite response keeps its status but contributes no body bytes.
                 for route, status, outcome, size in (
                     ('/invalid-response', 204, 'encode_failed', 0),

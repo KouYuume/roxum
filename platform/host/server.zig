@@ -1155,14 +1155,14 @@ fn RequestFiber(comptime Environment: type) type {
 
         fn serveHttp2(self: *Self) !void {
             allocator_context.setCurrent(.{ .host_allocator = &self.host_allocator, .domain = Domain.request, .generation = self.generation });
-            const failed = self.invokeHttp2() catch true;
+            const failure = self.invokeHttp2() catch access_log.Outcome.encode_failed;
             self.releaseHttp2Stream();
             request_debug.endRequest();
             allocator_context.clearCurrent();
             const environment = self.thread.environment;
             if (self.heap) |*heap| try environment.releaseStream(heap) else try environment.resetRequest();
             self.heap = null;
-            self.thread.io.finishHttp2(self.dispatch, if (failed) access_log.Outcome.encode_failed else null);
+            self.thread.io.finishHttp2(self.dispatch, failure);
         }
 
         fn requestExecutionTrailers(ptr: *anyopaque, duration: u64, trailers: []const abi.HttpResponseHeader) u8 {
@@ -1346,7 +1346,7 @@ fn RequestFiber(comptime Environment: type) type {
             return result;
         }
 
-        fn invokeHttp2(self: *Self) !bool {
+        fn invokeHttp2(self: *Self) !?access_log.Outcome {
             const item = &self.shared.handoff.connections[self.dispatch.slot];
             const ticket = self.dispatch.http2.?;
             const body_token = body_effect.activateReader(.{ .context = self, .read = http2BodyRead, .limit = http2BodyLimit });
@@ -1354,13 +1354,13 @@ fn RequestFiber(comptime Environment: type) type {
             const request = blk: {
                 item.lock.lock();
                 defer item.lock.unlock();
-                const protocol = item.http2 orelse return true;
+                const protocol = item.http2 orelse return access_log.Outcome.encode_failed;
                 const remote: bridge.RemoteAddress = switch (item.accepted.remote_address) {
                     net.PeerAddress.unix => bridge.RemoteAddress.unix,
                     net.PeerAddress.v4 => |ip| .{ .v4 = .{ .octets = ip, .port = item.accepted.remote_port } },
                     net.PeerAddress.v6 => |ip| .{ .v6 = .{ .segments = ip, .port = item.accepted.remote_port } },
                 };
-                const input = protocol.streams.runningInput(ticket) orelse return true;
+                const input = protocol.streams.runningInput(ticket) orelse return access_log.Outcome.encode_failed;
                 const id = if (protocol.access[ticket.slot]) |entry| entry.request_id else @import("request_id.zig").decideFields(self.shared.limits.request_id_source, input.fields.items);
                 var method: []const u8 = "";
                 var path: []const u8 = "";
@@ -1372,7 +1372,10 @@ fn RequestFiber(comptime Environment: type) type {
                 }
                 request_debug.beginRequest(method, path, id.slice(), trace);
                 if (protocol.access[ticket.slot]) |*entry| entry.queue_nanoseconds = self.started_at -| self.dispatch.queued_at;
-                break :blk try protocol.owner.requestMetadataOwned(&protocol.streams, ticket, body_token, remote, id.slice(), .{ .roc_host = &self.roc_host, .try_alloc = runtime.tryAllocWithHost });
+                break :blk protocol.owner.requestMetadataOwned(&protocol.streams, ticket, body_token, remote, id.slice(), .{ .roc_host = &self.roc_host, .try_alloc = runtime.tryAllocWithHost }) catch |err| switch (err) {
+                    error.UnsupportedMethod, error.InvalidTarget, error.InvalidHeaders => return access_log.Outcome.bad_request,
+                    else => return err,
+                };
             };
             const semantics = if (request.method == bridge.HttpMethod.head) bridge.ResponseRequestSemantics.head else bridge.ResponseRequestSemantics.regular;
             self.http2_semantics = semantics;
@@ -1395,12 +1398,12 @@ fn RequestFiber(comptime Environment: type) type {
                 }
                 answered.route.decref(&self.roc_host);
                 answered.response.decref(&self.roc_host);
-                if (self.has_http2_stream_head) return !self.submitHttp2StreamHead();
-                return !self.http2_stream_started or !self.finishHttp2Stream();
+                const sent = if (self.has_http2_stream_head) self.submitHttp2StreamHead() else self.http2_stream_started and self.finishHttp2Stream();
+                return if (sent) null else access_log.Outcome.encode_failed;
             }
             defer answered.route.decref(&self.roc_host);
             try self.submitFiniteHttp2(answered.response, answered.route.asSlice());
-            return false;
+            return null;
         }
 
         /// Consumes the Roc response on success, expiry, and transport failure.

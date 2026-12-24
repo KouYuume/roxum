@@ -126,6 +126,34 @@ class Generator(unittest.TestCase):
             with self.subTest(name=name):
                 self.reject(lambda req, file, message, field: file.message_type.add(name=name))
 
+    def test_enum_alone_is_a_generation_target(self):
+        req, file, _, _ = request()
+        file.ClearField('message_type')
+        self.assertTrue(g.generate(req).error)
+        file.enum_type.add(name='Color').value.add(name='RED', number=0)
+        self.assertEqual([f.name for f in g.generate(req).file], ['Color.roc', 'main.roc'])
+
+    def test_identifiers_accepted_by_pinned_roc(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        req, file, message, _ = request()
+        req.parameter = 'wire=../../libraries/roc-protobuf/package/main.roc'
+        groups = file.message_type.add(name='Choices')
+        enum = file.enum_type.add(name='Role')
+        for i, name in enumerate('alias is not then type when'.split()):
+            message.field.add(name=name, number=i+2, type=9, label=1)
+            groups.oneof_decl.add(name=name)
+            groups.field.add(name=f'item{i}', number=i+1, type=9, label=1, oneof_index=i)
+            enum.value.add(name=name.upper(), number=i)
+        with tempfile.TemporaryDirectory(dir=root / 'zig-out') as directory:
+            result = g.generate(req)
+            self.assertFalse(result.error)
+            for source in result.file:
+                (pathlib.Path(directory) / source.name).write_text(source.content)
+            subprocess.run([os.environ.get('ROC_BIN', 'roc'), 'check', '--no-cache',
+                            str(pathlib.Path(directory) / 'main.roc')], check=True)
+        message.field[0].name = 'app'
+        self.assertTrue(g.generate(req).error)
+
     def test_enum_constants_do_not_shadow_codec_locals(self):
         req, file, _, _ = request()
         enum = file.enum_type.add(name='State')
