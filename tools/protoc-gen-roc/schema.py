@@ -94,19 +94,24 @@ def index(request, reserved):
     return files, sorted(identities.values(), key=lambda symbol: symbol.roc_name)
 
 
+def visible_files(files, source):
+    visible = {source}
+    pending = list(files[source].dependency)
+    while pending:
+        filename = pending.pop()
+        if filename in visible:
+            continue
+        visible.add(filename)
+        file = files[filename]
+        pending.extend(file.dependency[i] for i in file.public_dependency)
+    return visible
+
+
 def references(files, messages):
     """Resolve canonical descriptor references and enforce import visibility."""
     identities = {message.full_name: message for message in messages}
     for message in messages:
-        visible = {message.file_name}
-        pending = list(files[message.file_name].dependency)
-        while pending:
-            filename = pending.pop()
-            if filename in visible:
-                continue
-            visible.add(filename)
-            file = files[filename]
-            pending.extend(file.dependency[i] for i in file.public_dependency)
+        visible = visible_files(files, message.file_name)
         for field in ([] if message.is_enum else message.descriptor.field):
             if field.type not in (FieldDescriptorProto.TYPE_MESSAGE, FieldDescriptorProto.TYPE_ENUM):
                 continue

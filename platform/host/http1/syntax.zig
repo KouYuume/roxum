@@ -79,8 +79,7 @@ pub fn fieldValueRun(bytes: []const u8) usize {
     var index: usize = 0;
     while (bytes.len - index >= field_vector_length) {
         const block: FieldVector = bytes[index..][0..field_vector_length].*;
-        const control = (block < @as(FieldVector, @splat(0x20))) & (block != @as(FieldVector, @splat('\t')));
-        const special = control | (block == @as(FieldVector, @splat(0x7f)));
+        const special = invalidFieldBytes(block);
         if (@reduce(std.builtin.ReduceOp.Or, special)) return index + std.simd.firstTrue(special).?;
         index += field_vector_length;
     }
