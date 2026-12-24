@@ -122,7 +122,10 @@ client deadlines and server execution caps can only shorten it. Also configure
 `Server.Timeouts.response_write_milliseconds` for the intended stream lifetime:
 it is an absolute output deadline, and the integration duration cannot extend it.
 Proxy I/O timeouts remain independent. Custom metadata
-and encoded status bounds use the same rules as Unary. Logical limits do not
+and encoded status bounds use the same rules as Unary. In server and duplex streams,
+`status_bytes` limits application messages. Built-in diagnostics have a separate
+128-byte encoded limit, so even a zero application budget preserves
+`RESOURCE_EXHAUSTED` for message-count and cumulative payload limits. Logical limits do not
 account for application-owned state: a producer that retains history retains it
 intentionally. Message-count exhaustion is detected when the producer supplies
 the first excess message; it is not encoded or sent.

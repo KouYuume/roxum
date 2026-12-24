@@ -211,10 +211,7 @@ pub fn isQuotedText(byte: u8) bool {
         (byte >= ']' and byte <= '~') or byte >= 0x80;
 }
 
-pub fn isQuotedPair(byte: u8) bool {
-    return byte == '\t' or byte == ' ' or
-        (byte >= 0x21 and byte <= 0x7e) or byte >= 0x80;
-}
+pub const isQuotedPair = isFieldValue;
 
 pub fn isHexDigit(byte: u8) bool {
     return switch (byte) {

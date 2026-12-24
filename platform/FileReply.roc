@@ -39,7 +39,13 @@ FileReply := [].{
 				} else {
 					# Relative links in the directory's page resolve under it.
 					query = if List.is_empty(request.query) { "" } else { "?${Str.from_utf8_lossy(request.query)}" }
-					Redirect("${request.path}/${query}")
+					# The router already decoded this final separator in the capture.
+					base = if request.path.ends_with("%2F") or request.path.ends_with("%2f") {
+						Str.from_utf8_lossy(request.path.to_utf8().drop_last(3))
+					} else {
+						request.path
+					}
+					Redirect("${base}/${query}")
 				}
 			HostFiles.FileOpened.NotFound => Missing
 			HostFiles.FileOpened.Failed => Broken

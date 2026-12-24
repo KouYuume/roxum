@@ -66,10 +66,11 @@ def verify(executable, unix, debug=False):
                     raw_headers = {}
                     trailers = {}
 
-                    def request(stream, route='/echo', body=b'', method='POST', end=True):
-                        client.send_headers(stream, [(':method', method), (':scheme', 'http'),
-                                                     (':authority', 'localhost'), (':path', route)],
-                                            end_stream=end and not body)
+                    def request(stream, route='/echo', body=b'', method='POST', end=True, request_id=None):
+                        fields = [(':method', method), (':scheme', 'http'), (':authority', 'localhost'), (':path', route)]
+                        if request_id:
+                            fields.append(('x-request-id', request_id))
+                        client.send_headers(stream, fields, end_stream=end and not body)
                         if body:
                             client.send_data(stream, body, end_stream=end)
                         sock.sendall(client.data_to_send())
@@ -242,7 +243,7 @@ def verify(executable, unix, debug=False):
                     # the first invalid size; a rejected stream leaves peers alive.
                     for size in (1023, 1024, 1025):
                         stream += 2
-                        request(stream, body=b'x' * size)
+                        request(stream, body=b'x' * size, request_id=f'body-limit-{size}')
                         if size <= 1024:
                             receive([stream])
                             assert bodies[stream] == b'42|h2|' + b'x' * size
@@ -407,6 +408,11 @@ def verify(executable, unix, debug=False):
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
                 assert any(entry.get('request_id') == 'trusted-id' for entry in entries), entries
+                for size in (1023, 1024, 1025):
+                    matches = [e for e in entries if e.get('request_id') == f'body-limit-{size}']
+                    expected = (200, 'handled', len(b'42|h2|') + size) if size <= 1024 else (0, 'too_large', 0)
+                    assert [(e['status'], e['outcome'], e['body_bytes']) for e in matches] == [expected], matches
+                assert sum(e['outcome'] == 'too_large' for e in entries) == 1
                 for request_id in rejections:
                     rejected = [e for e in entries if e['request_id'] == request_id]
                     assert [(e['status'], e['outcome']) for e in rejected] == [(0, 'bad_request')], rejected

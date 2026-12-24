@@ -6,6 +6,10 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- HTTP/2 access logs and request counters report `too_large` when the server resets a stream because a whole request body exceeds the server limit. Previously these resets counted as `client_closed`.
+- Directory redirects replace a trailing `%2F` or `%2f` with a single slash so the redirected URL reaches the index.
+- `roxum-grpc` preserves protocol error codes in server and duplex streams even when the diagnostic exceeds the application's `status_bytes` limit.
+
 - `roxum-http-client` returns `HttpClientTimedOut` when a response completes at or after the deadline, including responses that need no decoding.
 - `protoc-gen-roc` rejects module names reserved by the pinned Roc compiler before writing files. Enum constants such as `VALUE` no longer conflict with codec parameters.
 - `Path.url` requires a flat parameter record. A nested record now yields `InvalidValue` for a declared parameter or `UnknownParam` for an extra field, both naming the outer field. A nested field can no longer supply or override a route parameter.

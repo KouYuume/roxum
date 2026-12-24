@@ -58,6 +58,27 @@ def verify_decoder_exhaustion(channel):
         expect_exhaustion(call)
         assert submit(iter([messages.Request(count=1)]), timeout=5) == result
 
+    # A zero application status budget must preserve protocol limit errors.
+    for count in (7, 8, 9):
+        stream = chat(iter([messages.Request(count=count, mode='burst')]), timeout=5)
+        replies = []
+        try:
+            replies.extend(stream)
+        except grpc.RpcError as exc:
+            assert count == 9 and exc.code() == grpc.StatusCode.RESOURCE_EXHAUSTED, exc
+        assert len(replies) == min(count, 8)
+        assert stream.code() == (grpc.StatusCode.OK if count <= 8 else grpc.StatusCode.RESOURCE_EXHAUSTED)
+
+    watch = channel.unary_stream('/heap/watch', **options)
+    for count, mode, accepted in ((5, '', 4), (2, 'payload-above', 1)):
+        stream = watch(messages.Request(count=count, mode=mode), timeout=5)
+        replies = []
+        try:
+            replies.extend(stream)
+        except grpc.RpcError as exc:
+            assert exc.code() == grpc.StatusCode.RESOURCE_EXHAUSTED, exc
+        assert len(replies) == accepted and stream.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+
     raw_chat = channel.stream_stream('/heap/chat')
     for payload, code, detail in (
         (b'\xff', grpc.StatusCode.INVALID_ARGUMENT, 'invalid Protobuf message'),
