@@ -314,6 +314,18 @@ class ReleaseVersion(unittest.TestCase):
                 self.assertEqual(release_version.release_version(manifest(), with_entry), "0.2.0")
                 self.assertIn(example, release_version.notes("0.2.0", with_entry))
 
+    def test_fenced_item_requires_visible_content(self):
+        for marker in ("~~~", "```"):
+            for content in ("", "   ", "x"):
+                item = f"- {marker}roc\n  {content}\n  {marker}"
+                released = RELEASED.replace("- A change.", item)
+                pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Added\n\n{item}")
+                with self.subTest(item=item):
+                    valid, invalid = (released, pending) if content.strip() else (pending, released)
+                    self.assertEqual(release_version.release_version(manifest(), valid), "0.2.0")
+                    with self.assertRaises(Invalid):
+                        release_version.release_version(manifest(), invalid)
+
     def test_list_item_fence_keeps_adjacent_releases_separate(self):
         for indent in ("", "   "):
             opening = indent + "- ```text"

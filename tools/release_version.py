@@ -169,7 +169,8 @@ def changelog_lines(lines):
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
-            yield ChangelogLine(line, "")
+            literal = bool(fence and content.strip() and any(indent is not None for indent in containers))
+            yield ChangelogLine(line, "", literal=literal)
             continue
         in_item = any(indent is not None for indent in containers)
         if in_item and not paragraph and not comment and content.startswith("    ") and content.strip():
@@ -193,6 +194,7 @@ def changelog_lines(lines):
         elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
             paragraph = False
             fence = marker[1]
+            content = ""
         elif THEMATIC_BREAK.fullmatch(content):
             paragraph = False
             yield ChangelogLine(line, "")

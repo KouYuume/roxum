@@ -79,7 +79,7 @@ def read_stream_to_end(client):
         if not reader.readline().startswith(b"HTTP/1.1 200 "):
             raise RuntimeError("expected a 200 response")
         headers = http.client.parse_headers(reader)
-        if headers.get_all("Transfer-Encoding") != ["chunked"] or "Content-Length" in headers:
+        if headers.defects or headers.get_all("Transfer-Encoding") != ["chunked"] or "Content-Length" in headers:
             raise RuntimeError("expected chunked streaming")
         received = 0
         while True:

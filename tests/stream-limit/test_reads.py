@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import check_busy, check_limit, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_bodyless_reuse, check_busy, check_limit, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -99,6 +99,28 @@ class FinalChunkTests(unittest.TestCase):
 
 
 class DeadlineTests(unittest.TestCase):
+    def test_bodyless_reuse_requires_exact_length(self):
+        for length in (1, 2, 3):
+            following = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\nok" % length
+            replies = [b"HTTP/1.1 %d OK\r\n\r\n" % status + following for status in (200, 204, 205, 304)]
+            with self.subTest(length=length), patch("verify.socket.create_connection"), patch("verify.read_to_close", side_effect=replies):
+                if length == 2:
+                    check_bodyless_reuse(1234)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        check_bodyless_reuse(1234)
+
+    def test_keep_alive_requires_success_and_complete_chunks(self):
+        payload = chunk(b"a") + chunk(b":\n") * 3
+        for wire in (HEAD.replace(b"200", b"500") + payload, HEAD + payload[:-1],
+                     HEAD + payload[:-2] + b"xx", HEAD + payload.replace(b"a", b"b"),
+                     HEAD + chunk(b"a") + chunk(b":\n") * 2 + END):
+            client = Mock()
+            client.recv.side_effect = [wire, b""]
+            with self.subTest(wire=wire), self.assertRaises(RuntimeError):
+                read_keep_alives(client)
+
+
     def test_third_keep_alive_must_arrive_before_the_deadline(self):
         for arrival in (1.499, 1.500, 1.501):
             with self.subTest(arrival=arrival), patch("verify.time.monotonic", return_value=0) as clock:
@@ -107,7 +129,7 @@ class DeadlineTests(unittest.TestCase):
                 def receive(size):
                     if clock.return_value == 0:
                         clock.return_value = 1
-                        return b":\n:\n:"
+                        return HEAD + chunk(b"a") + chunk(b":\n") * 2 + chunk(b":\n")[:-1]
                     clock.return_value = arrival
                     return b"\n"
 

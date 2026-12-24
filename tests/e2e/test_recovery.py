@@ -71,6 +71,13 @@ class RecoveryTests(unittest.TestCase):
     @patch("slow_reader_test.STREAM_BYTES", 2)
     def test_stream_requires_exact_body_and_complete_termination(self):
         head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        for extra in (b"Content-Length: 2", b"Transfer-Encoding: gzip"):
+            sender, client = socket.socketpair()
+            with self.subTest(extra=extra), sender, client:
+                sender.sendall(head[:-2] + b"Broken\r\n" + extra + b"\r\n\r\n2\r\nxx\r\n0\r\n\r\n")
+                sender.shutdown(socket.SHUT_WR)
+                with self.assertRaises(RuntimeError):
+                    read_stream_to_end(client)
         body = b"2\r\nxx\r\n"
         end = b"0\r\n\r\n"
         for wire, valid in (
