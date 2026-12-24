@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import check_bodyless_reuse, check_busy, check_limit, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_bodyless_reuse, check_busy, check_limit, check_root, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -110,6 +110,17 @@ class DeadlineTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         check_bodyless_reuse(1234)
 
+    def test_invalid_field_cannot_hide_framing(self):
+        for field in (b"Broken", b"Bad Name: value", b" Content-Length: 1"):
+            head = b"HTTP/1.1 200 OK\r\n" + field + b"\r\n"
+            with self.subTest(field=field):
+                with self.assertRaises(RuntimeError):
+                    check_root(head + b"Content-Length: 2\r\n\r\nok")
+                client = Mock()
+                client.recv.side_effect = [head + b"Transfer-Encoding: chunked\r\n\r\n" + chunk(b"a:\n:\n:\n"), b""]
+                with self.assertRaises(RuntimeError):
+                    read_keep_alives(client)
+
     def test_keep_alive_requires_success_and_complete_chunks(self):
         payload = chunk(b"a") + chunk(b":\n") * 3
         for wire in (HEAD.replace(b"200", b"500") + payload, HEAD + payload[:-1],
@@ -119,7 +130,6 @@ class DeadlineTests(unittest.TestCase):
             client.recv.side_effect = [wire, b""]
             with self.subTest(wire=wire), self.assertRaises(RuntimeError):
                 read_keep_alives(client)
-
 
     def test_third_keep_alive_must_arrive_before_the_deadline(self):
         for arrival in (1.499, 1.500, 1.501):

@@ -60,6 +60,8 @@ def request(port, method, path, deadline=None):
 
 def has_framing(head, expected):
     fields = head.lower().split(b"\r\n")[1:]
+    if any(not re.fullmatch(rb"[a-z0-9!#$%&'*+.^_`|~-]+:[\t\x20-\x7e\x80-\xff]*", field) for field in fields):
+        return False
     return [field for field in fields if field.startswith((b"transfer-encoding:", b"content-length:"))] == [expected]
 
 

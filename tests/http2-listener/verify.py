@@ -165,10 +165,19 @@ def verify(executable, unix, debug=False):
                         assert borrowed.recv(1) == b'', 'reset did not close borrowed TCP'
                     finally:
                         borrowed.close()
-                    stream += 2
-                    request(stream, method='TRACE')
-                    receive([], [stream])
-                    assert stream not in headers
+                    # Each metadata rejection resets its own stream before Roc dispatch.
+                    rejections = {
+                        'unsupported-method': ('TRACE', '/echo', 'localhost'),
+                        'invalid-target': ('GET', '/a/../b', 'localhost'),
+                        'invalid-authority': ('GET', '/echo', 'localhost:abc'),
+                    }
+                    for request_id, (method, path_value, authority) in rejections.items():
+                        stream += 2
+                        client.send_headers(stream, [(':method', method), (':scheme', 'http'),
+                            (':authority', authority), (':path', path_value), ('x-request-id', request_id)], end_stream=True)
+                        sock.sendall(client.data_to_send())
+                        receive([], [stream])
+                        assert stream not in headers and not bodies[stream]
                     # A reset must leave this connection usable after cleanup.
                     stream += 2
                     request(stream, body=b'after reset')
@@ -398,8 +407,9 @@ def verify(executable, unix, debug=False):
                 errors.seek(0)
                 entries = [json.loads(line) for line in errors if line.startswith('{')]
                 assert any(entry.get('request_id') == 'trusted-id' for entry in entries), entries
-                rejected = [e for e in entries if e['method'] == 'TRACE']
-                assert [(e['status'], e['outcome']) for e in rejected] == [(0, 'bad_request')], rejected
+                for request_id in rejections:
+                    rejected = [e for e in entries if e['request_id'] == request_id]
+                    assert [(e['status'], e['outcome']) for e in rejected] == [(0, 'bad_request')], rejected
                 # A rejected finite response keeps its status but contributes no body bytes.
                 for route, status, outcome, size in (
                     ('/invalid-response', 204, 'encode_failed', 0),
