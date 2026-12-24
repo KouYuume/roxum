@@ -226,7 +226,11 @@ def send_all_nonblocking(pending, seconds):
                 item[1] = item[1][sent:]
                 last_progress = time.monotonic()
         pending = [item for item in pending if item[1]]
-        time.sleep(0.01)
+        if pending:
+            time.sleep(0.01)
+    if pending:
+        remaining = sum(len(data) for _, data in pending)
+        raise RuntimeError(f"incomplete pipeline on {len(pending)} connections, {remaining} bytes unsent")
 
 
 def check_answers_behind_full_send_buffers(port, worker_count, last_request):

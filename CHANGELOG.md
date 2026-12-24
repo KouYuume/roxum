@@ -78,6 +78,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Fixed
 
+- `protoc-gen-roc` accepts messages named `GrpcMetadata` and `GrpcUnary` when generating only bidirectional RPC bindings.
+
 - HTTP/2 access logs and metrics classify unsupported methods, invalid targets and invalid headers rejected during request conversion as `bad_request` with status 0. The stream still resets.
 - `protoc-gen-roc` accepts `alias`, `is`, `not`, `then`, `type` and `when` as field and oneof names and their uppercase forms as enum constants.
 

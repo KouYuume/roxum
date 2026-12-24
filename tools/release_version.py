@@ -14,6 +14,7 @@ not yet released and a `## <version>` section for each release, newest first.
 A section's entries go under `### Breaking changes`, `### Added`, or
 `### Fixed` (docs/design/versioning.md).
 """
+import html
 import json
 import re
 import sys
@@ -51,7 +52,8 @@ LABEL_CHAR = r"(?:\\.|[^\[\]\\])"
 LABEL = rf"\[({LABEL_CHAR}{{1,999}})\]"
 OPEN_LABEL = re.compile(rf" {{0,3}}\[{LABEL_CHAR}{{0,998}}")
 REFERENCE = re.compile(rf" {{0,3}}{LABEL}:[ \t]*")
-INVISIBLE = r"(?:\s|<br\s*/?>|<!--(?:(?!-->).)*-->)"
+ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]+);")
+INVISIBLE = r"(?:</?span\s*>|\s|<br\s*/?>|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
@@ -175,6 +177,11 @@ def empty_inline_end(content, pos, references, *, in_label=False):
     while pos < len(content):
         if token := EMPTY_INLINE.match(content, pos):
             pos = token.end()
+        elif entity := ENTITY.match(content, pos):
+            # Character references are text and cannot introduce fresh markup.
+            if not html.unescape(entity[0]).isspace():
+                return None
+            pos = entity.end()
         elif marker := EMPHASIS.match(content, pos):
             if not consume_emphasis(content, marker, markers):
                 return None
@@ -314,6 +321,8 @@ def changelog_lines(lines):
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
         paragraph = bool(content.strip() and not fence and not comment
                          and not HEADING.match(content) and not content.startswith(("    ", ">")))
+        if HEADING.match(content):
+            content = HEADING.sub("", content, count=1)
         item_text = content if in_item and content.strip() else ""
         yield ChangelogLine(line, structural, item_text, new_block or starts_item)
 

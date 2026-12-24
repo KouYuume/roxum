@@ -33,7 +33,7 @@ Direct TLS, cleartext TCP and Unix listeners exercise these workloads.
 
 | RPC | Workload and observable result |
 |---|---|
-| Server-streaming | Withhold credit after 8 KiB, complete a Unary RPC on the same connection, then restore credit and receive 8,192 ordered 4 KiB messages. Repeat resets during blocked output and producer waits, and disconnect blocked clients. |
+| Server-streaming | Withhold credit after 8 KiB, complete a Unary RPC on the same connection, then restore credit and receive 8,192 ordered 4 KiB messages. Repeat resets during blocked output and after a Unary probe observes the producer entering its wait with credit for both messages, and disconnect blocked clients. |
 | Client-streaming and bidirectional | Send 2,048 ordered 16 KiB payloads per call. Pause the request iterator at 4, 16 and 32 MiB. A concurrent Unary probe confirms application consumption before each RSS sample. Submit returns the final count; Chat acknowledges each checkpoint before more input is sent. |
 | Interrupted input | Reset the stream or close the connection with a partial envelope after an application-observed marker. After a reset, start a new Submit on the same connection. After disconnect, use a new connection. Hold Submit open while a Unary probe confirms its marker, accounting for both request slots. A subsequent Watch must also acquire the sole writer and finish while the probe connection stays open. |
 | Deadline expiry | Withhold credit partway through a duplex response. A later client-streaming deadline expires on incomplete input. Restore duplex credit and check both calls' wire status (`DEADLINE_EXCEEDED`) and the incomplete response prefix. |

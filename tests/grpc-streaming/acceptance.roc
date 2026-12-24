@@ -125,7 +125,7 @@ echo! = |Model.(model), Request.(request), _metadata| {
 	Ok(GrpcUnary.response(Update.{ sequence: request.count, text: "echo" }))
 }
 
-watch! = |_model, Request.(request), _metadata| Ok(
+watch! = |Model.(model), Request.(request), _metadata| Ok(
 	GrpcServerStream.response(
 		0.U32,
 		|index| {
@@ -133,6 +133,7 @@ watch! = |_model, Request.(request), _metadata| Ok(
 				Ok(Done([]))
 			} else {
 				if index == 1 and request.mode == "wait" {
+					_ = RateCounter.add!(model.progress, "checkpoint", 1).map_err(|_| GrpcUnary.failure(GrpcStatus.Code.Internal, "counter unavailable"))?
 					Sleep.millis!(60_000)
 				}
 				Ok(Next(Update.{ sequence: index, text: Str.repeat("x", 4096) }, index + 1))

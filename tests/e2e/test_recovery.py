@@ -6,10 +6,23 @@ from unittest.mock import Mock, patch
 
 from large_body_test import read_response
 from slow_reader_test import (STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, check_echoes,
-                              exchange_until, quick_request, read_large, read_stream_to_end)
+                              exchange_until, quick_request, read_large, read_stream_to_end, send_all_nonblocking)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_pipeline_requires_every_last_byte(self):
+        client = Mock()
+        client.send.side_effect = [1, BlockingIOError(), 1]
+        send_all_nonblocking([(client, b"ab")], 5)
+        client.send.assert_called_with(b"b")
+        for remaining in (1, 2):
+            with self.subTest(remaining=remaining):
+                client.send.side_effect = [2 - remaining]
+                with patch("slow_reader_test.time.sleep") as sleep:
+                    with patch("slow_reader_test.time.monotonic", side_effect=lambda: sleep.call_count):
+                        with self.assertRaisesRegex(RuntimeError, f"{remaining} bytes unsent"):
+                            send_all_nonblocking([(client, b"ab")], 5)
+
     def test_upload_count_must_match_declared_length(self):
         body = b"67108864"
         for length in (7, 8, 9):

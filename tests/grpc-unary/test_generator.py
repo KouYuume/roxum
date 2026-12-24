@@ -60,6 +60,21 @@ class Services(unittest.TestCase):
         self.assertIn('conflicts with a service binding import', result.error)
         self.assertFalse(result.file)
 
+    def test_duplex_only_does_not_reserve_unused_imports(self):
+        for name in ('GrpcUnary', 'GrpcMetadata'):
+            req = request()
+            file = req.proto_file[0]
+            file.message_type[0].name = name
+            methods = file.service[0].method
+            methods[0].input_type = '.test.' + name
+            methods[0].client_streaming = methods[0].server_streaming = True
+            result = generate.generate(req)
+            self.assertFalse(result.error)
+            binding = next(f.content for f in result.file if f.name == 'ExampleService.roc')
+            self.assertNotIn('import grpc.' + name, binding)
+            methods.add(name='Read', input_type='.test.' + name, output_type='.test.Output')
+            self.assertIn('conflicts with a service binding import', generate.generate(req).error)
+
     def test_streaming_forms_and_mixed_limits(self):
         # Unary-only remains unchanged; server-only and mixed services select
         # typed output producers. Client input uses a typed consumer.

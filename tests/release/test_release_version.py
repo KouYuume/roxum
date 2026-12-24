@@ -243,6 +243,17 @@ class ReleaseVersion(unittest.TestCase):
                     item = "-" + " " * padding + source
                     self.assertEqual(release_version.has_entries(item), padding > 4)
 
+    def test_empty_markup_and_whitespace_references(self):
+        for item in ("- &#32;", "- &#x20;", "- &nbsp;", "- **&nbsp;**", "- <span></span>", "- ##"):
+            with self.subTest(item=item):
+                with self.assertRaisesRegex(Invalid, "has no entries"):
+                    release_version.release_version(manifest(), RELEASED.replace("- A change.", item))
+                pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
+                self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
+                self.assertTrue(release_version.has_entries(item + " Fix"))
+        for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- #123"):
+            self.assertTrue(release_version.has_entries(item))
+
     def test_items_without_visible_change_text(self):
         for item in ("- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
                      "- [ref\n  label]: /guide", "- [][ref label]\n\n[ref\nlabel]: /guide",
