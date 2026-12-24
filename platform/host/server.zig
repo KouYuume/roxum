@@ -1309,6 +1309,10 @@ fn RequestFiber(comptime Environment: type) type {
             if (input.phase == @import("http2/input.zig").Phase.rejected) return bodyResult(abi.HostBodyRequestReadTag.Closed);
             if (self.http2_body.failed) return bodyResult(abi.HostBodyRequestReadTag.Failed);
             if (whole and input.received_bytes > self.shared.limits.maximum_body_bytes) {
+                // Record the local refusal before the reset can close the stream.
+                if (protocol.access[ticket.slot]) |*entry| {
+                    if (entry.outcome == access_log.Outcome.handled) entry.outcome = access_log.Outcome.too_large;
+                }
                 protocol.owner.cancel(id) catch {
                     protocol.failed = true;
                 };

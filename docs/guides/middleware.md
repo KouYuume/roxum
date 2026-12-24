@@ -83,9 +83,9 @@ added, since a path rewrite is the app's policy and the trusted proxies are the 
 ## The body
 
 A handler made with `Handler.pure`, `stateful`, `effectful`, or `static` runs after the router has received the
-whole body. The extractors read that body, so extracting it twice gives the same bytes. A body over its limit
-(`Server.Limits.maximum_body_bytes`, 2 MiB by default, or `BodyLimit.whole`) is answered with `413` before the
-handler runs.
+whole body. The extractors read that body, so extracting it twice gives the same bytes. The handler never runs for an oversized body.
+Exceeding a route's `BodyLimit.whole` within the server limit returns `413`. When received bytes exceed
+`Server.Limits.maximum_body_bytes` (2 MiB by default), HTTP/1 returns `413` and HTTP/2 resets the stream.
 
 Unless the client sent `Expect: 100-continue`, the host first reads a `Content-Length` body of up to 64 KiB, or the first
 64 KiB of a chunked body, without running Roc code. On such a request, `BeforeBody` runs after those bytes arrived, and

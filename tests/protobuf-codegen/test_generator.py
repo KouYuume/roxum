@@ -27,6 +27,13 @@ class Generator(unittest.TestCase):
         self.assertFalse(result.file, 'errors must not return partial output')
         self.assertIn(':', result.error)
 
+    def test_json_name_does_not_change_binary_codec(self):
+        req, _, _, field = request()
+        baseline = g.generate(req)
+        self.assertFalse(baseline.error)
+        field.json_name = "displayCount"
+        self.assertEqual(g.generate(req), baseline)
+
     def test_supported_types_and_number_boundaries(self):
         # The advertised proto3 scalar set is independent of the generator table.
         scalar_types = {1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 15, 16, 17, 18}

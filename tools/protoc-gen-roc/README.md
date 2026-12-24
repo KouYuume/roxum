@@ -70,7 +70,9 @@ compiler than their runtime.
 
 Proto2, editions, extensions, and weak imports are rejected.
 The `packed` field option is accepted only on the supported repeated numeric, enum,
-and boolean fields. The enum option `allow_alias` and validated synthetic `map_entry` message option are also accepted. All other file/message/field/oneof options are rejected, including options for other languages. Validation completes before any output is returned;
+and boolean fields. The enum option `allow_alias` and validated synthetic `map_entry` message option are also accepted. The generator ignores the descriptor's `json_name` field, including an explicit
+`json_name` override, because it has no effect on the binary codec.
+All other file/message/field/oneof options are rejected, including options for other languages. Validation completes before any output is returned;
 errors identify the file and fully qualified symbol where possible.
 
 See the [codec reference](CODECS.md) for generated names, field representations,

@@ -18,7 +18,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 from integration_manifest import PRERELEASE_SUFFIX, VERSION_CORE
 
@@ -33,17 +33,32 @@ KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
+# HTML blocks that interrupt paragraphs and multi-line reference titles.
+# https://spec.commonmark.org/0.31.2/#html-blocks
+HTML_BLOCK = re.compile(
+    r"^ {0,3}<(?:[!?]|/?(?:address|article|aside|base(?:font)?|blockquote|body|caption|center|col(?:group)?|"
+    r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame(?:set)?|h[1-6]|head(?:er)?|"
+    r"hr|html|iframe|legend|li|link|main|menu(?:item)?|nav|noframes|ol|optgroup|option|p|param|search|section|"
+    r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)|(?:pre|script|style|textarea)(?: |>|$))",
+    re.IGNORECASE,
+)
 QUOTE = re.compile(r"^ {0,3}> ?")
 ANGLE_DESTINATION = r"<(?:\\.|[^<>\r\n\\])*>"
 LINK_TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
 LINK_SUFFIX = rf"(?:\s+{LINK_TITLE})?\s*"
-LABEL = r"\[((?:\\.|[^\[\]\\]){1,999})\]"
-REFERENCE = re.compile(rf" {{0,3}}{LABEL}:\s*(.+)")
+LABEL_CHAR = r"(?:\\.|[^\[\]\\])"
+LABEL = rf"\[({LABEL_CHAR}{{1,999}})\]"
+OPEN_LABEL = re.compile(rf" {{0,3}}\[{LABEL_CHAR}{{0,998}}")
+REFERENCE = re.compile(rf" {{0,3}}{LABEL}:[ \t]*")
 INVISIBLE = r"(?:\s|<br\s*/?>|<!--(?:(?!-->).)*-->)"
-EMPTY_INLINE = re.compile(rf"{INVISIBLE}|\[{INVISIBLE}*\](?:\(\s*|{LABEL})", re.IGNORECASE | re.DOTALL)
+EMPHASIS = re.compile(r"\*+|_+")
+EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
+LINK_OPEN = re.compile(r"\]\(\s*")
+REFERENCE_LINK = re.compile(rf"\]{LABEL}")
 ANGLE = re.compile(ANGLE_DESTINATION)
 LINK_END = re.compile(rf"{LINK_SUFFIX}\)")
-DEFINITION_END = re.compile(LINK_SUFFIX)
+TITLE_END = re.compile(rf"{LINK_TITLE}[ \t]*(?:\n|\Z)")
 COMMENT = re.compile(r"^ {0,3}<!--")
 
 
@@ -75,41 +90,130 @@ def label_key(label):
     return " ".join(label.split()).casefold()
 
 
-def definition(content):
-    match = REFERENCE.fullmatch(content)
-    if not match:
+def reference_continuations(lines, index, containers):
+    """Stop at the next block, retaining only text inside the enclosing list or quote."""
+    for i in range(index + 1, len(lines)):
+        line = lines[i].expandtabs(4)
+        for indent in containers:
+            if indent is None:
+                if quote := QUOTE.match(line):
+                    line = line[quote.end():]
+            elif line.startswith(" " * indent):
+                line = line[indent:]
+        if (not line.strip() or THEMATIC_BREAK.fullmatch(line)
+                or any(pattern.match(line) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))):
+            break
+        yield line
+
+
+def definition(lines, index, content, containers):
+    """Resolve a definition before deciding if the next line continues a list."""
+    continuation = reference_continuations(lines, index, containers)
+    while OPEN_LABEL.fullmatch(content):
+        line = next(continuation, None)
+        if line is None:
+            return None
+        content += "\n" + line
+        index += 1
+    match = REFERENCE.match(content)
+    if not match or not (key := label_key(match[1])):
         return None
-    end = destination_end(match[2], 0)
-    if end and DEFINITION_END.fullmatch(match[2], end):
-        return label_key(match[1]) or None
-    return None
+    destination = content[match.end():]
+    if not destination:
+        destination = next(continuation, "").lstrip()
+        index += 1
+    end = destination_end(destination, 0)
+    if not end:
+        return None
+    tail = destination[end:]
+    # A malformed title on a separate line leaves the destination valid.
+    # On the same line it invalidates the entire definition.
+    fallback = None
+    if not tail.strip():
+        fallback = key, index
+        tail = next(continuation, "")
+        index += 1
+    elif not tail[0].isspace():
+        return None
+    title = tail.lstrip()
+    if not title.startswith(('"', "'", "(")):
+        return fallback
+    parts = [title]
+    if not TITLE_END.fullmatch(title):
+        parts.extend(continuation)
+    suffix = TITLE_END.match("\n".join(parts))
+    if not suffix:
+        return fallback
+    return key, index + suffix[0].rstrip("\n").count("\n")
 
 
-def skip_empty_inline(content, references=()):
-    """Skip formatting before text or comments, keeping incomplete links visible."""
-    pos = 0
-    while token := EMPTY_INLINE.match(content, pos):
-        if token[1] is not None:
-            if label_key(token[1]) not in references:
-                break
+def consume_emphasis(content, marker, markers):
+    """One delimiter run may close a span and open the adjacent span."""
+    char = marker[0][0]
+    width = len(marker[0])
+    opens = marker.end() < len(content) and not content[marker.end()].isspace()
+    closes = marker.start() > 0 and not content[marker.start() - 1].isspace()
+    while closes and width and markers and markers[-1][0] == char:
+        _, remaining, original, dual = markers[-1]
+        # The rule of three uses the original run lengths, even for partial matches.
+        if (dual or opens) and (original + len(marker[0])) % 3 == 0 and original % 3:
+            break
+        markers.pop()
+        if remaining > width:
+            markers.append((char, remaining - width, original, dual))
+        width = max(0, width - remaining)
+    if width:
+        if not opens:
+            return False
+        markers.append((char, width, len(marker[0]), closes))
+    return True
+
+
+def empty_inline_end(content, pos, references, *, in_label=False):
+    """Return the end of empty content, or None for visible text or incomplete markup."""
+    markers = []
+    while pos < len(content):
+        if token := EMPTY_INLINE.match(content, pos):
             pos = token.end()
-        elif token[0].startswith("["):
-            dest = destination_end(content, token.end())
-            end = LINK_END.match(content, dest) if dest is not None else None
-            if not end:
-                break
-            pos = end.end()
+        elif marker := EMPHASIS.match(content, pos):
+            if not consume_emphasis(content, marker, markers):
+                return None
+            pos = marker.end()
+        elif in_label and content[pos] == "]":
+            return None if markers else pos
+        elif content[pos] == "[" and not in_label:
+            # Emphasis must balance within the label. Links cannot nest.
+            end = empty_inline_end(content, pos + 1, references, in_label=True)
+            if end is None:
+                return None
+            if link := LINK_OPEN.match(content, end):
+                dest = destination_end(content, link.end())
+                suffix = LINK_END.match(content, dest) if dest is not None else None
+                if not suffix:
+                    return None
+                pos = suffix.end()
+            elif link := REFERENCE_LINK.match(content, end):
+                if label_key(link[1]) not in references:
+                    return None
+                pos = link.end()
+            else:
+                # Collapsed and shortcut references reuse the link text as label.
+                if label_key(content[pos + 1:end]) not in references:
+                    return None
+                pos = end + 1
+                if content.startswith("[]", pos):
+                    pos += 2
         else:
-            pos = token.end()
-    return content[pos:]
+            return None
+    return None if in_label or markers else pos
 
 
 class ChangelogLine(NamedTuple):
     original: str
     structural: str
-    item: Optional[str] = None
+    item: str = ""
     new_block: bool = False
-    reference: Optional[str] = None
+    reference: str = ""
     literal: bool = False
 
 
@@ -119,7 +223,11 @@ def changelog_lines(lines):
     # Each list item requires relative indentation, each quote a fresh > marker.
     containers = []
     paragraph = False
-    for line in lines:
+    reference_end = -1
+    for index_in_file, line in enumerate(lines):
+        if index_in_file <= reference_end:
+            yield ChangelogLine(line, "")
+            continue
         new_block = False
         content = line.expandtabs(4)
         for index, indent in enumerate(containers):
@@ -132,8 +240,8 @@ def changelog_lines(lines):
                 content = content[indent:]
                 continue
             # A paragraph may continue without repeated quote or indentation markers.
-            if (paragraph and content.strip() and not content.lstrip().startswith("#")
-                    and not any(pattern.match(content) for pattern in (LIST_MARKER, QUOTE, FENCE, COMMENT))
+            if (paragraph and content.strip()
+                    and not any(pattern.match(content) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))
                     and not THEMATIC_BREAK.fullmatch(content)):
                 break
             # An open block cannot extend beyond its enclosing list item or quote.
@@ -176,7 +284,11 @@ def changelog_lines(lines):
         if in_item and not paragraph and not comment and content.startswith("    ") and content.strip():
             yield ChangelogLine(line, line, content, literal=True)
             continue
-        reference = None if comment or paragraph else definition(content)
+        if not comment and not paragraph:
+            if result := definition(lines, index_in_file, content, containers):
+                key, reference_end = result
+                yield ChangelogLine(line, structural, reference=key)
+                continue
         if comment or COMMENT.match(content):
             paragraph = False
             # A closing line can contain more comments and then visible item text.
@@ -199,11 +311,11 @@ def changelog_lines(lines):
             paragraph = False
             yield ChangelogLine(line, "")
             continue
-        item_text = content if in_item and content.strip() else None
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
-        paragraph = bool(content.strip() and not reference and not fence and not comment
-                         and not content.startswith(("    ", "#", ">")))
-        yield ChangelogLine(line, structural, item_text, new_block or starts_item, reference)
+        paragraph = bool(content.strip() and not fence and not comment
+                         and not HEADING.match(content) and not content.startswith(("    ", ">")))
+        item_text = content if in_item and content.strip() else ""
+        yield ChangelogLine(line, structural, item_text, new_block or starts_item)
 
 
 def sections(text):
@@ -255,15 +367,15 @@ def has_entries(body):
     for parsed in changelog_lines(body.splitlines()):
         if parsed.literal:
             return True
-        if parsed.item is None or parsed.new_block:
-            current = []
-        if not current and parsed.reference:
+        if parsed.reference:
             references.add(parsed.reference)
-        elif parsed.item:
+        if not parsed.item or parsed.new_block:
+            current = []
+        if parsed.item:
             if not current:
                 paragraphs.append(current)
             current.append(parsed.item)
-    return any(skip_empty_inline("\n".join(lines), references) for lines in paragraphs)
+    return any(empty_inline_end("\n".join(lines), 0, references) is None for lines in paragraphs)
 
 
 def notes(version, text=None):

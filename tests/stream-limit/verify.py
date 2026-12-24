@@ -62,7 +62,8 @@ def has_framing(head, expected):
     fields = head.lower().split(b"\r\n")[1:]
     if any(not re.fullmatch(rb"[a-z0-9!#$%&'*+.^_`|~-]+:[\t\x20-\x7e\x80-\xff]*", field) for field in fields):
         return False
-    return [field for field in fields if field.startswith((b"transfer-encoding:", b"content-length:"))] == [expected]
+    framing = [field for field in fields if field.startswith((b"transfer-encoding:", b"content-length:"))]
+    return framing == ([] if expected is None else [expected])
 
 
 def check_chunks(response, expected, *, prefix=False):
@@ -159,7 +160,7 @@ def check_limit(executable):
                 response = request(port, method, path)
                 head, separator, body = response.partition(b"\r\n\r\n")
                 if (not separator or not head.startswith(b"HTTP/1.1 200 ") or body != expected
-                        or (method == "GET" and not has_framing(head, b"content-length: 2"))):
+                        or not has_framing(head, b"content-length: 2" if method == "GET" else None)):
                     raise RuntimeError(f"{method} {path} at the stream limit: {response[:40]!r}")
 
             # Only a full set of workers guarantees that a fresh connection
@@ -205,6 +206,7 @@ def check_bodyless_reuse(port):
                             "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").encode())
             head, _, following = read_to_close(client).partition(b"\r\n\r\n")
         assert head.startswith(f"HTTP/1.1 {status} ".encode()), head
+        assert has_framing(head, b"content-length: 0" if status == 205 else None), head
         check_root(following)
 
 
@@ -226,7 +228,7 @@ def check_callback_error(executable):
                     response = read_to_close(client)
                 head, body = response.split(b"\r\n\r\n", 1)
                 assert head.startswith(b"HTTP/1.1 200 "), head
-                assert b"transfer-encoding: chunked" in head.lower(), head
+                assert has_framing(head, b"transfer-encoding: chunked"), head
                 assert body == b"7\r\npartial\r\n", body
                 # A successful writer immediately afterwards must acquire the
                 # only slot and emit its normal terminal chunk.

@@ -35,7 +35,7 @@ pub const Outcome = enum {
     bad_request,
     /// An input, HTTP/2 execution or HTTP/2 response write deadline expired.
     timeout,
-    /// The request's body was over the limit (413).
+    /// The host rejected an oversized body (413 or an HTTP/2 stream reset).
     too_large,
     /// The worker's queue was full (503).
     queue_full,

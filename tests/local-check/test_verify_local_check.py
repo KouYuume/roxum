@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from integration_manifest import package_files  # noqa: E402
 from protobuf_distribution import source_files  # noqa: E402
 from verify_local_check import CHECKED_MARKDOWN  # noqa: E402
 
@@ -19,6 +20,15 @@ DISTRIBUTION = "libraries/roc-protobuf/DISTRIBUTION.md"
 
 
 class PackageInputs(unittest.TestCase):
+    def test_integration_package_excludes_markdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "main.roc"
+            root.touch()
+            (root.parent / "docs").mkdir()
+            for name in ("README.md", "docs/guide.md"):
+                (root.parent / name).touch()
+            self.assertEqual(package_files(root), [root])
+
     def test_protobuf_markdown_is_present_and_checked(self):
         markdown = [path for path in source_files() if path.suffix == ".md"]
         self.assertIn(Path(DISTRIBUTION), markdown)

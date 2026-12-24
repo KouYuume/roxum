@@ -74,6 +74,8 @@ def prepare(directory):
     (public / "link_out_dir").symlink_to(outside)
     (public / "link_up.txt").symlink_to("../outside/secret.txt")
     (public / "sub" / "index.html").write_text("<p>index</p>")
+    (public / "sub%2F").mkdir()
+    (public / "sub%2F" / "index.html").write_text("literal")
     (public / "app.js").write_text("console.log(1)")
     (public / "app.js.br").write_bytes(b"brotli-bytes")
     (public / "app.js.gz").write_bytes(b"gzip-bytes")
@@ -191,8 +193,13 @@ def check_http_features(port, request=request):
         check(f"{prefix}: If-Range with the weak ETag", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0", "If-Range": tag})[::2], (200, b"hello"))
         check(f"{prefix}: a range of HEAD", request(port, f"{prefix}/a.txt", {"Range": "bytes=0-0"}, "HEAD")[0], 200)
 
-        status, headers, _ = request(port, f"{prefix}/sub?x=1")
-        check(f"{prefix}: a directory redirects", (status, headers.get("location")), (301, f"{prefix}/sub/?x=1"))
+        for suffix in ("", "%2F", "%2f", "%252F"):
+            status, headers, _ = request(port, f"{prefix}/sub{suffix}?x=1")
+            name = "sub%252F" if suffix == "%252F" else "sub"
+            location = headers.get("location")
+            check(f"{prefix}: directory redirect {suffix}", (status, location), (301, f"{prefix}/{name}/?x=1"))
+            expected = b"literal" if suffix == "%252F" else b"<p>index</p>"
+            check(f"{prefix}: follow redirect {suffix}", request(port, location)[::2], (200, expected))
         status, headers, body = request(port, f"{prefix}/sub/")
         check(f"{prefix}: a directory's index", (status, headers.get("content-type"), body), (200, "text/html; charset=utf-8", b"<p>index</p>"))
         check(f"{prefix}: a directory without an index", request(port, f"{prefix}/empty/")[0], 404)

@@ -200,7 +200,9 @@ Each way has its own limit in `Server.Limits`:
 | whole | `Handler.pure`, `stateful`, `effectful`, `static` | `maximum_body_bytes`, 2 MiB | the whole body |
 | in parts | `Handler.streaming` | `maximum_streamed_body_bytes`, `Server.BodyLimit.Unlimited` | HTTP/1: each wait for bytes; HTTP/2: entire input from metadata completion |
 
-A body past its limit is answered with `413`; a body whose `Content-Length` is over the limit fails at the first
+A body past its limit normally receives `413`. For a whole body on HTTP/2, receiving more than the server's
+`maximum_body_bytes` resets that stream and records `too_large`. A lower route limit still returns `413` while
+the body fits the server limit. A body whose `Content-Length` is over the limit fails at the first
 read, before `100 Continue`. A streaming handler holds only the part it is given, so an upload of any size takes
 little memory; the request's memory limit still holds.
 

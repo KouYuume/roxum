@@ -13,7 +13,8 @@ def package_files(package_root):
     return sorted(
         path
         for path in package_root.parent.rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts
+        if path.is_file() and not any(part == "__pycache__" or part.endswith(".md")
+                                      for part in path.relative_to(package_root.parent).parts)
     )
 
 

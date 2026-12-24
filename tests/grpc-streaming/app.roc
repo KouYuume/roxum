@@ -69,7 +69,7 @@ heap_submit = { call_submit!: submit! }
 heap_routes = heap_uploads
 	.route("/chat", MethodRouter.post(GrpcDuplex.handler(expand_request, Update.encode, chat, { ..duplex_limits, request_bytes: 9 * 1024 * 1024, payload_bytes: 9 * 1024 * 1024, status_bytes: 0 })))
 	.route("/echo", MethodRouter.post(GrpcUnary.handler(expand_request, Update.encode, heap_updates.call_echo!, { request_bytes: 1024, response_bytes: 1024, status_bytes: 128, metadata: GrpcMetadata.defaults })))
-	.route("/watch", MethodRouter.post(GrpcServerStream.handler(expand_request, Update.encode, heap_updates.call_watch!, GrpcServerStream.defaults)))
+	.route("/watch", MethodRouter.post(GrpcServerStream.handler(expand_request, Update.encode, heap_updates.call_watch!, { ..GrpcServerStream.defaults, status_bytes: 0, messages: 4, payload_bytes: 64 })))
 	.route("/submit", MethodRouter.post(GrpcClientStream.handler(expand_request, Update.encode, heap_submit.call_submit!, GrpcServerStream.defaults)))
 
 routes = ExchangeService.register(uploads, { duplex_chat: chat }, duplex_limits, ProtobufWire.default_limits).nest("/heap", heap_routes)

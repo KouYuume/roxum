@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from verify import check_bodyless_reuse, check_busy, check_limit, check_root, check_short_reuse, read_keep_alives, read_through_final_chunk, wait_for_slot
+from verify import check_bodyless_reuse, check_busy, check_limit, check_root, check_short_reuse, has_framing, read_keep_alives, read_through_final_chunk, wait_for_slot
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -102,13 +102,22 @@ class DeadlineTests(unittest.TestCase):
     def test_bodyless_reuse_requires_exact_length(self):
         for length in (1, 2, 3):
             following = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\nok" % length
-            replies = [b"HTTP/1.1 %d OK\r\n\r\n" % status + following for status in (200, 204, 205, 304)]
+            replies = [b"HTTP/1.1 %d OK" % status + fields + b"\r\n\r\n" + following
+                       for status, fields in ((200, b""), (204, b""), (205, b"\r\nContent-Length: 0"), (304, b""))]
             with self.subTest(length=length), patch("verify.socket.create_connection"), patch("verify.read_to_close", side_effect=replies):
                 if length == 2:
                     check_bodyless_reuse(1234)
                 else:
                     with self.assertRaises(RuntimeError):
                         check_bodyless_reuse(1234)
+
+    def test_framing_requires_exact_fields(self):
+        chunked = b"transfer-encoding: chunked"
+        for fields, expected in ((b"Content-Length: 1", b"content-length: 0"),
+                                 (chunked, None), (b"X-" + chunked, chunked),
+                                 (chunked + b"\r\nContent-Length: 0", chunked)):
+            with self.subTest(fields=fields):
+                self.assertFalse(has_framing(b"HTTP/1.1 200 OK\r\n" + fields, expected))
 
     def test_invalid_field_cannot_hide_framing(self):
         for field in (b"Broken", b"Bad Name: value", b" Content-Length: 1"):

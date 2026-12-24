@@ -102,7 +102,7 @@ The `outcome` tells apart responses with the same status:
 | `crashed` | 500, 0, or a started response’s status | On HTTP/1 a crash before headers produces 500. On HTTP/2 it resets the stream. A crash after headers interrupts the response. |
 | `bad_request` | HTTP/1: 400, 414, 417, 431, 501, 505. HTTP/2: 0 | The host refused a malformed or unsupported request. HTTP/2 records 0 when it resets the stream during request metadata conversion. |
 | `timeout` | 408 or the recorded response status on HTTP/1; varies on HTTP/2 | An I/O or execution deadline expired. An HTTP/2 expiry response can carry its own status. |
-| `too_large` | 413 | The request body was over the limit |
+| `too_large` | 413 or 0 | The host rejected an oversized request body. HTTP/2 resets the stream with status 0 when a whole body exceeds the server limit |
 | `queue_full` | HTTP/1: 503, HTTP/2: 0 | The worker's queue was full (`Server.Limits.maximum_queued_requests`) |
 | `queue_timeout` | HTTP/1: 503, HTTP/2: 0 | The request waited past `Server.Limits.queue_timeout_milliseconds` |
 | `in_progress_full` | HTTP/1: 503, HTTP/2: 0 | The worker had `Server.Limits.maximum_requests_in_progress` requests |
