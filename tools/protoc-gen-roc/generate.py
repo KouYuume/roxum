@@ -36,7 +36,7 @@ WIRE_TYPES = {d.FieldDescriptorProto.TYPE_UINT64, d.FieldDescriptorProto.TYPE_FI
               d.FieldDescriptorProto.TYPE_FIXED64, d.FieldDescriptorProto.TYPE_BYTES}
 PACKABLE_TYPES = (set(SCALARS) | {ENUM}) - {d.FieldDescriptorProto.TYPE_STRING, d.FieldDescriptorProto.TYPE_BYTES}
 FLOAT_TYPES = {d.FieldDescriptorProto.TYPE_FLOAT, d.FieldDescriptorProto.TYPE_DOUBLE}
-KEYWORDS = set('app package platform provides exposes imports import as if then else match when is expect dbg crash return var for in while and or not where type alias implements with exposing generates has hosted interface module packages requires targets break'.split())
+KEYWORDS = set('app package platform provides exposes imports import as if else match expect dbg crash return var for in while and or where implements with exposing generates has hosted interface module packages requires targets break'.split())
 # Auto-imported types in the pinned compiler's builtin_type_specs cannot name modules.
 RESERVED = {
     'Builtin', 'ProtobufScalar', 'ProtobufWire', 'Main',

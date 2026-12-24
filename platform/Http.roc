@@ -3,9 +3,9 @@ import HeaderValue
 
 Http :: [].{
 
-	## A request method. The union is closed: the host answers any other method,
-	## including `CONNECT` and `TRACE`, with 501 Not Implemented and does not
-	## call the app. Method names are case-sensitive on the wire, so `get` is
+	## A request method. The union is closed: the host rejects any other method,
+	## including `CONNECT` and `TRACE`, before calling the app. HTTP/1 sends
+	## 501 Not Implemented. HTTP/2 resets the stream. Method names are case-sensitive on the wire, so `get` is
 	## not `GET`.
 	Method := [
 		OPTIONS,

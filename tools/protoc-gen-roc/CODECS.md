@@ -31,7 +31,7 @@ Missing targets/descriptors, duplicate or cyclic imports, invalid public import
 indices, and weak imports fail before output. All selected messages, including
 nested and imported declarations, undergo the same supported-subset validation. Files
 containing only services or import declarations may participate, but the whole
-invocation must contain at least one message.
+invocation must contain at least one message or enum.
 
 Message fields resolve canonical fully qualified descriptor names. Targets must
 be in the same file, a direct import, or an import exposed transitively through

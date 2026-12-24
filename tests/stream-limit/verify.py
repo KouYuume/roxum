@@ -60,32 +60,42 @@ def request(port, method, path, deadline=None):
 
 def has_framing(head, expected):
     fields = head.lower().split(b"\r\n")[1:]
+    if any(not re.fullmatch(rb"[a-z0-9!#$%&'*+.^_`|~-]+:[\t\x20-\x7e\x80-\xff]*", field) for field in fields):
+        return False
     return [field for field in fields if field.startswith((b"transfer-encoding:", b"content-length:"))] == [expected]
 
 
-def check_short(response):
-    # Both fixtures write 128 KiB of x. HTTP chunk boundaries need not
-    # coincide with the two writer calls.
+def check_chunks(response, expected, *, prefix=False):
+    """Require complete chunks, stopping after the expected bytes on an open stream."""
     head, separator, body = response.partition(b"\r\n\r\n")
+    if not separator and prefix:
+        return False
     if not (separator and head.startswith(b"HTTP/1.1 200 ") and has_framing(head, b"transfer-encoding: chunked")):
-        raise RuntimeError(f"unexpected /short response head: {head[:120]!r}")
+        raise RuntimeError(f"unexpected stream response head: {head[:120]!r}")
     offset = written = 0
     while True:
         end = body.find(b"\r\n", offset)
+        if end < 0 and prefix:
+            return False
         if end < 0 or not re.fullmatch(rb"[0-9a-fA-F]{1,8}", body[offset:end]):
             raise RuntimeError(f"invalid or missing chunk size after {written} bytes")
         size = int(body[offset:end], 16)
         start = end + 2
         offset = start + size + 2
+        if len(body) < offset and prefix:
+            return False
         if body[start + size:offset] != b"\r\n":
-            raise RuntimeError(f"incomplete /short chunk after {written} bytes")
+            raise RuntimeError(f"incomplete chunk after {written} bytes")
         if size == 0:
-            if written != len(SHORT_BODY) or offset != len(body):
-                raise RuntimeError(f"unexpected /short terminator after {written} bytes")
-            return
-        if body[start:start + size] != SHORT_BODY[written:written + size]:
-            raise RuntimeError(f"unexpected /short data after {written} bytes")
-        written += size
+            if written != len(expected) or offset != len(body):
+                raise RuntimeError(f"unexpected terminator after {written} bytes")
+            return True
+        count = min(size, len(expected) - written) if prefix else size
+        if body[start:start + count] != expected[written:written + count]:
+            raise RuntimeError(f"unexpected stream data after {written} bytes")
+        written += count
+        if prefix and written == len(expected):
+            return True
 
 
 def check_busy(response):
@@ -106,7 +116,7 @@ def wait_for_slot(port, timeout, message, interval=0.01):
                 check_busy(response)
                 time.sleep(min(interval, left))
                 continue
-            check_short(response)
+            check_chunks(response, SHORT_BODY)
             return
     except TimeoutError as error:
         if response is not None:
@@ -179,6 +189,12 @@ def check_limit(executable):
             raise RuntimeError(f"no warning for the 503 answers: {log[-500:]!r}")
 
 
+def check_root(response):
+    head, separator, body = response.partition(b"\r\n\r\n")
+    if not (separator and head.startswith(b"HTTP/1.1 200 ") and has_framing(head, b"content-length: 2") and body == b"ok"):
+        raise RuntimeError(f"unexpected GET / response: {head[:80]!r}, {body[:40]!r}")
+
+
 def check_bodyless_reuse(port):
     # The same writer aborts GET /error. Each bodyless response must skip it
     # and leave the next response immediately after the first header block.
@@ -189,8 +205,7 @@ def check_bodyless_reuse(port):
                             "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").encode())
             head, _, following = read_to_close(client).partition(b"\r\n\r\n")
         assert head.startswith(f"HTTP/1.1 {status} ".encode()), head
-        assert following.startswith(b"HTTP/1.1 200 "), (method, path, following)
-        assert following.partition(b"\r\n\r\n")[2] == b"ok", following
+        check_root(following)
 
 
 def check_callback_error(executable):
@@ -216,7 +231,7 @@ def check_callback_error(executable):
                 # A successful writer immediately afterwards must acquire the
                 # only slot and emit its normal terminal chunk.
                 response = request(port, "GET", "/short")
-                check_short(response)
+                check_chunks(response, SHORT_BODY)
                 assert ready_workers(server) == workers, "worker restart hid abort failure"
             assert stop(server) == 0
         finally:
@@ -245,18 +260,16 @@ def read_through_final_chunk(client):
 
 
 def check_short_reuse(client):
-    check_short(read_through_final_chunk(client))
+    check_chunks(read_through_final_chunk(client), SHORT_BODY)
     client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    head, _, body = read_to_close(client).partition(b"\r\n\r\n")
-    if not (head.startswith(b"HTTP/1.1 200 ") and has_framing(head, b"content-length: 2") and body == b"ok"):
-        raise RuntimeError(f"unexpected response after /short: {head[:80]!r}, {body[:40]!r}")
+    check_root(read_to_close(client))
 
 
 def read_keep_alives(client):
     data = bytearray()
     deadline = time.monotonic() + 1.5
     try:
-        while data.count(b":\n") < 3:
+        while not check_chunks(data, b"a" + b":\n" * 3, prefix=True):
             client.settimeout(remaining(deadline))
             part = client.recv(4096)
             if not part:

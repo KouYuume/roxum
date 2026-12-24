@@ -83,10 +83,10 @@ Server :: [].{
 
 		## Requests waiting to run (`Auto`: 1,024 for each thread). At this
 		## many the process stops accepting and leaves new connections to the
-		## other processes; when they are overloaded too, it answers new
-		## connections `503 Service Unavailable` with `Retry-After`. A request
-		## that waited longer than `queue_timeout_milliseconds` is answered 503
-		## without running its handler.
+		## other processes. Under sustained overload, new cleartext HTTP/1
+		## connections receive 503 and new HTTP/2 or TLS connections close.
+		## A full queue or expired queue timeout rejects a waiting request
+		## before its handler runs (HTTP/1 503 or HTTP/2 stream reset).
 		maximum_queued_requests : Server.Count ?? Server.Count.Auto,
 
 		## Queue wait in milliseconds, from 1 to 18,446,744,073,709 inclusive.
@@ -94,8 +94,8 @@ Server :: [].{
 
 		## Requests the process has started and not finished, most of them
 		## waiting for a database or an outside API (`Auto`: 1,024 for each
-		## thread). A request that would start past this many is answered 503,
-		## and the process stops accepting as above.
+		## thread). The process rejects excess requests with HTTP/1 503
+		## or an HTTP/2 stream reset and stops accepting as above.
 		maximum_requests_in_progress : Server.Count ?? Server.Count.Auto,
 
 		## Connections the process holds at once (`Auto`: 4,096 for each

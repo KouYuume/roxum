@@ -118,8 +118,8 @@ The router picks the path first and then the method:
   the methods it has (for `POST /users/42` above: `Allow: GET, HEAD, DELETE`)
 - a path that does not exist answers `404`, or runs the fallback
 
-`OPTIONS` is not answered automatically; register it when you need it. The host answers `CONNECT`, `TRACE`, and any
-other method it does not know with `501` before Roc code runs, so no route can have them.
+`OPTIONS` is not answered automatically; register it when you need it. The host rejects `CONNECT`, `TRACE`, and any
+other unsupported method before Roc code runs. HTTP/1 returns `501`. HTTP/2 resets the stream.
 
 `MethodRouter.get(handler).tags([...])` gives a handler [tags](middleware.md#tags-and-provided-values) for layers to read.
 
