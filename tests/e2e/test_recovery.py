@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from large_body_test import read_response
 from slow_reader_test import (STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, check_echoes,
-                              exchange_until, quick_request, read_stream_to_end)
+                              exchange_until, quick_request, read_large, read_stream_to_end)
 
 
 class RecoveryTests(unittest.TestCase):
@@ -21,6 +21,40 @@ class RecoveryTests(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         read_response(client)
+
+    @patch("slow_reader_test.LARGE_BYTES", 2)
+    def test_large_response_requires_one_exact_length_and_no_transfer_encoding(self):
+        length = b"Content-Length: 2\r\n"
+        for fields, valid in (
+            (length, True),
+            (b"content-length: 2\r\n", True),
+            (b"", False),
+            (b"Content-Length: 1\r\n", False),
+            (b"Content-Length: 3\r\n", False),
+            (length + length.lower(), False),
+            (length + b"Content-Length: 3\r\n", False),
+            (length + b"Transfer-Encoding: chunked\r\n", False),
+        ):
+            with self.subTest(fields=fields):
+                client = Mock()
+                client.recv.side_effect = [b"HTTP/1.1 200 OK\r\n" + fields + b"\r\nx", b"x"]
+                if valid:
+                    read_large(client)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        read_large(client)
+
+    @patch("slow_reader_test.LARGE_BYTES", 2)
+    def test_incomplete_header_parsing_cannot_hide_conflicting_framing(self):
+        for trailing in (b"Transfer-Encoding: chunked", b"Content-Length: 3"):
+            with self.subTest(trailing=trailing):
+                wire = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nBroken\r\n" + trailing + b"\r\n\r\nxx"
+                client = Mock()
+                client.recv.return_value = wire
+                with self.assertRaises(RuntimeError):
+                    read_large(client)
+                with self.assertRaises(RuntimeError):
+                    check_echoes(wire, 1, b"xx")
 
     def test_echo_requires_exact_content_and_no_extra_bytes(self):
         head = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"

@@ -1,9 +1,9 @@
 # 0.6 hardening review status
 
-The [December 23 follow-up](#verification-follow-up-on-december-23-2026)
-covers targeted checks. Full release verification on the final candidate
-remains open. The [December 16 review](#verification-on-december-16-2026)
-covered all three supported targets at `7cee838`.
+The [local release checks](#local-release-checks-on-december-23-2026) passed
+on arm64mac and arm64musl at `41617e9`. Full x64musl verification remains
+open. The [December 16 review](#verification-on-december-16-2026) covered
+all three supported targets at `7cee838`.
 
 ## Baseline on December 4, 2026
 
@@ -1032,3 +1032,28 @@ The HTTP/1 reader, expectation check and event loop share the body framing
 decision. The framing and chunked parsers share the ASCII matching helper.
 The reader no longer re-exports an unused framing alias or forwards a
 deadline through a separate method.
+
+## Local release checks on December 23, 2026
+
+The large response and pipelined echo checks require a single expected
+Content-Length and no Transfer-Encoding. Regression cases cover missing,
+duplicate and conflicting lengths and mixed framing. The release tests
+check both the newest release and Unreleased for quoted comments, empty
+links, line breaks and single-line link definitions without change text.
+
+The Protobuf generator shares the schema validation helper and passes the
+computed message paths to service generation. A recursive message with all
+four RPC modes produced byte-identical plugin responses before and after
+the change, with one layout calculation instead of two.
+
+The first arm64mac run at `35da078` detected a stale gRPC compatibility
+lock. The busy-thread admission check also measured 259 ms against a 250 ms
+limit in arena-speed. The arm64musl run was stopped to refresh the lock.
+Both full runs passed at `41617e9` (tree `b07ae815c82f`) with the original
+time limit, pinned Roc source, Zig 0.17.1 and Python 3.13.15.
+
+| Target | Local evidence |
+|---|---|
+| arm64mac | All 679 jobs passed with `python3 tools/check.py`. |
+| arm64musl | All 678 jobs passed with `tools/release-check.sh --jobs 3` in Docker. |
+| x64musl | At `35da078`, toolchain and glue checks passed, then Rosetta reported `bss_size overflow` during `zig build host`. The same error occurred with `zig build --help` outside the checkout. At `41617e9`, the E2E recovery unit tests, manifest suite and Protobuf code generation checks passed under x86_64 emulation. Full release checks still require a working x86_64 Linux environment. |

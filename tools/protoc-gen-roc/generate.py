@@ -5,6 +5,7 @@ from google.protobuf import descriptor_pb2 as d
 from google.protobuf.compiler import plugin_pb2 as p
 from google.protobuf.message import DecodeError
 import schema
+from schema import require
 import enums
 import maps
 import oneofs
@@ -49,11 +50,6 @@ RESERVED = {
 
 def repeated(field):
     return field.label == d.FieldDescriptorProto.LABEL_REPEATED
-
-
-def require(condition, location, reason):
-    if not condition:
-        raise ValueError(f'{location}: {reason}')
 
 
 def validate(request):
@@ -361,7 +357,7 @@ def generate(request):
                 content = sources[0]
             response.file.add(name=module + '.roc', content=content)
         if bindings:
-            for module, content in services.emit(request, messages, identities, require):
+            for module, content in services.emit(request, identities, paths):
                 response.file.add(name=module + '.roc', content=content)
                 output[module] = [content]
         modules = ', '.join(sorted(output))
