@@ -237,8 +237,10 @@ handle_for_host! = |model, request| {
 	if Reply.is_plain_response(answered.reply) {
 		return HostResponse.{ response: answered.response, route }
 	}
+	writer = Reply.writer(answered.reply)
+	file = Reply.file_target(answered.reply)
 	if !List.is_empty(answered.response.trailers) {
-		match (Reply.writer(answered.reply), Reply.file_target(answered.reply)) {
+		match (writer, file) {
 			(Err(NotStreamed), Err(NotFile)) => {}
 			_ => crash "Response trailers require a finite response"
 		}
@@ -246,7 +248,7 @@ handle_for_host! = |model, request| {
 	# A streamed body: send the head, then let the reply's function
 	# write the body here, on the request's fiber. The host ends the body
 	# once this returns; the response handed back is only its head.
-	match Reply.writer(answered.reply) {
+	match writer {
 		Ok(written) => {
 			(keep_alive_milliseconds, keep_alive_bytes) = match written.options.keep_alive {
 				ResponseWriter.KeepAlive.None => (0, [])
@@ -270,17 +272,18 @@ handle_for_host! = |model, request| {
 					Err(StreamClosed) => HostStream.abort!(token)
 				}
 			}
+			return HostResponse.{ response: answered.response, route }
 		}
 		Err(NotStreamed) => {}
 	}
 	# A file: the platform opens it and sends it here. A body in
 	# memory is compressed for `Compression.layer`.
-	response = match Reply.file_target(answered.reply) {
+	response = match file {
 		Ok(target) => FileReply.send!(request, answered.response, target, Reply.compression(answered.reply), route)
 		Err(NotFile) =>
-			match (Reply.writer(answered.reply), Reply.compression(answered.reply)) {
-				(Err(NotStreamed), Ok(options)) => Compression.respond!(request, options, answered.response)
-				_ => answered.response
+			match Reply.compression(answered.reply) {
+				Ok(options) => Compression.respond!(request, options, answered.response)
+				Err(NotCompressible) => answered.response
 			}
 	}
 	HostResponse.{ response, route }

@@ -87,7 +87,7 @@ def validate(request):
             require(1 <= field.number <= 536870911 and not 19000 <= field.number <= 19999,
                     where, 'invalid field number')
             require((field.type in SCALARS or field.type in (MESSAGE, ENUM)) and (field.label == d.FieldDescriptorProto.LABEL_OPTIONAL
-                         or (repeated(field) and field.type in PACKABLE_TYPES | {d.FieldDescriptorProto.TYPE_STRING, d.FieldDescriptorProto.TYPE_BYTES, MESSAGE}))
+                         or repeated(field))
                     and not field.HasField('default_value') and not field.extendee
                     and (field.type in (MESSAGE, ENUM) or not field.type_name),
                     where, 'only singular fields and repeated scalar/message fields are supported')
@@ -159,7 +159,7 @@ def emit(symbol, identities, paths, components):
     if any(f.type in SCALARS and f.type not in WIRE_TYPES for f in fields):
         imports.append('import wire.ProtobufScalar')
     imports.extend('import ' + name for name in sorted({info(f)[0] for f in fields if f.type in (MESSAGE, ENUM)}))
-    imports.extend('import ' + module for module in sorted({info(v)[0] for f in fields if map_entry(f) for v in entry_fields(map_entry(f)) if v.type in (MESSAGE, ENUM)}) if 'import ' + module not in imports)
+    imports.extend('import ' + module for module in sorted({info(v)[0] for f in fields if map_entry(f) for v in entry_fields(map_entry(f)) if v.type in (MESSAGE, ENUM)}))
     imports = sorted(set(line if line.startswith('import wire.') else 'import ' + line[7:].split('.')[0] for line in imports))
     imports = [line for line in imports if line != 'import ' + components.get(symbol.full_name, '')]
     lines = [
