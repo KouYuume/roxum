@@ -84,12 +84,16 @@ with tempfile.TemporaryFile(mode="w+") as stderr:
             raw = b"&".join([b"x"] * count)
             check("/decode", raw, expected(raw) if count <= 256 else b"fields")
         client.close()
-        print(f"PASS URL-encoded: {requests} requests, byte domain, UTF-8 boundaries, limits, keepalive")
     finally:
         if stop(server) != 0:
             raise RuntimeError("URL-encoded server failed to stop cleanly")
         stderr.seek(0)
         output = stderr.read()
-        assert "CONTRACT" not in output and "crashed" not in output, output
+        if "CONTRACT" in output or "crashed" in output:
+            raise AssertionError(output)
         if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1":
-            assert output.count("roxum-contract-request-ok") == requests, output
+            markers = output.count("roxum-contract-request-ok")
+            if markers != requests:
+                raise AssertionError(f"Expected {requests} allocator markers, got {markers}")
+
+print(f"PASS URL-encoded: {requests} requests, byte domain, UTF-8 boundaries, limits, keepalive")
