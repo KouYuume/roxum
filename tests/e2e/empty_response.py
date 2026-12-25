@@ -27,9 +27,11 @@ def read_response(client, *, close=False, deadline=None):
     if deadline is not None:
         remaining(deadline)
     head, end, body = response.partition(b"\r\n\r\n")
-    fields = head.lower().split(b"\r\n")[1:]
+    status, *fields = head.split(b"\r\n")
+    fields = [field.lower() for field in fields]
     framing = [line for line in fields if line.startswith((b"content-length:", b"transfer-encoding:"))]
-    if (not end or not head.startswith(b"HTTP/1.1 200 ") or body or framing != [b"content-length: 0"]
+    if (not end or not re.fullmatch(rb"HTTP/1\.1 200 [\t\x20-\x7e\x80-\xff]*", status)
+            or body or framing != [b"content-length: 0"]
             or any(not re.fullmatch(rb"[a-z0-9!#$%&'*+.^_`|~-]+:[\t\x20-\x7e\x80-\xff]*", field) for field in fields)):
         raise RuntimeError(f"unexpected response: {bytes(response[:64])!r}")
 

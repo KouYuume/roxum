@@ -24,6 +24,20 @@ class RecoveryTests(unittest.TestCase):
                     with self.assertRaises(TimeoutError):
                         empty_response.read_response(sock, close=True, deadline=3)
 
+    def test_status_line_reason_phrase_boundaries(self):
+        for reason, valid in ((b"", True), (b"\t", True), (b" ", True), (b"~", True), (b"\x80\xff", True),
+                              (b"\x00", False), (b"\x08", False), (b"\x1f", False), (b"\x7f", False),
+                              (b"OK\r", False), (b"OK\nTransfer-Encoding: chunked", False)):
+            for close in (False, True):
+                with self.subTest(reason=reason, close=close):
+                    sock = Mock()
+                    sock.recv.side_effect = [b"HTTP/1.1 200 " + reason + b"\r\nContent-Length: 0\r\n\r\n", b""]
+                    if valid:
+                        empty_response.read_response(sock, close=close)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            empty_response.read_response(sock, close=close)
+
     def test_empty_reply_requires_complete_exact_framing(self):
         full = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
         for wire in (b"HTTP/1.1 200 ", full[:-1], full + b"x", full.replace(b": 0", b": 1"),
