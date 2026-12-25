@@ -198,7 +198,7 @@ FileReply := [].{
 	## whole), `Part` for the bytes to send, `Unsatisfiable` for 416.
 	range : Str, U64 -> [Whole, Part({ start : U64, length : U64 }), Unsatisfiable]
 	range = |header, size| {
-		spec = match Str.split_first(Str.trim(header), "=") {
+		spec = match Str.split_first(header, "=") {
 			Ok(parts) if parts.before.caseless_ascii_equals("bytes") => parts.after
 			_ => return Whole
 		}
@@ -697,6 +697,10 @@ expect FileReply.range("bytes=100-x", 100) == Whole
 expect FileReply.range("bytes=101-x", 100) == Whole
 expect FileReply.range("bytes=100-99", 100) == Whole
 expect FileReply.range("bytes=100-100", 100) == Unsatisfiable
+# The transport removes field OWS. Unicode spaces are part of the value.
+expect FileReply.range("\u(A0)bytes=0-1", 5) == Whole
+expect FileReply.range("bytes=0-1\u(A0)", 5) == Whole
+expect FileReply.range("bytes=5-\u(A0)", 5) == Whole
 expect FileReply.range("bytes= 0-1", 5) == Whole
 expect FileReply.range("bytes=18446744073709551614-18446744073709551615", 18_446_744_073_709_551_615) == Part({ start: 18_446_744_073_709_551_614, length: 1 })
 expect FileReply.range("bytes=0-+1", 5) == Whole

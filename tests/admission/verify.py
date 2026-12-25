@@ -23,7 +23,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 # The loop leaves new connections to other workers for a 50 ms grace and
@@ -139,14 +139,19 @@ class Server:
         STARTED.append(self.process)
         self.port = read_port(self.process)
 
-    def finish(self):
+    def finish(self, completed, warning=None):
+        # Requests rejected before dispatch never acquire a request heap.
         status = stop(self.process, timeout=15)
         self.stderr.seek(0)
-        lines = self.stderr.read().decode(errors="replace").splitlines()
+        output = self.stderr.read().decode(errors="replace")
         self.stderr.close()
         check("exit status", status, 0)
-        other = [line for line in lines if line != MARKER]
-        check("log", other, [])
+        check_contract_markers(output, completed)
+        other = [line for line in output.splitlines() if line != MARKER]
+        if warning is None:
+            check("log", other, [])
+        elif len(other) != 1 or warning not in other[0]:
+            raise RuntimeError(f"unexpected log {other!r}")
 
 
 def queue_full(executable, directory, delay):
@@ -163,7 +168,7 @@ def queue_full(executable, directory, delay):
     check("busy request", busy.join()[:3], (200, None, b"busy\n"))
     check("queued requests", [call.join()[:3] for call in queued], [(200, None, b"fast\n")] * 2)
     check("after the overload", Call(server.port, "/fast").join()[:3], (200, None, b"fast\n"))
-    server.finish()
+    server.finish(2 + len(queued))
     return elapsed
 
 
@@ -184,7 +189,7 @@ def queue_timeout(executable, directory, delay):
     if not 0.3 <= elapsed < 0.3 + QUICK_SECONDS:
         raise RuntimeError(f"queue timeout: refused after {elapsed * 1000:.0f} ms for a 300 ms timeout")
     check("busy request", busy.join()[:3], (200, None, b"busy\n"))
-    server.finish()
+    server.finish(1)
     return elapsed
 
 
@@ -206,7 +211,7 @@ def busy_thread_left_alone(executable, directory, delay):
     if elapsed >= 0.3 + QUICK_SECONDS:
         raise RuntimeError(f"waiting beside a computation: answered after {elapsed * 1000:.0f} ms for a 300 ms wait")
     check("busy request", busy.join()[:3], (200, None, b"busy\n"))
-    server.finish()
+    server.finish(3)
 
 
 def sleeping_requests(executable, directory, delay):
@@ -232,7 +237,7 @@ def sleeping_requests(executable, directory, delay):
     if not 300 <= int(body) < 300 + QUICK_SECONDS * 1000:
         raise RuntimeError(f"three 100 ms ticks took {int(body)} ms")
     check("a sleep of 0", Call(server.port, "/sleep/0").join()[:3], (200, None, b"slept\n"))
-    server.finish()
+    server.finish(len(sleeping) + 3)
 
 
 def all_threads_busy(executable, directory, delay):
@@ -252,7 +257,7 @@ def all_threads_busy(executable, directory, delay):
     elapsed = refused_quickly("all threads busy", refused.join())
     check("busy requests", [call.join()[:3] for call in busy], [(200, None, b"busy\n")] * 2)
     check("queued request", queued.join()[:3], (200, None, b"fast\n"))
-    server.finish()
+    server.finish(len(busy) + 1)
     return elapsed
 
 
@@ -265,7 +270,7 @@ def in_progress_full(executable, directory, delay):
     elapsed = refused_quickly("in progress full", Call(server.port, "/fast").join())
     check("waiting requests", [call.join()[:3] for call in waiting], [(200, None, b"waited\n")] * 3)
     check("after the overload", Call(server.port, "/fast").join()[:3], (200, None, b"fast\n"))
-    server.finish()
+    server.finish(len(waiting) + 1)
     return elapsed
 
 
@@ -282,13 +287,7 @@ def memory_limit(executable, directory, delay):
     check("after the memory is released", Call(server.port, "/fast").join()[:3], (200, None, b"fast\n"))
     check("over the limit", Call(server.port, "/hold/5120/10").join()[:3], (200, None, b"TcpOverloaded\n"))
     check("after the refused read", Call(server.port, "/fast").join()[:3], (200, None, b"fast\n"))
-    status = stop(server.process, timeout=15)
-    server.stderr.seek(0)
-    lines = [line for line in server.stderr.read().decode(errors="replace").splitlines() if line != MARKER]
-    server.stderr.close()
-    check("exit status", status, 0)
-    if len(lines) != 1 or "over Server.Limits.request_memory (4194304); refusing reads" not in lines[0]:
-        raise RuntimeError(f"memory limit: unexpected log {lines!r}")
+    server.finish(4, warning="over Server.Limits.request_memory (4194304); refusing reads")
     return elapsed
 
 
@@ -322,7 +321,7 @@ def connections_full(executable, directory, delay):
     if elapsed < 0.5:
         raise RuntimeError(f"the third connection was served after {elapsed * 1000:.0f} ms, before a busy one finished")
     check("busy requests", [call.join()[:3] for call in busy], [(200, None, b"waited\n")] * 2)
-    server.finish()
+    server.finish(7)
 
 
 def invalid_limits_refused(executable, directory, delay):

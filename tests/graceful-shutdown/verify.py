@@ -9,10 +9,11 @@ keep-alive connections, finish what is running with `Connection: close`,
 and exit 0; past the drain timeout, or on a second signal, it cuts what is
 left and exits 1.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import http.client
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -256,26 +257,72 @@ def second_signal(executable, directory, delay):
         server.close()
 
 
+class DrainResponse(http.client.HTTPResponse):
+    def _get_chunk_left(self):
+        # CPython normally discards two bytes without checking their value.
+        if self.chunk_left == 0:
+            check("chunk data terminator", self.fp.read(2), b"\r\n")
+            self.chunk_left = None
+        return super()._get_chunk_left()
+
+    def _read_next_chunk_size(self):
+        # The fixture sends plain hexadecimal sizes without extensions.
+        line = self.fp.readline(64)
+        if not re.fullmatch(rb"[0-9a-fA-F]+\r\n", line):
+            raise RuntimeError(f"invalid chunk size line: {line!r}")
+        return int(line, 16)
+
+    def _read_and_discard_trailer(self):
+        # CPython tolerates EOF after the zero chunk. These streams have no
+        # trailers, so the complete empty trailer section is mandatory.
+        check("chunked terminator", self.fp.readline(3), b"\r\n")
+
+
+class DrainConnection(http.client.HTTPConnection):
+    response_class = DrainResponse
+
+    def stream(self, path):
+        self.request("GET", path)
+        response = self.getresponse()
+        check(f"{path}: status", response.status, 200)
+        check(f"{path}: transfer encoding", response.headers.get_all("Transfer-Encoding"), ["chunked"])
+        check(f"{path}: content length", response.getheader("Content-Length"), None)
+        return response
+
+
+def check_download(data, expected):
+    if data != b"x" * expected:
+        raise RuntimeError(f"expected {expected} x bytes, received {len(data)} bytes starting with {data[:16]!r}")
+
+
+def begin_download(connection):
+    response = connection.stream("/stream")
+    check_download(response.read(65536), 65536)
+    return response
+
+
+def finish_download(response):
+    remaining = 255 * 65536
+    while remaining:
+        size = min(remaining, 256 * 1024)
+        check_download(response.read(size), size)
+        remaining -= size
+        time.sleep(0.01)
+    check("download end", response.read(1), b"")
+
+
 def stream_finishes(executable, directory, delay):
     """A stream that is being written when the drain starts is finished,
     even for a client that reads slowly."""
     server = Server(executable, directory, delay.port, 20_000)
     try:
-        connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
-        connection.request("GET", "/stream")
-        response = connection.getresponse()
-        first = response.read(64 * 1024)
-        server.signal("supervisor")
-        rest = b""
-        while True:
-            chunk = response.read(256 * 1024)
-            if not chunk:
-                break
-            rest += chunk
-            time.sleep(0.01)
-        check("stream length", len(first) + len(rest), 256 * 64 * 1024)
-        connection.close()
+        with closing(DrainConnection("127.0.0.1", server.port, timeout=30)) as connection:
+            response = begin_download(connection)
+            server.signal("supervisor")
+            finish_download(response)
         check("stream: exit status", server.wait(10), 0)
+        if CONTRACT_ALLOC:
+            check("stream: allocator markers", server.markers(), 1)
     finally:
         server.close()
 
@@ -286,38 +333,25 @@ def events_end(executable, directory, delay):
     download is still written whole, and the worker exits 0."""
     server = Server(executable, directory, delay.port, 20_000)
     try:
-        events = []
-        for path, first in (("/events", b"data: tick\n\n"), ("/events-waiting", b"data: waiting\n\n")):
-            connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
-            connection.request("GET", path)
-            response = connection.getresponse()
-            check(f"{path}: status", response.status, 200)
-            check(f"{path}: first event", response.read(len(first)), first)
-            events.append((path, connection, response))
-        download = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
-        download.request("GET", "/stream")
-        downloaded = download.getresponse()
-        first = downloaded.read(64 * 1024)
-        started = time.monotonic()
-        server.signal("supervisor")
-        for path, connection, response in events:
-            # The chunked body's end arrives: a cut body raises IncompleteRead.
-            rest = response.read()
-            elapsed = time.monotonic() - started
-            if elapsed > 1:
-                raise RuntimeError(f"{path}: ended {elapsed:.2f} s after the signal")
-            if b"never" in rest:
-                raise RuntimeError(f"{path}: the code after the wait ran: {rest!r}")
-            connection.close()
-        rest = b""
-        while True:
-            chunk = downloaded.read(256 * 1024)
-            if not chunk:
-                break
-            rest += chunk
-            time.sleep(0.01)
-        check("download length", len(first) + len(rest), 256 * 64 * 1024)
-        download.close()
+        with ExitStack() as clients:
+            events = []
+            for path, first in (("/events", b"data: tick\n\n"), ("/events-waiting", b"data: waiting\n\n")):
+                connection = clients.enter_context(closing(DrainConnection("127.0.0.1", server.port, timeout=10)))
+                response = connection.stream(path)
+                check(f"{path}: first event", response.read(len(first)), first)
+                events.append((path, response))
+            download = clients.enter_context(closing(DrainConnection("127.0.0.1", server.port, timeout=30)))
+            downloaded = begin_download(download)
+            started = time.monotonic()
+            server.signal("supervisor")
+            for path, response in events:
+                rest = response.read()
+                elapsed = time.monotonic() - started
+                if elapsed > 1:
+                    raise RuntimeError(f"{path}: ended {elapsed:.2f} s after the signal")
+                if b"never" in rest:
+                    raise RuntimeError(f"{path}: the code after the wait ran: {rest!r}")
+            finish_download(downloaded)
         check("events: exit status", server.wait(10), 0)
         check("events: log", server.log(), "")
     finally:

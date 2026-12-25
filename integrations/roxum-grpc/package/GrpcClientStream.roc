@@ -1,11 +1,12 @@
+import ProtocolFailure
 import StreamFrame
 import pf.Handler
-import pf.Reply
 import GrpcDecode
-import GrpcMetadata
 import GrpcStatus
 import GrpcUnary
 import GrpcWire
+
+error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)
 
 ## Incrementally reduce a sequence of request messages to one finite response.
 GrpcClientStream := [].{
@@ -64,5 +65,3 @@ deliver! = |GrpcClientStream.Consumer.(consumer), bytes, decode, limits| {
 }
 
 failure = |GrpcUnary.Failure.(problem), limits| GrpcWire.failure(problem.code, problem.message, problem.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status")
-
-error_reply = |code, message| GrpcWire.failure(code, message, [], { status_bytes: 128, metadata: GrpcMetadata.defaults }) ?? Reply.status(500)

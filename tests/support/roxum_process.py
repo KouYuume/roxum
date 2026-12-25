@@ -46,10 +46,25 @@ def check_keep_alive(connection, original, response):
 
 
 def check_contract_markers(output, requests):
+    verify_marker_count(lambda: output, requests, wait=False)
+
+
+def await_contract_markers(log, requests):
+    """Check completed work before starting the fixture's cancellation cases."""
+    verify_marker_count(lambda: read_live_log(log), requests, wait=True)
+
+
+def verify_marker_count(read_output, requests, *, wait):
     expected = requests if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1" else 0
-    markers = output.splitlines().count("roxum-contract-request-ok")
-    if markers != expected:
-        raise RuntimeError(f"expected {expected} allocator markers, found {markers}")
+    deadline = time.monotonic() + 5
+    while True:
+        output = read_output()
+        markers = output.splitlines().count("roxum-contract-request-ok")
+        if markers == expected:
+            return
+        if not wait or markers > expected or time.monotonic() >= deadline:
+            raise RuntimeError(f"expected {expected} allocator markers, found {markers}")
+        time.sleep(0.01)
 
 
 def expect_contract_marker(server):

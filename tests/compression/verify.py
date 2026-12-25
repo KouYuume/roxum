@@ -25,7 +25,7 @@ from h2.events import StreamReset
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "files"))
 from http2_files import FileClient  # noqa: E402
-from roxum_process import read_port, ready_workers, stop  # noqa: E402
+from roxum_process import await_contract_markers, check_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
 
 def check(label, actual, expected):
@@ -318,7 +318,12 @@ def check_http2(executable, public):
     """Only finite bodies can use dynamic gzip on HTTP/2."""
     directory = public.parent
     (directory / "config" / "local.toml").write_text("http2 = true\n")
-    server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    with tempfile.TemporaryFile() as log:
+        check_http2_responses(executable, directory, public, log)
+
+
+def check_http2_responses(executable, directory, public, log):
+    server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=log, text=True, start_new_session=True)
     try:
         port = read_port(server)
         with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
@@ -371,6 +376,9 @@ def check_http2(executable, public):
                   (200, "gzip", b"roxum compresses this line. " * 16))
     finally:
         check("HTTP/2 server exit", stop(server), 0)
+    # Invalid trailers trigger resets after the Roc handler has completed.
+    log.seek(0)
+    check_contract_markers(log.read().decode(errors="replace"), client.sent)
 
 
 def check_drained(server, port):
@@ -419,7 +427,8 @@ def main(executable):
     (public / "tiny.txt").write_bytes(b"tiny")
     for size in (31, 32, 33):
         (public / f"{size}.txt").write_bytes(b"x" * size)
-    server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    log = tempfile.TemporaryFile()
+    server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=log, text=True,
                               start_new_session=True)
     try:
         port = read_port(server)
@@ -428,13 +437,16 @@ def main(executable):
         status, plain_headers, plain = request(port, "/json")
         check("/json without Accept-Encoding", (status, plain_headers.get("content-encoding"), plain_headers.get("vary")),
               (200, None, "accept-encoding"))
-        for path in ("/json", "/large", "/svg", "/events-x", "/grpcatalog"):
+        paths = ("/json", "/large", "/svg", "/events-x", "/grpcatalog")
+        for path in paths:
             status, headers, body = request(port, path, GZIP)
             check(f"{path} compressed", (status, headers.get("content-encoding"), headers.get("vary")), (200, "gzip", "accept-encoding"))
-            check(f"{path} decompresses", gzip.decompress(body), request(port, path)[2])
+            original = request(port, path)[2]
+            check(f"{path} decompresses", gzip.decompress(body), original)
             check(f"{path} Content-Length", int(headers["content-length"]), len(body))
-            if len(body) * 2 > len(request(port, path)[2]):
+            if len(body) * 2 > len(original):
                 raise RuntimeError(f"{path}: {len(body)} compressed bytes")
+        await_contract_markers(log, 1 + 2 * len(paths))
         status, headers, body = request(port, "/json", GZIP, "HEAD")
         _, get_headers, get_body = request(port, "/json", GZIP)
         check("HEAD", (status, headers.get("content-encoding"), headers.get("content-length"), body),
@@ -480,6 +492,7 @@ def main(executable):
         if server.poll() is None:
             server.kill()
             server.wait(timeout=6)
+        log.close()
         shutil.rmtree(directory)
 
 

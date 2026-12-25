@@ -50,8 +50,9 @@ or CPU quotas.
 POST, a single supported content type, and `te: trailers`. Media types are
 case-insensitive; `application/grpc` and `application/grpc+proto` are accepted,
 with optional media parameters. JSON and gRPC-Web are not supported. Absent
-encoding or `identity` is accepted; message and HTTP body compression are
-rejected. Duplicate or empty singleton protocol fields are rejected.
+encoding or `identity` is accepted. HTTP `Content-Encoding` values are compared
+without regard to ASCII case. Message and HTTP body compression are rejected.
+Duplicate or empty singleton protocol fields are rejected.
 
 This call does not parse or apply `grpc-timeout`. It does not authenticate,
 route, or decode Protobuf. The Unary route layer must run metadata/deadline

@@ -64,7 +64,8 @@ Either way:
 - The `bytes` range unit is case-insensitive. A satisfiable single byte range gets 206. A valid range starting at or beyond the file size gets 416.
   The server ignores repeated `Range` fields and any range accompanied by `If-Range`.
   Neither the weak ETag nor the whole-second date can establish that two partial responses belong to the same version.
-  A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200
+  A malformed range (such as `bytes=5-4`), multiple ranges, or another unit gets the whole file with 200.
+  A non-breaking space around the range makes it malformed
 - The host reads the file in 64 KiB parts on threads of its own, so a slow disk does not hold other requests, and
   sends it with `Content-Length`. A file being sent counts as a stream in `Server.Limits.maximum_streams`
 

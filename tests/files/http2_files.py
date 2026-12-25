@@ -2,6 +2,8 @@
 import socket
 import time
 
+from roxum_process import await_contract_markers
+
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
@@ -10,6 +12,7 @@ from h2.settings import SettingCodes
 
 class FileClient:
     def __init__(self, sock):
+        self.sent = 0
         self.sock = sock
         self.deadline = None
         self.client = H2Connection(config=H2Configuration(header_encoding="utf-8"))
@@ -28,6 +31,7 @@ class FileClient:
         fields.extend((k.lower(), v) for k, v in (headers or {}).items())
         self.client.send_headers(stream, fields, end_stream=True)
         self.sock.sendall(self.client.data_to_send())
+        self.sent += 1
         return stream
 
     def receive(self):
@@ -74,7 +78,7 @@ class FileClient:
                 return int(fields[":status"]), fields, bytes(body), trailers
 
 
-def verify(port, public, check_http_features, transfer_sizes):
+def verify(port, public, check_http_features, transfer_sizes, log):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
         peer = FileClient(sock)
         check_http_features(port, peer.request)
@@ -84,6 +88,8 @@ def verify(port, public, check_http_features, transfer_sizes):
                 200, str(size), (public / f"boundary-{size}.bin").read_bytes())
         status, headers, body = peer.request(port, "/files/a.txt", method="HEAD")
         assert (status, headers["content-length"], body) == (200, "5", b"")
+
+        await_contract_markers(log, peer.sent)
 
         # Shrink the file after DATA begins but before the next 64 KiB read.
         # The partial response must reset without completing or closing its peer.

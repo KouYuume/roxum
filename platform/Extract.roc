@@ -492,7 +492,7 @@ form_content_type = |headers|
 		MissingOrRepeated => Bool.False
 	}
 
-form_media_type = |bytes| {
+application_type = |bytes, accepts| {
 	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
 	if !Str.from_utf8_lossy(type_part.token).caseless_ascii_equals("application") {
 		return Bool.False
@@ -500,11 +500,14 @@ form_media_type = |bytes| {
 	match type_part.rest {
 		['/', .. as rest] => {
 			sub = MediaSyntax.take_token(rest)
-			Str.from_utf8_lossy(sub.token).caseless_ascii_equals("x-www-form-urlencoded") and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
+			accepts(sub.token) and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
 		}
 		_ => Bool.False
 	}
 }
+
+form_media_type = |bytes|
+	application_type(bytes, |token| Str.from_utf8_lossy(token).caseless_ascii_equals("x-www-form-urlencoded"))
 
 expect form_media_type("application/x-www-form-urlencoded".to_utf8())
 expect form_media_type("Application/X-WWW-Form-Urlencoded; charset=utf-8".to_utf8())
@@ -528,21 +531,14 @@ expect {
 		and single_content_type([field, other, repeated]) == MissingOrRepeated
 }
 
-json_media_type = |bytes| {
-	type_part = MediaSyntax.take_token(MediaSyntax.skip_ows(bytes))
-	if !Str.from_utf8_lossy(type_part.token).caseless_ascii_equals("application") {
-		return Bool.False
-	}
-	match type_part.rest {
-		['/', .. as rest] => {
-			sub = MediaSyntax.take_token(rest)
-			name = Str.from_utf8_lossy(sub.token).with_ascii_lowercased()
-			json = name == "json" or (Str.ends_with(name, "+json") and List.len(sub.token) > 5 and !List.contains(sub.token, '*'))
-			json and MediaSyntax.parameters(MediaSyntax.skip_ows(sub.rest))
-		}
-		_ => Bool.False
-	}
-}
+json_media_type = |bytes|
+	application_type(
+		bytes,
+		|token| {
+			name = Str.from_utf8_lossy(token).with_ascii_lowercased()
+			name == "json" or (Str.ends_with(name, "+json") and List.len(token) > 5 and !List.contains(token, '*'))
+		},
+	)
 
 # Media-type equivalence classes: plain, suffix, case, parameters, and non-JSON.
 expect json_media_type("application/json".to_utf8())

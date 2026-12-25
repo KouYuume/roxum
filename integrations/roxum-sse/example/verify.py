@@ -49,6 +49,14 @@ def check_ticks(port):
     if not 0.4 <= elapsed < 0.9:
         raise RuntimeError(f"ticks: 5 intervals of 100 ms took {elapsed:.2f} s")
     connection.close()
+    maximum = (1 << 64) - 1
+    for last, expected in ((maximum - 1, [maximum, 0]), (maximum, [0]), (maximum + 1, [0])):
+        connection, response = open_stream(port, "/ticks", {"Last-Event-ID": str(last)})
+        read_event(response)
+        for number in expected:
+            check("ticks: counter boundary", read_event(response), [f"id: {number}".encode(), f"data: tick {number}".encode()])
+        response.close()
+        connection.close()
     connection, response = open_stream(port, "/ticks", {"Last-Event-ID": "41"})
     read_event(response)
     check("ticks: after Last-Event-ID", read_event(response), [b"id: 42", b"data: tick 42"])

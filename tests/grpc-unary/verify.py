@@ -19,7 +19,7 @@ import service_pb2_grpc
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
 from grpc_fields import check_rpc_fields
-from roxum_process import read_stdout_line, stop
+from roxum_process import check_contract_markers, read_stdout_line, stop
 import proxy
 
 
@@ -173,6 +173,10 @@ def verify(executable, unix, proxied=False):
                     no_forbidden_work()
                 exit_code = stop(process)
                 assert exit_code == 0
+                # Nine grpcio calls and six finite streams (11–21) complete.
+                # Streams 1–9 time out or reset without normal cleanup markers.
+                errors.seek(0)
+                check_contract_markers(errors.read(), 9 + 6)
                 no_forbidden_work()
             except BaseException:
                 stop(process)

@@ -43,6 +43,9 @@ A field that cannot be read answers with its error, and the handler does not run
 | `Extract.Multipart(value)` | a `multipart/form-data` body, into a record | 415, 400, 413, 422 |
 | `Extract.Bytes`, `Extract.Text` | the whole body | as `Extract.bytes`, `text` |
 
+Numeric fields in `Path`, `Query`, and `Form` support signed and unsigned 8-, 16-, 32-, and 64-bit integers
+and `F64`. For other numeric types, read a `Str` and convert it in the handler.
+
 `Query` and `Form` records hold `Str`, numbers, `Bool`, a `List` for a name that repeats, and `Try(_, [Missing])` for
 a name that may be left out. A name the record does not have is ignored; a single value that repeats fails. A `GET` form
 arrives in the query, so `Extract.Form` reads only the body.

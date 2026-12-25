@@ -1,9 +1,8 @@
 # 0.6 hardening review status
 
-The [local release checks](#local-release-checks-on-december-23-2026) passed
-on arm64mac and arm64musl at `41617e9`. Full x64musl verification remains
-open. The [December 16 review](#verification-on-december-16-2026) covered
-all three supported targets at `7cee838`.
+The [December 25 review](#follow-up-on-december-25-2026) records the latest
+full checks for each target and the changes that still need verification
+together on the release candidate.
 
 ## Baseline on December 4, 2026
 
@@ -1057,3 +1056,20 @@ time limit, pinned Roc source, Zig 0.17.1 and Python 3.13.15.
 | arm64mac | All 679 jobs passed with `python3 tools/check.py`. |
 | arm64musl | All 678 jobs passed with `tools/release-check.sh --jobs 3` in Docker. |
 | x64musl | At `35da078`, toolchain and glue checks passed, then Rosetta reported `bss_size overflow` during `zig build host`. The same error occurred with `zig build --help` outside the checkout. At `41617e9`, the E2E recovery unit tests, manifest suite and Protobuf code generation checks passed under x86_64 emulation. Full release checks still require a working x86_64 Linux environment. |
+
+## Follow-up on December 25, 2026
+
+The [full checks](https://github.com/KouYuume/roxum/actions/runs/51751104313)
+passed on x64musl and arm64mac at `25827c52`. The local arm64musl run passed
+all 678 jobs at that revision. Local arm64mac checks passed all 679 jobs
+on the tree of `d6ba7af5`. The intervening changes affected E2E recovery
+and release validation.
+
+The follow-up covers malformed byte ranges, SSE sequence rollover, HTTP
+content coding in gRPC, and shared media type and protocol error handling.
+The extractor guide lists the supported numeric types. Regression checks
+cover allocator marker counts, response completion during shutdown, socket
+reuse, empty changelog entries and stale generated test modules.
+
+The full runs above predate these fixes. Record full results for the same
+candidate tree across all three targets before closing the review.
