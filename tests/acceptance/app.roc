@@ -6,6 +6,7 @@ import pf.Extract
 import pf.FileRoot
 import pf.Files
 import pf.Handler
+import pf.Log
 import pf.MethodRouter
 import pf.Middleware
 import pf.Reply
@@ -122,6 +123,7 @@ sized = |context|
 sleep! : Model, RouteContext({}) => Try(Reply, Reply)
 sleep! = |_model, context| {
 	milliseconds = Extract.run!(Extract.path_param("ms"), context)?
+	Log.info!("sleep handler started")
 	Sleep.millis!(U64.from_str(milliseconds) ?? 0)
 	Ok(Reply.text("slept"))
 }

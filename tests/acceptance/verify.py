@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from http_status import read_status  # noqa: E402
-from roxum_process import read_port, ready_workers, stop  # noqa: E402
+from roxum_process import read_live_log, read_port, ready_workers, stop  # noqa: E402
 
 JSON = {"content-type": "application/json"}
 
@@ -206,9 +206,18 @@ def compression(port):
         check(f"{headers}", (status, answer.get("content-encoding"), answer.get("vary"), body), (200, None, "accept-encoding", b"x" * (threshold + 1)))
 
 
-def in_progress(port):
+def in_progress(port, errors):
     """A limit of 3 requests in progress: C-1 and C run, C+1 is refused at once,
     and the slots come back when they finish and when a client goes away."""
+    def wait_for_handlers(offset, count):
+        # Connected sockets do not prove that the handlers have acquired slots.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if read_live_log(errors)[offset:].splitlines().count("[INFO] sleep handler started") == count:
+                return
+            time.sleep(0.01)
+        raise RuntimeError(f"expected {count} sleep handlers to start: {read_live_log(errors)[offset:]!r}")
+
     def hold(count, results):
         threads = []
         for _ in range(count):
@@ -221,10 +230,11 @@ def in_progress(port):
 
     for count in (2, 3):
         results = []
+        offset = len(read_live_log(errors))
         threads = hold(count, results)
-        time.sleep(0.25)
         over = count == 3
         try:
+            wait_for_handlers(offset, count)
             status = get(port, "/path/static")[0]
             check(f"with {count} in progress", status, 503 if over else 200)
         finally:
@@ -236,12 +246,13 @@ def in_progress(port):
 
     # A client that leaves: its request still ends, and its slot comes back.
     with ExitStack() as stack:
+        offset = len(read_live_log(errors))
         for _ in range(3):
             client = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
-            client.sendall(b"GET /sleep/300 HTTP/1.1\r\nHost: x\r\n\r\n")
-        time.sleep(0.1)
+            client.sendall(b"GET /sleep/700 HTTP/1.1\r\nHost: x\r\n\r\n")
+        wait_for_handlers(offset, 3)
         check("all three active before disconnect", get(port, "/path/static")[0], 503)
-    time.sleep(0.6)
+    time.sleep(0.9)
     check("after clients left", get(port, "/path/static")[::2], (200, b"static"))
 
     # Each 100 proves admission. Withhold the bodies to keep the recovered slots occupied.
@@ -263,8 +274,9 @@ def main(executable):
         try:
             port = read_port(server)
             workers = ready_workers(server)
-            for step in (json_media_types, whole_limit, read_ahead, stream_limit, paths, ranges, compression, in_progress):
+            for step in (json_media_types, whole_limit, read_ahead, stream_limit, paths, ranges, compression):
                 step(port)
+            in_progress(port, errors)
             check("same workers after recovery", ready_workers(server), workers)
         finally:
             status = stop(server)

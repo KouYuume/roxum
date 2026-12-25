@@ -15,6 +15,12 @@ PORT_TIMEOUT_SECONDS = 30
 STOP_TIMEOUT_SECONDS = 6
 
 
+def read_live_log(log):
+    """Snapshot stderr without moving the file offset shared with the writer."""
+    fd = log.fileno()
+    return os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace")
+
+
 def read_pipe_line(pipe, timeout, description):
     """Read through the newline or EOF before one deadline, leaving later bytes in the pipe."""
     deadline = time.monotonic() + timeout
