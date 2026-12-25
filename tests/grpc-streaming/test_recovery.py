@@ -198,6 +198,17 @@ class RecoveryTests(unittest.TestCase):
                 peer.watch(1)
             self.assertEqual(peer.receive.call_count, 2)
 
+    def test_first_message_alone_does_not_prove_a_producer_wait(self):
+        peer = Mock()
+        peer.watch.return_value = 1
+        first = input_lifecycle.envelope(pressure.messages.Update(sequence=0, text='x' * 4096))
+        peer.receive.return_value = [DataReceived(stream_id=1, data=first, flow_controlled_length=len(first))]
+        clock = Clock()
+        with patch.object(input_lifecycle, 'time', clock):
+            with self.assertRaisesRegex(AssertionError, 'missing checkpoint'):
+                pressure.Peer.wait_for_producer(peer, Mock(return_value=3), 4)
+            self.assertEqual(pressure.Peer.wait_for_producer(peer, Mock(return_value=4), 4), 1)
+
     def test_marker_deadline(self):
         for seconds in (5, 20):
             for elapsed in (seconds - .001, seconds, seconds + .001):

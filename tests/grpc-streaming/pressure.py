@@ -13,6 +13,7 @@ from roxum_process import children, ready_workers, stop
 import input_lifecycle
 from transport import listener, scheme
 import streaming_pb2 as messages
+import streaming_pb2_grpc as services
 
 
 def terminal_fields(headers):
@@ -150,6 +151,23 @@ class Peer:
         self.echo()
         return (stream, prefix) if retain else stream
 
+    def wait_for_producer(self, progress, expected):
+        stream = self.watch(2, 'wait')
+        # Both envelopes must fit so stream credit cannot simulate a producer wait.
+        self.h2.increment_flow_control_window(8192, stream_id=stream)
+        self.flush()
+        first = input_lifecycle.envelope(messages.Update(sequence=0, text='x' * 4096))
+        prefix = bytearray()
+        while len(prefix) < len(first):
+            for event in self.receive():
+                assert not isinstance(event, (StreamEnded, TrailersReceived)), event
+                if isinstance(event, DataReceived):
+                    assert event.stream_id == stream
+                    prefix.extend(event.data)
+        assert prefix == first
+        input_lifecycle.await_marker(progress, expected, 5)
+        return stream
+
     def reset(self, stream):
         self.h2.reset_stream(stream)
         self.flush()
@@ -241,11 +259,15 @@ def verify(executable, unix, mode, backend):
                 for _ in range(16):
                     peer.reset(peer.stall())
                 # A producer suspended in another effect is also cancellable.
-                for _ in range(16):
-                    stream = peer.watch(2, 'wait')
-                    while not any(isinstance(e, DataReceived) for e in peer.receive()):
-                        pass
-                    peer.reset(stream)
+                with transport.channel() as channel:
+                    echo = services.UpdatesStub(channel).Echo
+
+                    def progress(timeout=5):
+                        return echo(messages.Request(mode='progress'), timeout=timeout).sequence
+
+                    baseline = progress()
+                    for index in range(1, 17):
+                        peer.reset(peer.wait_for_producer(progress, baseline + index))
                 samples = []
                 def checkpoint(count):
                     samples.append((count, sample_rss()))
