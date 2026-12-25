@@ -16,7 +16,7 @@ import UrlEncoded
 ## update! : Model, { id : Extract.Path(U64), item : Extract.JsonBody(Item) } => Try(Reply, Reply)
 ## update! = |model, { id: Extract.Path.(id), item: Extract.JsonBody.(item) }| ...
 ##
-## Router.route("/items/{id}", MethodRouter.put(Handler.typed(update!)))
+## Router.new.route("/items/{id}", MethodRouter.put(Handler.typed(update!)))
 ## ```
 ##
 ## A field that cannot be read answers as its extractor in `Extract` does, and

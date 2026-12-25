@@ -63,11 +63,18 @@ init! = |{}| {
 routes : Router(Model, [], {})
 routes =
 	Router.new
+		.route("/manual/%2F", MethodRouter.get(Handler.stateful(manual)))
+		.route("/manual/%2F/", MethodRouter.get(Handler.stateful(manual)))
+		.route("/manual/chapter%2F", MethodRouter.get(Handler.stateful(manual)))
+		.route("/manual/chapter%2F/", MethodRouter.get(Handler.stateful(manual)))
 		.route("/files/{*path}", MethodRouter.get(Handler.stateful(serve)))
 		.route("/typed/{*path}", MethodRouter.get(Handler.stateful(serve_typed)))
 		.route("/quick", MethodRouter.get(Handler.static(|{}| Reply.text("quick"))))
 		.route("/serve/{*path}", MethodRouter.get(Files.serve(|model| model.public)))
 		.route("/pre/{*path}", MethodRouter.get(Files.serve(|model| model.precompressed)))
+
+manual : Model, RouteContext({}) -> Try(Reply, Reply)
+manual = |model, _context| Ok(Reply.file(model.public, "sub"))
 
 serve : Model, RouteContext({}) -> Try(Reply, Reply)
 serve = |model, context| Ok(Reply.file(model.public, path_of(context)))

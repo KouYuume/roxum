@@ -40,7 +40,7 @@ Router.new
 - **`RateLimit.layer`** from [`roxum-rate-limit`](../../integrations/roxum-rate-limit/README.md) turns each `Limit(n)` tag into a check, and `post_limit` says which counter and key to use. It is written after `authenticate`, so it sees the user and counts per user. It counts before the body is read, so a post with an invalid body also counts.
 - **`no_store`** is an `AfterHandler` stage that marks replies of routes for signed-in users as `cache-control: private, no-store`. It is written first, so it is the outermost layer and also marks the 401, 403, and 429 replies the later layers make.
 
-The order of the stages in a request is fixed (`BeforeBody`, `OnChunk`, `AfterBody`, the handler, `AfterHandler`). Within one stage, the layers run in the order they are written. See [middleware](../../docs/guides/middleware.md) for the rules.
+The order of the stages in a request is fixed (`BeforeBody`, `OnChunk`, `AfterBody`, the handler, `AfterHandler`). Request stages run in written layer order. `AfterHandler` runs in reverse order, innermost first. See [middleware](../../docs/guides/middleware.md) for the rules.
 
 ## Run
 

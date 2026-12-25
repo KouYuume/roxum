@@ -139,6 +139,12 @@ def request(port, path, headers=None, method="GET"):
 def check_http_features(port, request=request):
     """M22b: validators, conditional requests, ranges, directories, and
     precompressed files, for Files.serve and Reply.file alike."""
+    # A static encoded slash belongs to the route, even as a complete segment.
+    for path in ("/manual/%2F", "/manual/chapter%2F", "/manual/chapter%2f"):
+        status, headers, _ = request(port, path + "?x=1")
+        location = headers.get("location")
+        check("static directory redirect", (status, location), (301, path + "/?x=1"))
+        check("follow static redirect", request(port, location)[::2], (200, b"<p>index</p>"))
     for prefix in ("/serve", "/files"):
         status, headers, body = request(port, f"{prefix}/a.txt")
         check(f"{prefix}: 200", (status, body), (200, b"hello"))

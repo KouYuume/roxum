@@ -6,7 +6,7 @@ import Server
 ## `MethodRouter.layer`, or to the routes written above it with `Router.layer`:
 ##
 ## ```roc
-## Router.route(
+## Router.new.route(
 ##     "/files",
 ##     MethodRouter.post(Handler.streaming(upload))
 ##         .layer(BodyLimit.streamed(Server.BodyLimit.Bytes(1_073_741_824))),

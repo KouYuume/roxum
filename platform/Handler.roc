@@ -30,7 +30,7 @@ Handler(model, tag, provided) := [
 	##
 	## ```roc
 	## page = render_docs(sections)
-	## Router.route("/docs", MethodRouter.get(Handler.static(|{}| Reply.text(page))))
+	## Router.new.route("/docs", MethodRouter.get(Handler.static(|{}| Reply.text(page))))
 	## ```
 	static = |handler| Handler.(RequestIndependent(handler))
 
