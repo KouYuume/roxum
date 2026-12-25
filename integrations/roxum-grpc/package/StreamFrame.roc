@@ -1,6 +1,20 @@
+import GrpcFrame
+import GrpcUnary
 import GrpcStatus
 
 StreamFrame := [].{
+	prepare_output = |value, encode, maximum, messages, payload| {
+		if messages == 0 {
+			return Err(GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "message count limit"))
+		}
+		bytes = encode(value, maximum).map_err(|_| GrpcUnary.failure(GrpcStatus.Code.Internal, "response encoding failed"))?
+		if bytes.len() > payload {
+			return Err(GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "payload limit"))
+		}
+		frame = GrpcFrame.encode(bytes, maximum).map_err(|_| GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "message limit"))?
+		Ok({ frame, size: bytes.len() })
+	}
+
 	State : { pending : List(U8), remaining : [Prefix, Body(U64)], messages : U64, payload : U64 }
 
 	start : U64, U64 -> StreamFrame.State

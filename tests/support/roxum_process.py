@@ -15,6 +15,12 @@ PORT_TIMEOUT_SECONDS = 30
 STOP_TIMEOUT_SECONDS = 6
 
 
+def read_live_log(log):
+    """Snapshot stderr without moving the file offset shared with the writer."""
+    fd = log.fileno()
+    return os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace")
+
+
 def read_pipe_line(pipe, timeout, description):
     """Read through the newline or EOF before one deadline, leaving later bytes in the pipe."""
     deadline = time.monotonic() + timeout
@@ -31,6 +37,19 @@ def read_pipe_line(pipe, timeout, description):
                 break
             return bytes(line)
     raise RuntimeError(f"server printed no {description} within {timeout} s")
+
+
+def check_keep_alive(connection, original, response):
+    # HTTPConnection can silently reconnect on the next request.
+    if original is None or connection.sock is not original or response.will_close:
+        raise RuntimeError("expected the original keep-alive connection")
+
+
+def check_contract_markers(output, requests):
+    expected = requests if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1" else 0
+    markers = output.splitlines().count("roxum-contract-request-ok")
+    if markers != expected:
+        raise RuntimeError(f"expected {expected} allocator markers, found {markers}")
 
 
 def expect_contract_marker(server):

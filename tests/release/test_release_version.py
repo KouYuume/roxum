@@ -245,7 +245,9 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_empty_markup_and_whitespace_references(self):
         for item in ("- &#32;", "- &#x20;", "- &nbsp;", "- **&nbsp;**", "- <span></span>", "- ##",
-                     '- <a href="/guide"></a>', "- <em></em>", "- <strong>&nbsp;</strong>",
+                     "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
+                     '- <data value="1">&nbsp;</data>',
+                     '- <a href="/guide"></a>', "- <b><!-- TODO --></b>", "- <i></i>", "- <em></em>", "- <strong>&nbsp;</strong>",
                      "- ## ##", "- ## &#32; ###", "- ## <!-- draft --> ##",
                      '- <span class="note"></span>', "- <span title='a > b'>&nbsp;</span>",
                      "- <SPAN data-id=1 hidden />"):
@@ -255,9 +257,10 @@ class ReleaseVersion(unittest.TestCase):
                 pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
                 self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
                 self.assertTrue(release_version.has_entries(item + " Fix"))
-        for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- <em>Fix</em>", '- <a href="/">Fix</a>', "- #123",
+        for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- <b>Fix</b>", "- <em>Fix</em>", '- <a href="/">Fix</a>', "- #123",
                      "- ## C#", "- ## #123", "- ## # Fix ###", '- <span class="note">Fix</span>',
-                     "- <span broken=>", "- <spanish>"):
+                     "- <span broken=>", "- <spanish>", "- <wbr broken=>", "- <label>Fix</label>",
+                     "- <font>Fix</font>", '- <data value="1">Fix</data>'):
             with self.subTest(item=item):
                 self.assertEqual(release_version.release_version(manifest(), RELEASED.replace("- A change.", item)), "0.2.0")
                 pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")

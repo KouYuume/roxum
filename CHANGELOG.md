@@ -79,6 +79,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Fixed
 
+- `protoc-gen-roc` checks binding imports per service so unrelated services can use the same name in different scopes.
 - `protoc-gen-roc` no longer reserves service binding names for schemas without services.
 - `protoc-gen-roc` accepts messages named `GrpcMetadata` and `GrpcUnary` when generating only bidirectional RPC bindings.
 

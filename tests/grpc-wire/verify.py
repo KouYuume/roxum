@@ -17,7 +17,7 @@ from h2.events import DataReceived, ResponseReceived, TrailersReceived, StreamEn
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
 from grpc_fields import check_rpc_fields
-from roxum_process import read_stdout_line, stop
+from roxum_process import check_contract_markers, read_stdout_line, stop
 
 
 def verify(executable, unix):
@@ -177,6 +177,9 @@ def verify(executable, unix):
                     check(frame)  # An invalid call never kills the connection.
                 exit_code = stop(process)
                 assert exit_code == 0
+                errors.seek(0)
+                # Seven grpcio calls plus one RPC per odd HTTP/2 stream ID.
+                check_contract_markers(errors.read(), 7 + (stream - 1) // 2)
             except BaseException:
                 stop(process)
                 errors.seek(0)

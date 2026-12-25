@@ -44,7 +44,7 @@ class Compatibility(unittest.TestCase):
                 manifest.write_text(json.dumps({**original, 'version': version, 'generator_version': version}))
                 with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'invalid Protobuf version'):
                     distribution.compatibility(root)
-            for field, value in [('generator_version', '0.2.0'), ('roc_revision', 'old'), ('roc_release', ''),
+            for field, value in [('generator_version', original['version'] + '0'), ('roc_revision', 'old'), ('roc_release', ''),
                                  ('schema_subset', 'proto2'), ('max_unpacked_bytes', 0),
                                  ('max_unpacked_bytes', -1), ('max_unpacked_bytes', True)]:
                 manifest.write_text(json.dumps({**original, field: value}))

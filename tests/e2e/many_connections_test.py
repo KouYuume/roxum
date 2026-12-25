@@ -8,6 +8,8 @@ import sys
 import time
 import pathlib
 
+from empty_response import read_response
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import read_port, children, ready_workers  # noqa: E402
 
@@ -44,24 +46,6 @@ def wait_for_descriptors(pids, limit, timeout=5):
         if time.monotonic() > deadline:
             raise RuntimeError(f"descriptors did not return: limit {limit}, now {current}")
         time.sleep(0.1)
-
-
-def read_response(client):
-    response = bytearray()
-    while b"\r\n\r\n" not in response:
-        part = client.recv(4096)
-        if not part:
-            raise RuntimeError("connection closed before response head")
-        response.extend(part)
-    head, body = response.split(b"\r\n\r\n", 1)
-    if not head.startswith(b"HTTP/1.1 200 "):
-        raise RuntimeError(f"unexpected response head: {bytes(head)!r}")
-    length = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length:"))
-    while len(body) < length:
-        part = client.recv(4096)
-        if not part:
-            raise RuntimeError("connection closed before response body")
-        body.extend(part)
 
 
 def request_once(port):

@@ -61,6 +61,5 @@ def equality_supported(symbol, identities, components):
             continue
         seen.add(node)
         target = identities[node]
-        if not target.is_enum:
-            pending.extend(f.type_name for f in target.descriptor.field if f.type == 11)
+        pending.extend(f.type_name for f in target.descriptor.field if f.type == 11)
     return True

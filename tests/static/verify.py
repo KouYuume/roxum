@@ -6,11 +6,10 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_keep_alive, read_port, ready_workers  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 REQUESTS = 40
@@ -39,6 +38,8 @@ def check_served(executable, contract_alloc):
         port = read_port(server)
         ready_workers(server)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.connect()
+        original = connection.sock
         # Repeated requests on one connection: each gets its own copy of the
         # constant, so ownership mistakes would show up under tracking.
         for _ in range(REQUESTS // 2):
@@ -46,6 +47,7 @@ def check_served(executable, contract_alloc):
                 connection.request("GET", path)
                 response = connection.getresponse()
                 body = response.read()
+                check_keep_alive(connection, original, response)
                 if response.status != 200 or body != expected:
                     raise RuntimeError(f"{path}: unexpected response {response.status} {body!r}")
         connection.close()

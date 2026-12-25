@@ -16,7 +16,7 @@ import urllib.parse
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import read_live_log, read_port, ready_workers  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 CONTRACT_ALLOC = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
@@ -49,8 +49,7 @@ class Server:
             connection.close()
 
     def stderr(self):
-        self.log.seek(0)
-        return self.log.read()
+        return read_live_log(self.log)
 
     def wait_for_log(self, pattern):
         deadline = time.monotonic() + 5

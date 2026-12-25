@@ -32,7 +32,7 @@ name and `!`; collisions are rejected. Existing router fallbacks continue to
 handle unknown routes (the default HTTP 404 is mapped by gRPC clients to
 UNIMPLEMENTED). Service and method options, missing or invisible
 message types, and module/binding name collisions fail generation atomically.
-This includes `Handlers`, the generated callback record type.
+Each service checks its own imports and the generated callback type `Handlers`. Output module names must be unique across the package.
 Codec-only generation retains its platform-free package and ignores services.
 
 `GrpcUnary.Limits` separates request/response payload bytes, encoded status bytes,

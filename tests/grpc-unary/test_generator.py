@@ -160,11 +160,28 @@ class Services(unittest.TestCase):
         self.assertIn('GrpcTimeout.layer(limits.unary.metadata)', binding)
 
         file.message_type.add(name='GrpcDuplex')
+        self.assertFalse(generate.generate(req).error)
+        methods[1].input_type = '.test.GrpcDuplex'
         result = generate.generate(req)
         self.assertIn('conflicts with a service binding import', result.error)
         self.assertFalse(result.file)
         req.parameter = 'wire=wire/main.roc'
         self.assertFalse(generate.generate(req).error)
+
+    def test_binding_imports_are_local_to_each_service(self):
+        req = request()
+        file = req.proto_file[0]
+        file.message_type.add(name='GrpcServerStream')
+        file.service[0].method[0].input_type = '.test.GrpcServerStream'
+        watch = file.service.add(name='Feed').method.add(
+            name='Watch', input_type='.test.Input', output_type='.test.Output', server_streaming=True)
+        result = generate.generate(req)
+        self.assertFalse(result.error)
+        sources = {f.name: f.content for f in result.file}
+        self.assertIn('import GrpcServerStream', sources['ExampleService.roc'])
+        self.assertIn('import grpc.GrpcServerStream', sources['FeedService.roc'])
+        watch.input_type = '.test.GrpcServerStream'
+        self.assertTrue(generate.generate(req).error)
 
     def test_rejected_descriptors_are_atomic(self):
         mutations = [
