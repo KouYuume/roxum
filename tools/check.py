@@ -386,6 +386,8 @@ def run_lane(jobs_list):
 
 
 def main():
+    if not __debug__ or os.environ.get("PYTHONOPTIMIZE") not in (None, "", "0"):
+        sys.exit("Release checks require Python assertions. Remove -O and unset PYTHONOPTIMIZE.")
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", help="run one test or command by its zig build step name")
     parser.add_argument("--list", action="store_true")

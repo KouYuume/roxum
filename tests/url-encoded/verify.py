@@ -61,7 +61,8 @@ with tempfile.TemporaryFile(mode="w+") as stderr:
             client.request("POST", path, raw)
             response = client.getresponse()
             actual = response.read()
-            assert (response.status, actual) == (200, result), (path, raw, response.status, actual, result)
+            if (response.status, actual) != (200, result):
+                raise AssertionError((path, raw, response.status, actual, result))
 
         for raw in cases:
             check("/decode", raw, expected(raw))
@@ -85,7 +86,8 @@ with tempfile.TemporaryFile(mode="w+") as stderr:
         client.close()
         print(f"PASS URL-encoded: {requests} requests, byte domain, UTF-8 boundaries, limits, keepalive")
     finally:
-        assert stop(server) == 0
+        if stop(server) != 0:
+            raise RuntimeError("URL-encoded server failed to stop cleanly")
         stderr.seek(0)
         output = stderr.read()
         assert "CONTRACT" not in output and "crashed" not in output, output

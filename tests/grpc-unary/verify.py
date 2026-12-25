@@ -18,6 +18,7 @@ import grpc
 import service_pb2_grpc
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
+from grpc_fields import check_rpc_fields
 from roxum_process import read_stdout_line, stop
 import proxy
 
@@ -95,8 +96,7 @@ def verify(executable, unix, proxied=False):
                         text = log_text()
                         assert 'forbidden-' not in text and 'Roc crashed:' not in text, text
                     def error_response(stream, expected=b'4', message=b'deadline%20exceeded'):
-                        status = None
-                        http_status = None
+                        initial, trailing = [], []
                         while True:
                             packet = sock.recv(65536)
                             assert packet, "unexpected connection close"
@@ -105,14 +105,14 @@ def verify(executable, unix, proxied=False):
                                     continue
                                 assert not isinstance(event, StreamReset), event
                                 if isinstance(event, ResponseReceived):
-                                    http_status = dict(event.headers).get(b':status')
+                                    initial.extend(event.headers)
                                 if isinstance(event, TrailersReceived):
-                                    status = dict(event.headers).get(b'grpc-status')
+                                    trailing.extend(event.headers)
                                     if message is not None: assert dict(event.headers).get(b'grpc-message') == message
                                 if isinstance(event, DataReceived):
                                     assert not event.data, 'failed RPC returned a message'
                                 if isinstance(event, StreamEnded):
-                                    assert http_status == b'200' and status == expected, (http_status, status)
+                                    check_rpc_fields(initial, trailing, expected)
                                     # Complete the still-open request half after receiving the error.
                                     if stream in (1, 3) and not h2.streams[stream].closed: h2.end_stream(stream)
                                     sock.sendall(h2.data_to_send())
@@ -149,26 +149,30 @@ def verify(executable, unix, proxied=False):
                         error_response(stream, expected=b'3', message=None)
                     begin(21, None, service_pb2.Greeting(name='after').SerializeToString())
                     output = b''
-                    status = None
+                    initial, trailing = [], []
                     done = False
                     while not done:
                         packet = sock.recv(65536)
                         assert packet, "unexpected connection close"
                         for event in h2.receive_data(packet):
                             assert not isinstance(event, StreamReset), event
+                            if isinstance(event, ResponseReceived):
+                                assert event.stream_id == 21
+                                initial.extend(event.headers)
                             if isinstance(event, TrailersReceived):
                                 assert event.stream_id == 21
-                                status = dict(event.headers).get(b'grpc-status')
+                                trailing.extend(event.headers)
                             if isinstance(event, DataReceived):
                                 assert event.stream_id == 21
                                 output += event.data
                                 h2.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
                             if isinstance(event, StreamEnded) and event.stream_id == 21: done = True
-                    assert status == b'0', status
+                    check_rpc_fields(initial, trailing, b'0')
                     assert output[0] == 0 and int.from_bytes(output[1:5], 'big') == len(output)-5
                     assert service_pb2.ReplyText.FromString(output[5:]).greeting == 'Hello after'
                     no_forbidden_work()
-                assert stop(process) == 0
+                exit_code = stop(process)
+                assert exit_code == 0
                 no_forbidden_work()
             except BaseException:
                 stop(process)

@@ -35,6 +35,19 @@ class Services(unittest.TestCase):
         self.assertNotIn('ExampleService.roc', [f.name for f in result.file])
         self.assertNotIn('platform', result.file[-1].content)
 
+    def test_no_service_reserves_no_binding_names(self):
+        for name in ('Router', 'Handlers', 'GrpcTimeout'):
+            with self.subTest(name=name):
+                req = request()
+                file = req.proto_file[0]
+                file.message_type[0].name = name
+                file.service[0].method[0].input_type = '.test.' + name
+                self.assertTrue(generate.generate(req).error)
+                file.ClearField('service')
+                result = generate.generate(req)
+                self.assertFalse(result.error)
+                self.assertIn(name + '.roc', [source.name for source in result.file])
+
     def test_handlers_name_collision_is_binding_only(self):
         # Both request and response type references share the generated scope.
         for direction, index in [('input_type', 0), ('output_type', 1)]:

@@ -86,8 +86,8 @@ wait: the code after it never runs, and what the request held is given back. The
 
 Only HTTP/1 can gzip streamed output. If an eligible stream cannot use gzip and the client refuses
 identity, `Compression.layer` returns 406 before invoking the writer. See
-[compression negotiation](files.md#compressing-responses). To attach trailers,
-call `ResponseWriter.finish!(writer, trailers)` inside the callback. Invalid
+[compression negotiation](files.md#compressing-responses). On HTTP/2, attach trailers with
+`ResponseWriter.finish!(writer, trailers)` inside the callback. HTTP/1 returns `Err(Unavailable)`. Invalid
 trailers can be corrected and retried. Successful finish closes the writer after
 terminal output is written to the socket. Returning `Err(StreamClosed)` aborts
 unfinished output on either protocol. For execution expiry after headers, see
@@ -226,6 +226,9 @@ upload = Handler.streaming(Handler.Streaming.{
   (`BadRequest`), the body passed its limit (`TooLarge`), the body timeout passed (`TimedOut`), a host failure
   (`Failed`), or a stage or `chunk!` rejected it (`Rejected`). The platform answers with the matching status. It
   does not run after a handler crash or an HTTP/2 transport reset, timeout or disconnect.
+- Leave `chunk_rejection` at its default `Abort` for automatic cleanup. Use `AlreadyAborted` only if
+  `chunk!` calls `abort!` itself before every rejection, as `Multipart.streaming` does. Middleware
+  rejections still invoke `abort!` automatically.
 
 `AfterBody` stages do not run for a streaming handler: there is no whole body to give them.
 
@@ -242,7 +245,7 @@ A `multipart/form-data` upload goes field by field with
 `MethodRouter.layer` for one route or `Router.layer` for all; the layer nearer the handler wins.
 
 ```roc
-Router.route(
+Router.new.route(
 	"/files",
 	MethodRouter.post(upload)
 		.layer(BodyLimit.streamed(Server.BodyLimit.Bytes(1_073_741_824))),

@@ -19,6 +19,14 @@ ZERO = "0" * 40
 DISTRIBUTION = "libraries/roc-protobuf/DISTRIBUTION.md"
 
 
+class RunnerTests(unittest.TestCase):
+    def test_optimized_python_cannot_run_checks(self):
+        result = subprocess.run([sys.executable, "-O", str(ROOT / "tools/check.py"), "--list"],
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require Python assertions", result.stderr)
+
+
 class PackageInputs(unittest.TestCase):
     def test_integration_package_excludes_markdown(self):
         with tempfile.TemporaryDirectory() as directory:

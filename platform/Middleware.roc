@@ -5,15 +5,15 @@ import Reply
 ## of stages, added with `Router.layer` or `MethodRouter.layer`:
 ##
 ## ```roc
-## Router.route("/items", MethodRouter.post(Handler.effectful(create_item!)))
+## Router.new.route("/items", MethodRouter.post(Handler.effectful(create_item!)))
 ##     .layer([Middleware.Stage.BeforeBody(require_api_key!)])
 ##     .layer([Middleware.Stage.AfterBody(verify_signature!)])
 ## ```
 ##
 ## A request runs the stages in this order, whatever order they are written
 ## in: `BeforeBody`, then `OnChunk` while the body arrives, then `AfterBody`,
-## then the handler, then `AfterHandler`. Within one stage, the layer written
-## first runs first. A reply made at some point (a stage that rejects, or the
+## then the handler, then `AfterHandler`. Request stages run in written
+## layer order. `AfterHandler` runs in reverse order, innermost first. A reply made at some point (a stage that rejects, or the
 ## handler) goes out through the `AfterHandler` stages of the layers written
 ## before that point, so a layer that should see every reply is written first.
 ## The stages of one layer share its position: a reply the layer's own

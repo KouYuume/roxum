@@ -85,7 +85,7 @@ add_item! = |_model, context| {
 | `Extract.query_str` | the raw query string, without `?`, not percent-decoded | 400 when it is not UTF-8 |
 | `Extract.headers` | all request header fields; names are lowercase | — |
 | `Extract.typed_headers({})` | a record decoded from the header fields | 400 when they do not match |
-| `Extract.bytes` | the whole body | 413 over `Server.Limits.maximum_body_bytes` (2 MiB) or the route's `BodyLimit.whole`, 408 on timeout, 400 when malformed |
+| `Extract.bytes` | the whole body | see body limits and timeouts below, 400 when malformed |
 | `Extract.text` | the whole body as UTF-8 | as `bytes`, and 400 when not UTF-8 |
 | `Extract.json({})` | a value decoded from a JSON body | 415 for missing, duplicate, malformed, or non-JSON Content-Type; otherwise as `text`, and 400 when decoding fails |
 | `Extract.query({})` | the query string decoded into a record | 400 |
@@ -96,9 +96,10 @@ add_item! = |_model, context| {
 | `Extract.request` | the whole `Request` | — |
 
 roxum receives the whole body before the handler runs, so reading it does not wait on the network, and running a body
-extractor twice gives the same bytes. A body over its limit, or one that does not arrive within its timeout, is
-answered `413` or `408` before the handler runs (see [Deployment](deployment.md#keep-alive-and-timeouts)). The limits
-in the table apply at that point.
+extractor twice gives the same bytes. Exceeding `Server.Limits.maximum_body_bytes` (2 MiB by default) or
+timing out before the body arrives results in `413` or `408` respectively on HTTP/1. HTTP/2 resets the stream
+in either case. Exceeding a lower route limit set by `BodyLimit.whole` while within the server limit returns
+`413` on both protocols. See [Deployment](deployment.md#keep-alive-and-timeouts).
 
 ## Decoding JSON
 

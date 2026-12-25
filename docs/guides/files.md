@@ -45,7 +45,8 @@ Either way:
 - Nothing leads out of the root: not `..`, not an absolute path, and not a symbolic link that points outside (a
   link that stays inside works, as with Go's `os.Root`). What does is 404, as is a file that does not exist
 - A directory answers with its `index.html` when the URL path ends in `/`, and otherwise redirects (301) to the URL
-  with the `/`. The redirect replaces a final `%2F` or `%2f` with `/` and preserves the query string.
+  with the `/`. The redirect preserves the query string. A captured final `%2F` or `%2f` becomes `/`,
+  while a static route keeps the encoded slash and appends `/`.
   A literal `%2F` in a directory name stays encoded as `%252F`. There are no directory listings
 - **Everything under the root is public, dotfiles included.** A file whose name starts with `.`, such as `.env` or
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility

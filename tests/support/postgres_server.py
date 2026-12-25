@@ -127,7 +127,6 @@ class LocalServer:
             ensure_user("roxumpg")
             shutil.chown(self.directory, "roxumpg")
             run_as = ["runuser", "-u", "roxumpg", "--"]
-        self.run_as = run_as
         run(run_as + [str(binaries / "initdb"), "-D", str(self.data), "-U", "postgres", "--auth=trust"])
         for name in ("server.pem", "server.key"):
             target = self.data / name
@@ -150,10 +149,6 @@ class LocalServer:
         arguments = [argument for statement in statements for argument in ("-c", statement)]
         run(run_as + [str(binaries / "psql"), "-h", self.directory, "-p", str(self.port), "-U", "postgres",
                       "-v", "ON_ERROR_STOP=1"] + arguments)
-
-    def sql(self, statement, database="app"):
-        run(self.run_as + [str(self.binaries / "psql"), "-h", self.directory, "-p", str(self.port), "-U", "postgres",
-                           "-d", database, "-v", "ON_ERROR_STOP=1", "-c", statement])
 
     def stop(self):
         if self.control is not None:
@@ -212,10 +207,6 @@ class DockerServer:
                 break
             time.sleep(0.5)
         wait_until_ready(self.port)
-
-    def sql(self, statement, database="app"):
-        subprocess.run(["docker", "exec", self.container, "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1",
-                        "-c", statement], check=True, capture_output=True)
 
     def stop(self):
         if self.hba_dir is None:

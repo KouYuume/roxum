@@ -23,6 +23,8 @@ def emit(request, identities, paths):
                 (True, False): 'GrpcClientStream', (True, True): 'GrpcDuplex'}
     service_runtimes = {runtimes[method.client_streaming, method.server_streaming]
                         for name in request.file_to_generate for service in files[name].service for method in service.method}
+    if not any(files[name].service for name in request.file_to_generate):
+        return []
     runtime_names.update(name.split('.')[1].lower() for name in binding_imports(service_runtimes))
     used = {p.split('.')[0].lower() for p in paths.values()}
     require(not used & runtime_names, 'services', 'message module conflicts with a service binding import')

@@ -69,7 +69,8 @@ routes =
 - `Router.layer` adds a layer around what is written above it: the routes with their `405` and `400` replies, what
   `nest` and `merge` added, the fallback, and the default `404`, which stands where `Router.new` is written. A route
   added later is not inside it, so write the routes a layer should protect above it
-- Within one stage, layers run in the order they are written: the layer written first is outermost, and a reply goes
+- Request stages run in written layer order, outermost first. `AfterHandler` runs in reverse order, including
+  within a layer. A reply goes
   out through the `AfterHandler` stages of the layers written before the point where it was made. A layer that
   should see every reply, such as a log, is written first. A route's own layers are inside the router's.
 

@@ -16,6 +16,7 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, TrailersReceived, StreamEnded, StreamReset, ConnectionTerminated
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
+from grpc_fields import check_rpc_fields
 from roxum_process import read_stdout_line, stop
 
 
@@ -91,20 +92,18 @@ def verify(executable, unix):
                                     assert event.stream_id == current
                                     output += event.data
                                     client.acknowledge_received_data(event.flow_controlled_length, current)
-                                elif isinstance(event, ResponseReceived): received = event.headers
-                                elif isinstance(event, TrailersReceived): trailers = event.headers
+                                elif isinstance(event, ResponseReceived): received.extend(event.headers)
+                                elif isinstance(event, TrailersReceived): trailers.extend(event.headers)
                                 elif isinstance(event, StreamEnded):
                                     assert event.stream_id == current
                                     done = True
                             pending = client.data_to_send()
                             if pending: sock.sendall(pending)
-                        return dict(received), trailers, output
+                        return received, trailers, output
 
                     def check(body, status='0', **kwargs):
                         headers, trailing, output = exchange(body, **kwargs)
-                        assert headers[':status'] == '200', (headers,body)
-                        combined = {**headers, **dict(trailing)}
-                        assert combined['grpc-status'] == status, (body, combined, output)
+                        check_rpc_fields(headers, trailing, status)
                         if status == '0': assert output == body, (body,output)
                         else: assert output == b'', output
                         return headers, trailing, output
@@ -124,7 +123,7 @@ def verify(executable, unix):
                         check(frame,content_type=media)
                     for media in (None, 'application/json', 'application/grpc-web', 'application/grpc+json'):
                         headers, _, _ = exchange(frame,content_type=media)
-                        assert headers[':status'] == '415', headers
+                        assert dict(headers)[':status'] == '415', headers
                     check(frame,'3',omit_te=True)
                     for name in ('grpc-encoding','content-encoding'):
                         check(frame,'12',extra=[(name,'gzip')])
@@ -143,7 +142,8 @@ def verify(executable, unix):
                     for count in (61,62,63):
                         check(frame,'8' if count>62 else '0',extra=[('x-bin',','.join(['']*count))])
                     headers, trailing, output = exchange(b'\0'*5,route='Failure')
-                    assert output == b'' and dict(trailing)['grpc-status']=='3'
+                    check_rpc_fields(headers, trailing, '3')
+                    assert output == b''
                     assert urllib.parse.unquote(dict(trailing)['grpc-message']) == ' é %\n '
                     # Independent finite-envelope oracle over arbitrary and
                     # structured bytes. Fixed seed retains the failure corpus.
@@ -175,7 +175,8 @@ def verify(executable, unix):
                         if valid:
                             assert [v for k,v in trailing if k=='random-bin'] == [unpadded]
                     check(frame)  # An invalid call never kills the connection.
-                assert stop(process) == 0
+                exit_code = stop(process)
+                assert exit_code == 0
             except BaseException:
                 stop(process)
                 errors.seek(0)

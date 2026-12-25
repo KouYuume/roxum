@@ -8,6 +8,7 @@ from h2.events import DataReceived, ResponseReceived, StreamEnded, TrailersRecei
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ('tests/grpc-streaming', 'tests/support', 'tests/grpc-unary', 'zig-out/grpc-streaming')]
+from grpc_fields import check_rpc_fields
 import input_lifecycle
 import pressure
 import verify
@@ -24,6 +25,18 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_finite_status_must_appear_once_in_trailers(self):
+        for convert in (str, str.encode):
+            def fields(name, values):
+                return [(convert(name), convert(value)) for value in values]
+            ok = fields(':status', ['200'])
+            success = fields('grpc-status', ['0'])
+            check_rpc_fields(ok, success, convert('0'))
+            for head, tail in [(ok, []), (ok, success * 2), (ok, fields('grpc-status', ['13', '0'])),
+                               (ok + fields('grpc-status', ['13']), success), (fields(':status', ['500']), success)]:
+                with self.assertRaises(AssertionError):
+                    check_rpc_fields(head, tail, convert('0'))
+
     def test_forced_drain_waits_for_timeout(self):
         with self.assertRaises(AssertionError):
             input_lifecycle.check_forced_drain(1.998)

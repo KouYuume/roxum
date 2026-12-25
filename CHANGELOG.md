@@ -7,7 +7,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 ### Breaking changes
 
 - HTTP/2 access logs and request counters report `too_large` when the server resets a stream because a whole request body exceeds the server limit. Previously these resets counted as `client_closed`.
-- Directory redirects replace a trailing `%2F` or `%2f` with a single slash so the redirected URL reaches the index.
+- Directory redirects preserve static segments and replace a captured trailing `%2F` or `%2f` with a single slash so the redirected URL reaches the index.
 - `roxum-grpc` preserves protocol error codes in server and duplex streams even when the diagnostic exceeds the application's `status_bytes` limit.
 
 - `roxum-http-client` returns `HttpClientTimedOut` when a response completes at or after the deadline, including responses that need no decoding.
@@ -74,10 +74,12 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Added
 
+- `Handler.Streaming.chunk_rejection` defaults to `Abort`. Use `AlreadyAborted` when the chunk callback handles rejection cleanup itself.
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
 
 ### Fixed
 
+- `protoc-gen-roc` no longer reserves service binding names for schemas without services.
 - `protoc-gen-roc` accepts messages named `GrpcMetadata` and `GrpcUnary` when generating only bidirectional RPC bindings.
 
 - HTTP/2 access logs and metrics classify unsupported methods, invalid targets and invalid headers rejected during request conversion as `bad_request` with status 0. The stream still resets.

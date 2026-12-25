@@ -11,7 +11,7 @@ import pf.ResponseHeader
 ## of the app's, and a layer turns the tag into a check:
 ##
 ## ```roc
-## Router.route("/search", MethodRouter.get(search).tags([Limit(100)]))
+## Router.new.route("/search", MethodRouter.get(search).tags([Limit(100)]))
 ##     .layer(RateLimit.layer(|model, head, tag|
 ##         match tag {
 ##             Limit(limit) => Ok(RateLimit.Check.{
