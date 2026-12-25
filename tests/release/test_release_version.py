@@ -244,15 +244,34 @@ class ReleaseVersion(unittest.TestCase):
                     self.assertEqual(release_version.has_entries(item), padding > 4)
 
     def test_empty_markup_and_whitespace_references(self):
-        for item in ("- &#32;", "- &#x20;", "- &nbsp;", "- **&nbsp;**", "- <span></span>", "- ##"):
+        for item in ("- &#32;", "- &#x20;", "- &nbsp;", "- **&nbsp;**", "- <span></span>", "- ##",
+                     "- ## ##", "- ## &#32; ###", "- ## <!-- draft --> ##",
+                     '- <span class="note"></span>', "- <span title='a > b'>&nbsp;</span>",
+                     "- <SPAN data-id=1 hidden />"):
             with self.subTest(item=item):
                 with self.assertRaisesRegex(Invalid, "has no entries"):
                     release_version.release_version(manifest(), RELEASED.replace("- A change.", item))
                 pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
                 self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
                 self.assertTrue(release_version.has_entries(item + " Fix"))
-        for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- #123"):
-            self.assertTrue(release_version.has_entries(item))
+        for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- #123",
+                     "- ## C#", "- ## #123", "- ## # Fix ###", '- <span class="note">Fix</span>',
+                     "- <span broken=>", "- <spanish>"):
+            with self.subTest(item=item):
+                self.assertEqual(release_version.release_version(manifest(), RELEASED.replace("- A change.", item)), "0.2.0")
+                pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
+                with self.assertRaisesRegex(Invalid, "still has entries"):
+                    release_version.release_version(manifest(), pending)
+
+    def test_heading_cannot_complete_inline_markup_in_another_block(self):
+        self.assertFalse(release_version.has_entries('- [](/guide\n  "Fix")'))
+        for item in ('- ## [](/guide\n  "Fix")', '- [](/guide\n  ## "Fix")',
+                     '- ## <span title="x\n  Fix"></span>'):
+            with self.subTest(item=item):
+                self.assertEqual(release_version.release_version(manifest(), RELEASED.replace("- A change.", item)), "0.2.0")
+                pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
+                with self.assertRaisesRegex(Invalid, "still has entries"):
+                    release_version.release_version(manifest(), pending)
 
     def test_items_without_visible_change_text(self):
         for item in ("- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
