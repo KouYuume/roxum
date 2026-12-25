@@ -104,4 +104,4 @@ python3 -m venv "$task_tmp/tls-client"
 "$task_tmp/tls-client/bin/python" tests/inbound-tls/verify-host.py --standard "$task_tmp/tls-server"
 
 # Exercise the distributed generator and the gRPC/wire/platform bundles together.
-python3 tests/release/verify_grpc.py "http://127.0.0.1:$port" "$task_tmp/http.log"
+ROC_BIN="./$relative_tmp/bin/link/../roc" python3 tests/release/verify_grpc.py "http://127.0.0.1:$port" "$task_tmp/http.log"

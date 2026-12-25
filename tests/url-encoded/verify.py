@@ -5,7 +5,6 @@ All byte values cover lead-byte classes; constrained continuation boundaries
 cover the nearest byte below, on, and above each UTF-8 permitted range.
 """
 import http.client
-import os
 import pathlib
 import random
 import subprocess
@@ -14,7 +13,7 @@ import tempfile
 from urllib.parse import unquote_to_bytes
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "support"))
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, check_keep_alive, read_port, stop
 
 
 def expected(raw):
@@ -55,12 +54,16 @@ with tempfile.TemporaryFile(mode="w+") as stderr:
     try:
         client = http.client.HTTPConnection("127.0.0.1", read_port(server), timeout=10)
 
+        client.connect()
+        original = client.sock
+
         def check(path, raw, result):
             global requests
             requests += 1
             client.request("POST", path, raw)
             response = client.getresponse()
             actual = response.read()
+            check_keep_alive(client, original, response)
             if (response.status, actual) != (200, result):
                 raise AssertionError((path, raw, response.status, actual, result))
 
@@ -91,9 +94,6 @@ with tempfile.TemporaryFile(mode="w+") as stderr:
         output = stderr.read()
         if "CONTRACT" in output or "crashed" in output:
             raise AssertionError(output)
-        if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1":
-            markers = output.count("roxum-contract-request-ok")
-            if markers != requests:
-                raise AssertionError(f"Expected {requests} allocator markers, got {markers}")
+        check_contract_markers(output, requests)
 
 print(f"PASS URL-encoded: {requests} requests, byte domain, UTF-8 boundaries, limits, keepalive")

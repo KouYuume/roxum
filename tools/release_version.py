@@ -56,7 +56,7 @@ ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]+
 # Only skip complete tags. A quoted attribute may contain a literal '>'.
 ATTRIBUTE_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+)"""
 ATTRIBUTE = rf"\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*{ATTRIBUTE_VALUE})?"
-INLINE_TAG = r"(?:span|em|strong|a)"
+INLINE_TAG = r"(?:span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|bdi|bdo|ruby|rt|rp)"
 INVISIBLE = rf"(?:</{INLINE_TAG}\s*>|<(?:{INLINE_TAG}|br)(?:{ATTRIBUTE})*\s*/?>|\s|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)

@@ -56,7 +56,6 @@ def verify(target, bindings, ca=None):
         finally:
             first_reply.set()
             conversation.cancel()
-    print('PASS generated greetings across all four RPC forms')
 
 
 if __name__ == '__main__':
@@ -66,3 +65,4 @@ if __name__ == '__main__':
     parser.add_argument('--ca', type=Path, help='enable TLS and trust this PEM certificate or CA bundle')
     args = parser.parse_args()
     verify(args.target, args.bindings, args.ca)
+    print('PASS generated greetings across all four RPC forms')

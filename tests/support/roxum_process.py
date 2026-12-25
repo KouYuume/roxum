@@ -33,6 +33,19 @@ def read_pipe_line(pipe, timeout, description):
     raise RuntimeError(f"server printed no {description} within {timeout} s")
 
 
+def check_keep_alive(connection, original, response):
+    # HTTPConnection can silently reconnect on the next request.
+    if original is None or connection.sock is not original or response.will_close:
+        raise RuntimeError("expected the original keep-alive connection")
+
+
+def check_contract_markers(output, requests):
+    expected = requests if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1" else 0
+    markers = output.splitlines().count("roxum-contract-request-ok")
+    if markers != expected:
+        raise RuntimeError(f"expected {expected} allocator markers, found {markers}")
+
+
 def expect_contract_marker(server):
     """The tracking host reports when allocations return to baseline after each request."""
     line = read_pipe_line(server.stderr, 5, "allocator baseline marker")

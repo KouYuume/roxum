@@ -12,6 +12,7 @@ import GrpcStatus
 import GrpcTimeout
 import GrpcUnary
 import GrpcWire
+import StreamFrame
 
 ## One finite request and incremental, typed output. The integration owns the
 ## producer loop and terminal status; application code supplies one step at a time.
@@ -67,23 +68,13 @@ send! = |writer, stream, encode, limits| {
 			Err(GrpcUnary.Failure.(problem)) => return finish!(writer, problem.code, problem.message, problem.trailing, application_limits, Bool.False)
 			Ok(End(trailing)) => return finish!(writer, GrpcStatus.Code.Ok, "", trailing, application_limits, Bool.True)
 			Ok(Message(message, rest)) => {
-				if $messages >= limits.messages {
-					return finish!(writer, GrpcStatus.Code.ResourceExhausted, "message count limit", [], internal_limits, Bool.False)
-				}
-				output = match encode(message, limits.response_bytes) {
+				output = match StreamFrame.prepare_output(message, encode, limits.response_bytes, limits.messages - $messages, limits.payload_bytes - $bytes) {
 					Ok(value) => value
-					Err(_) => return finish!(writer, GrpcStatus.Code.Internal, "response encoding failed", [], internal_limits, Bool.False)
+					Err(GrpcUnary.Failure.(problem)) => return finish!(writer, problem.code, problem.message, problem.trailing, internal_limits, Bool.False)
 				}
-				if output.len() > limits.payload_bytes - $bytes {
-					return finish!(writer, GrpcStatus.Code.ResourceExhausted, "payload limit", [], internal_limits, Bool.False)
-				}
-				frame = match GrpcFrame.encode(output, limits.response_bytes) {
-					Ok(value) => value
-					Err(_) => return finish!(writer, GrpcStatus.Code.ResourceExhausted, "message limit", [], internal_limits, Bool.False)
-				}
-				ResponseWriter.write!(writer, frame)?
+				ResponseWriter.write!(writer, output.frame)?
 				$messages = $messages + 1
-				$bytes = $bytes + output.len()
+				$bytes = $bytes + output.size
 				$stream = rest
 			}
 		}

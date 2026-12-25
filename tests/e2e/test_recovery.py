@@ -4,12 +4,37 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
+import empty_response
+
 from large_body_test import read_response
 from slow_reader_test import (STREAM_BYTES, STREAM_PART_BYTES, check_disconnect_log, check_echoes,
                               exchange_until, quick_request, read_large, read_stream_to_end, send_all_nonblocking)
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_replacement_must_complete_before_deadline(self):
+        full = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        for done in (2.999, 3.000, 3.001):
+            sock = Mock()
+            sock.recv.side_effect = [full, b""]
+            with patch("empty_response.time.monotonic", side_effect=[1, 2, done]):
+                if done < 3:
+                    empty_response.read_response(sock, close=True, deadline=3)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        empty_response.read_response(sock, close=True, deadline=3)
+
+    def test_empty_reply_requires_complete_exact_framing(self):
+        full = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        for wire in (b"HTTP/1.1 200 ", full[:-1], full + b"x", full.replace(b": 0", b": 1"),
+                     full[:-2] + b"Transfer-Encoding: chunked\r\n\r\n",
+                     full[:-2] + b"Content-Length: 0\r\n\r\n"):
+            for close in (False, True):
+                sock = Mock()
+                sock.recv.side_effect = [wire, b""]
+                with self.assertRaises(RuntimeError):
+                    empty_response.read_response(sock, close=close)
+
     def test_pipeline_requires_every_last_byte(self):
         client = Mock()
         client.send.side_effect = [1, BlockingIOError(), 1]

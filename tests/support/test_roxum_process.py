@@ -4,10 +4,33 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import expect_contract_marker, resident_kib
+from roxum_process import check_contract_markers, check_keep_alive, expect_contract_marker, resident_kib
 
 
 MARKER = b"roxum-contract-request-ok\n"
+
+
+class CompletionTests(unittest.TestCase):
+    def test_connection_identity_and_close(self):
+        original = object()
+        for sock, close in ((original, False), (None, True), (object(), False), (original, True)):
+            connection = SimpleNamespace(sock=sock)
+            response = SimpleNamespace(will_close=close)
+            if sock is original and not close:
+                check_keep_alive(connection, original, response)
+            else:
+                with self.assertRaises(RuntimeError):
+                    check_keep_alive(connection, original, response)
+
+    @patch.dict(os.environ, ROXUM_CONTRACT_ALLOC="1")
+    def test_exact_tracking_count(self):
+        for count in (0, 1, 2, 3):
+            output = "log " + MARKER.decode() + MARKER.decode() * count
+            if count == 2:
+                check_contract_markers(output, 2)
+            else:
+                with self.assertRaises(RuntimeError):
+                    check_contract_markers(output, 2)
 
 
 class ResidentMemoryTests(unittest.TestCase):

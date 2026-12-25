@@ -47,7 +47,8 @@ def verify(url, http_log):
                 destination.write_bytes(archive.extractfile(member).read())
                 destination.chmod(member.mode)
         # Only the distributed tool sources are available to the plugin launcher.
-        environment = {**os.environ, 'ROC_CACHE_DIR': str(root / 'tool-cache'),
+        environment = {**os.environ, 'ROC_BIN': release_helpers.roc_compiler(),
+                       'ROC_CACHE_DIR': str(root / 'tool-cache'),
                        'XDG_CACHE_HOME': str(root / 'tool-xdg')}
         run([sys.executable, tools / 'tools/protoc-gen-roc/setup.py'], tools, environment)
         example = root / 'example'

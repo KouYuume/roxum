@@ -6,7 +6,6 @@ import pf.ResponseHeader
 import pf.ResponseWriter
 import GrpcDecode
 import GrpcServerStream
-import GrpcFrame
 import GrpcMetadata
 import GrpcStatus
 import GrpcTimeout
@@ -78,7 +77,7 @@ GrpcDuplex := [].{
 						return Ok(Handler.DuplexNext.Await({ state: { ..$state, waiting_for_input: Bool.True }, interest: Handler.Interest.Read }))
 					}
 					Ok(Send(value, service)) => {
-						match prepare_output(value, encode, limits.response_bytes, $state.messages, $state.payload) {
+						match StreamFrame.prepare_output(value, encode, limits.response_bytes, $state.messages, $state.payload) {
 							Err(problem) => return Ok(Handler.DuplexNext.Finish(failure_fields(problem, internal_limits)))
 							Ok(output) => {
 								$state = { ..$state, service, pending: output.frame, messages: $state.messages - 1, payload: $state.payload - output.size }
@@ -95,18 +94,6 @@ GrpcDuplex := [].{
 			Ok(Handler.DuplexNext.Await({ state: $state, interest }))
 		},
 	})
-}
-
-prepare_output = |value, encode, maximum, messages, payload| {
-	if messages == 0 {
-		return Err(GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "message count limit"))
-	}
-	bytes = encode(value, maximum).map_err(|_| GrpcUnary.failure(GrpcStatus.Code.Internal, "response encoding failed"))?
-	if bytes.len() > payload {
-		return Err(GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "payload limit"))
-	}
-	frame = GrpcFrame.encode(bytes, maximum).map_err(|_| GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "message limit"))?
-	Ok({ frame, size: bytes.len() })
 }
 
 receive! = |state, input, decode, step!, limits| {

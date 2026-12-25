@@ -14,6 +14,8 @@ import time
 import pathlib
 import select
 
+from empty_response import request
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import read_port, expected_thread_count, ready_workers, stop  # noqa: E402
 
@@ -22,19 +24,7 @@ LARGE_BYTES = 4 * 1024 * 1024
 
 def quick_request(port):
     started = time.monotonic()
-    with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
-        client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-        response = bytearray()
-        while True:
-            part = client.recv(4096)
-            if not part:
-                break
-            response.extend(part)
-    head, end, body = response.partition(b"\r\n\r\n")
-    fields = head.lower().split(b"\r\n")[1:]
-    framing = [line for line in fields if line.startswith((b"content-length:", b"transfer-encoding:"))]
-    if not end or not head.startswith(b"HTTP/1.1 200 ") or framing != [b"content-length: 0"] or body:
-        raise RuntimeError(f"unexpected response: {bytes(response[:64])!r}")
+    request(port)
     return time.monotonic() - started
 
 

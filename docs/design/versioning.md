@@ -30,8 +30,9 @@ A release needs at least one list item with visible change text. Leave no such i
 A release is a pull request from `develop` into `main` that sets the versions and moves the changelog entries:
 
 1. Review behavior and defaults against the previous release, and check the public API with `roc bump`.
-2. Set the core version in `integrations/compatibility.json`, and the version of each changed integration, by the rules above; refresh the manifest with `python3 tools/check-integration-manifest.py --refresh`.
-3. Rename `## Unreleased` in `CHANGELOG.md` to `## <core version>` and add an empty `## Unreleased` above it.
-4. Run `python3 tools/release_version.py`; it prints the version, or what disagrees.
+2. Review changes to the distributed Protobuf sources against the previous release. Update both `version` and `generator_version` in `libraries/roc-protobuf/compatibility.json` together when the pair changes.
+3. Set the core version in `integrations/compatibility.json`, and the version of each changed integration, by the rules above; refresh the manifest with `python3 tools/check-integration-manifest.py --refresh`.
+4. Rename `## Unreleased` in `CHANGELOG.md` to `## <core version>` and add an empty `## Unreleased` above it.
+5. Run `python3 tools/release_version.py`; it prints the version, or what disagrees.
 
 Merging into `main` runs [`.github/workflows/release.yml`](../../.github/workflows/release.yml). When the core version has no tag yet, it runs the full checks on macOS and Linux ([contributing](../contributing.md)), builds the bundles with `zig build release -Drelease-url=https://github.com/<repository>/releases/download/v<version>`, and publishes the GitHub Release `v<version>` with the bundles, `release.json`, and the version's changelog section as its notes. A merge whose version is already tagged publishes nothing, and a merge with a pre-release version fails.

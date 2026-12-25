@@ -10,39 +10,10 @@ import sys
 import time
 import pathlib
 
+from empty_response import read_response, request
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import read_port, children, expected_thread_count  # noqa: E402
-
-
-def request(port):
-    with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
-        client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-        response = bytearray()
-        while True:
-            part = client.recv(4096)
-            if not part:
-                break
-            response.extend(part)
-    if not response.startswith(b"HTTP/1.1 200 "):
-        raise RuntimeError(f"unexpected response: {response!r}")
-
-
-def read_keep_alive_response(client):
-    response = bytearray()
-    while b"\r\n\r\n" not in response:
-        part = client.recv(4096)
-        if not part:
-            raise RuntimeError("connection closed before response head")
-        response.extend(part)
-    head, body = response.split(b"\r\n\r\n", 1)
-    if not head.startswith(b"HTTP/1.1 200 "):
-        raise RuntimeError(f"unexpected response head: {bytes(head)!r}")
-    length = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length:"))
-    while len(body) < length:
-        part = client.recv(4096)
-        if not part:
-            raise RuntimeError("connection closed before response body")
-        body.extend(part)
 
 
 def held_connections(port, worker_count):
@@ -54,11 +25,11 @@ def held_connections(port, worker_count):
             client = socket.create_connection(("127.0.0.1", port), timeout=2)
             held.append(client)
             client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-            read_keep_alive_response(client)
+            read_response(client)
         request(port)
         for client in held:
             client.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-            read_keep_alive_response(client)
+            read_response(client)
     finally:
         for client in held:
             client.close()
@@ -117,7 +88,7 @@ def main():
             replacement = [pid for pid in children(server.pid) if pid not in initial]
             if replacement:
                 try:
-                    request(port)
+                    request(port, deadline)
                     break
                 except OSError:
                     pass
