@@ -8,7 +8,7 @@ import tempfile
 import grpc
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import read_stdout_line, stop
+from roxum_process import check_contract_markers, read_stdout_line, stop
 
 
 # Protobuf field 1, wire type 2, five UTF-8 bytes. gRPC supplies the envelope.
@@ -35,7 +35,11 @@ def verify(executable, unix):
                 with grpc.insecure_channel(target, options=(('grpc.enable_retries', 0),)) as channel:
                     grpc.channel_ready_future(channel).result(timeout=10)
 
+                    requests = 0
+
                     def call(method, payload=REQUEST):
+                        nonlocal requests
+                        requests += 1
                         return channel.unary_unary('/probe.Echo/' + method).with_call(payload, timeout=5)
 
                     def success(method, payload, expected):
@@ -74,6 +78,8 @@ def verify(executable, unix):
                         assert completed.code() == grpc.StatusCode.OK, completed.code()
                     success('Say', REQUEST, RESPONSE)
                 assert stop(process) == 0
+                errors.seek(0)
+                check_contract_markers(errors.read(), requests)
             except BaseException:
                 stop(process)
                 errors.seek(0)

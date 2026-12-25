@@ -1,7 +1,11 @@
 """Packed scalar payload boundaries without schema or message-depth changes."""
 
 def verify_packed(client, varint):
+    requests = 0
+
     def check(path, data, expected):
+        nonlocal requests
+        requests += 1
         client.request('POST', path, data)
         response = client.getresponse()
         actual = response.status, response.read()
@@ -36,3 +40,4 @@ def verify_packed(client, varint):
     # Empty segments consume input, but no entries or materialized bytes.
     for size in [4095, 4096, 4097]:
         check('/packed-varints', b'\0'*size, (200, b'') if size <= 4096 else (400, b'InputLimit'))
+    return requests

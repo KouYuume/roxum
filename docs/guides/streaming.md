@@ -156,19 +156,22 @@ On HTTP/2, set `Server.Timeouts.response_write_milliseconds` for the intended li
 
 Give events an `id` with `Sse.with_id`. A client that connects again sends the last `id` it received, and
 `Sse.last_event_id(context.request)` reads it: `Err(Missing)` on a first connection. The example's `/ticks` route
-does this with `send_ticks!`.
+does this with `send_ticks!`. Its counter wraps to zero after the largest U64.
 
 ```roc
+next_id : U64 -> U64
+next_id = |number| if number == U64.highest { 0 } else { number + 1 }
+
 ticks = |context| {
 	first = match Sse.last_event_id(context.request) {
 		Ok(last) =>
 			match U64.from_str(last) {
-				Ok(number) => number + 1
+				Ok(number) => next_id(number)
 				Err(_) => 0
 			}
 		Err(_) => 0
 	}
-	Ok(Sse.reply(|sse| send_ticks!(sse, first)))
+	Ok(Sse.reply(|sse| send_ticks!(sse, first, Instant.now!({}))))
 }
 ```
 

@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- Static files ignore malformed byte ranges surrounded by Unicode whitespace and return the full file.
+- `roxum-grpc` accepts HTTP `Content-Encoding` values such as `Identity` and `IDENTITY` as uncompressed.
 - HTTP/2 access logs and request counters report `too_large` when the server resets a stream because a whole request body exceeds the server limit. Previously these resets counted as `client_closed`.
 - Directory redirects preserve static segments and replace a captured trailing `%2F` or `%2f` with a single slash so the redirected URL reaches the index.
 - `roxum-grpc` preserves protocol error codes in server and duplex streams even when the diagnostic exceeds the application's `status_bytes` limit.
@@ -79,6 +81,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Fixed
 
+- `roxum-sse` example tick IDs wrap to zero after the largest U64, including on reconnect.
 - `protoc-gen-roc` checks binding imports per service so unrelated services can use the same name in different scopes.
 - `protoc-gen-roc` no longer reserves service binding names for schemas without services.
 - `protoc-gen-roc` accepts messages named `GrpcMetadata` and `GrpcUnary` when generating only bidirectional RPC bindings.

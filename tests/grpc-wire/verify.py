@@ -125,6 +125,8 @@ def verify(executable, unix):
                         headers, _, _ = exchange(frame,content_type=media)
                         assert dict(headers)[':status'] == '415', headers
                     check(frame,'3',omit_te=True)
+                    for coding in ('Identity', 'IDENTITY'):
+                        check(frame, extra=[('content-encoding', coding)])
                     for name in ('grpc-encoding','content-encoding'):
                         check(frame,'12',extra=[(name,'gzip')])
                         check(frame,extra=[(name,'identity')])

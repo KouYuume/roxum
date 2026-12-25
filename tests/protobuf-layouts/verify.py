@@ -1,13 +1,12 @@
 """Runtime layout feasibility, not Protobuf encoding or decoder conformance."""
 import http.client
-import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, check_keep_alive, read_port, stop
 from map_cases import verify_maps
 
 
@@ -31,12 +30,17 @@ def verify(executable):
         try:
             client = http.client.HTTPConnection('127.0.0.1', read_port(server), timeout=10)
 
+            client.connect()
+            original_socket = client.sock
+
             def call(path, data):
                 nonlocal count
                 count += 1
                 client.request('POST', path, data)
                 response = client.getresponse()
-                return response.status, response.read()
+                body = response.read()
+                check_keep_alive(client, original_socket, response)
+                return response.status, body
 
             verify_maps(call)
 
@@ -72,10 +76,8 @@ def verify(executable):
             client.close()
             client = None
             assert stop(server) == 0
-            if os.environ.get('ROXUM_CONTRACT_ALLOC') == '1':
-                log.seek(0)
-                diagnostics = log.read().decode(errors='replace')
-                assert diagnostics.count('roxum-contract-request-ok') == count, diagnostics
+            log.seek(0)
+            check_contract_markers(log.read().decode(errors='replace'), count)
         except BaseException:
             stop(server)
             log.seek(0)

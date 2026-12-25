@@ -22,7 +22,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import resident_kib, children, read_port, ready_workers, stop  # noqa: E402
+from roxum_process import await_contract_markers, resident_kib, children, read_port, ready_workers, stop  # noqa: E402
 
 BIG_BYTES = 32 * 1024 * 1024
 
@@ -85,12 +85,13 @@ def prepare(directory):
     return public
 
 
-def check_answers(port, public):
+def check_answers(port, public, log):
     for size in TRANSFER_SIZES:
         path = f"/files/boundary-{size}.bin"
         status, _, length, body = fetch(port, path)
         check(f"transfer boundary {size}", (status, length, body),
               (200, str(size), (public / f"boundary-{size}.bin").read_bytes()))
+    await_contract_markers(log, len(TRANSFER_SIZES))
     check("a file", fetch(port, "/files/a.txt"), (200, "text/plain; charset=utf-8", "5", b"hello"))
     check("HEAD", fetch(port, "/files/a.txt", "HEAD"), (200, "text/plain; charset=utf-8", "5", b""))
     check("a nested file", fetch(port, "/files/sub/b.css")[::3], (200, b"body{}"))
@@ -181,7 +182,8 @@ def check_http_features(port, request=request):
         check(f"{prefix}: an open range", request(port, f"{prefix}/a.txt", {"Range": "bytes=3-"})[::2], (206, b"lo"))
         status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "BYTES=9-"})
         check(f"{prefix}: an unsatisfiable range", (status, headers.get("content-range")), (416, "bytes */5"))
-        for invalid in ("bytes=5-x", "bytes=5-4", "bytes=0-+1", "bytes=5-0x10"):
+        for invalid in ("bytes=5-x", "bytes=5-4", "bytes=0-+1", "bytes=5-0x10",
+                        b"\xc2\xa0bytes=0-1", b"bytes=0-1\xc2\xa0", b"bytes=5-\xc2\xa0"):
             status, headers, body = request(port, f"{prefix}/a.txt", {"Range": invalid})
             check(f"{prefix}: ignore {invalid}", (status, headers.get("content-range"), body), (200, None, b"hello"))
         status, headers, _ = request(port, f"{prefix}/a.txt", {"Range": "bytes=5-18446744073709551616"})
@@ -418,9 +420,9 @@ def check_historical_validators(port, public):
               request(port, "/files/historical.txt", {"If-None-Match": tag})[::2], (304, b""))
 
 
-def run_checks(server, port, public):
+def run_checks(server, port, public, output):
     workers = children(server.pid)
-    check_answers(port, public)
+    check_answers(port, public, output)
     print("files, HEAD, links, and paths out of the root: PASS")
     check_same_second_update(port, public)
     check_http_features(port)
@@ -463,7 +465,7 @@ def main(executable):
             try:
                 port = read_port(server)
                 ready_workers(server)
-                run_checks(server, port, public)
+                run_checks(server, port, public, output)
             except Exception:
                 output.seek(0)
                 sys.stderr.write(output.read().decode(errors="replace")[-4000:])
@@ -484,7 +486,7 @@ def main(executable):
                         if single_writer:
                             verify_quota(port, worker, open_files)
                         else:
-                            verify_http2(port, public, check_http_features, TRANSFER_SIZES)
+                            verify_http2(port, public, check_http_features, TRANSFER_SIZES, log)
                     finally:
                         status = stop(server)
                     check("HTTP/2 server exit status", status, 0)

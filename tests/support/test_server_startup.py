@@ -1,6 +1,8 @@
 """Verify ownership when a fixture fails before its Server constructor returns."""
+from contextlib import closing
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import io
 import subprocess
 import sys
 import tempfile
@@ -82,6 +84,33 @@ class GracefulShutdown(StartupFailure, unittest.TestCase):
             self.assertTrue(self.verify.refuses_connections(1))
             with self.assertRaises(TimeoutError):
                 self.verify.refuses_connections(1)
+
+    def test_drain_response(self):
+        body = b"1\r\nx\r\n0\r\n\r\n"
+        for status, chunks, valid in (
+            (200, body, True), (500, body, False),
+            (200, body[:-2], False), (200, body[:-1], False),
+            (200, b"1\nx\r\n0\r\n\r\n", False),
+            (200, b"1\r\nxXX0\r\n\r\n", False),
+            (200, b"1\r\nx\r\n0\n\r\n", False),
+        ):
+            with self.subTest(status=status, chunks=chunks):
+                sock = Mock()
+                sock.makefile.return_value = io.BytesIO(
+                    b"HTTP/1.1 %d OK\r\nTransfer-Encoding: chunked\r\n\r\n" % status + chunks)
+                with closing(self.verify.DrainConnection("unused")) as connection:
+                    connection.sock = sock
+                    if valid:
+                        self.assertEqual(connection.stream("/stream").read(), b"x")
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            connection.stream("/stream").read()
+
+    def test_download_content_and_length(self):
+        self.verify.check_download(b"x", 1)
+        for data in (b"", b"y", b"xx"):
+            with self.assertRaises(RuntimeError):
+                self.verify.check_download(data, 1)
 
     def arguments(self, directory):
         return "unused", directory, 12345, 20000

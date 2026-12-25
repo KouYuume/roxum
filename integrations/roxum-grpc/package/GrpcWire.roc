@@ -1,3 +1,4 @@
+import ProtocolFailure
 import pf.HeaderName
 import pf.HeaderValue
 import pf.Method
@@ -8,6 +9,8 @@ import pf.Version
 import GrpcFrame
 import GrpcMetadata
 import GrpcStatus
+
+failure_reply = ProtocolFailure.text_fallback(GrpcWire.failure)
 
 ## Protocol fields and finite replies; typed integrations own dispatch, schema
 ## decoding and deadlines. Validate request metadata before decoding the body.
@@ -36,7 +39,7 @@ GrpcWire := [].{
 			return Err(UnsupportedEncoding)
 		}
 		content_encoding = single(headers, "content-encoding")?
-		if content_encoding != "" and content_encoding != "identity" {
+		if content_encoding != "" and !content_encoding.caseless_ascii_equals("identity") {
 			return Err(UnsupportedEncoding)
 		}
 		Ok(metadata)
@@ -111,8 +114,6 @@ single = |headers, wanted| {
 	}
 	Ok($value)
 }
-
-failure_reply = |code, message| GrpcWire.failure(code, message, [], { status_bytes: 128, metadata: GrpcMetadata.defaults }) ?? Reply.text("gRPC response failure").with_status(500)
 
 # The finite HTTP/2 host allows 64 fields per block. Reserve two for protocol
 # fields (content type/length, or status/message), even with custom larger limits.

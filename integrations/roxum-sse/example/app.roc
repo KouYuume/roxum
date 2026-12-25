@@ -38,6 +38,13 @@ routes = Router.new
 	.route("/ticks", MethodRouter.get(Handler.pure(ticks)))
 	.route("/quiet", MethodRouter.get(Handler.pure(quiet)))
 
+next_id : U64 -> U64
+next_id = |number| if number == U64.highest {
+	0
+} else {
+	number + 1
+}
+
 ## An event every 100 ms without end, numbered by its `id`. A client that
 ## connects again goes on after the `Last-Event-ID` it sends. `Sleep.until!`
 ## keeps the interval from drifting by the time sending takes.
@@ -46,7 +53,7 @@ ticks = |context| {
 	first = match Sse.last_event_id(context.request) {
 		Ok(last) =>
 			match U64.from_str(last) {
-				Ok(number) => number + 1
+				Ok(number) => next_id(number)
 				Err(_) => 0
 			}
 		Err(_) => 0
@@ -69,7 +76,7 @@ send_ticks! = |sse, number, at| {
 	Sse.send!(sse, tick_with_id)?
 	next = at.add_milliseconds(100)
 	Sleep.until!(next)
-	send_ticks!(sse, number + 1, next)
+	send_ticks!(sse, next_id(number), next)
 }
 
 ## One event, then a quiet minute: the keep-alive comments go out meanwhile.

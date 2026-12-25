@@ -1,12 +1,13 @@
+import ProtocolFailure
 import pf.HeaderName
 import pf.RequestHeader
 import pf.RequestExecution
 import pf.Middleware
-import pf.Reply
 import pf.Respond
 import GrpcWire
-import GrpcMetadata
 import GrpcStatus
+
+rejection = ProtocolFailure.empty_fallback(GrpcWire.failure)
 
 ## A timeout is measured from initial header completion by the host, never from
 ## handler entry. Large valid durations saturate at U64 nanoseconds.
@@ -97,8 +98,6 @@ layer_with_duration = |metadata_limits, default_timeout| [
 		},
 	),
 ]
-
-rejection = |code, text| GrpcWire.failure(code, text, [], { status_bytes: 128, metadata: GrpcMetadata.defaults }) ?? Reply.status(500)
 
 expect GrpcTimeout.parse("0n".to_utf8()) == Ok(0)
 expect GrpcTimeout.parse("99999999H".to_utf8()) == Ok(18446744073709551615)

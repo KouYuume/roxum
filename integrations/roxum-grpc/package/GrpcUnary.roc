@@ -1,4 +1,4 @@
-import pf.Reply
+import ProtocolFailure
 import pf.Handler
 import pf.RequestBody
 import GrpcDecode
@@ -6,6 +6,8 @@ import GrpcFrame
 import GrpcMetadata
 import GrpcStatus
 import GrpcWire
+
+error_reply = ProtocolFailure.text_fallback(GrpcWire.failure)
 
 ## Finite typed calls. Deadlines and pre-body admission are not applied here.
 GrpcUnary := [].{
@@ -38,5 +40,3 @@ GrpcUnary := [].{
 		},
 	)
 }
-
-error_reply = |code, message| GrpcWire.failure(code, message, [], { status_bytes: 128, metadata: GrpcMetadata.defaults }) ?? Reply.text("gRPC response failure").with_status(500)

@@ -9,7 +9,7 @@ import tempfile
 from packed_cases import verify_packed
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, read_port, stop
 
 
 def varint(value):
@@ -171,10 +171,12 @@ def main():
                     expected = reference(data, discard)
                     assert actual == expected, (data.hex(), discard, actual, expected)
                     count += 1
-            verify_packed(client, varint)
+            packed = verify_packed(client, varint)
             client.close()
             client = None
             assert stop(server) == 0
+            log.seek(0)
+            check_contract_markers(log.read().decode(errors='replace'), count + packed)
             print(f'PASS: {count} independent wire comparisons')
         except BaseException:
             log.seek(0)

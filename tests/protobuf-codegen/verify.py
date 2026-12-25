@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT / 'zig-out/protobuf-codegen'), str(ROOT / 'tests/suppor
 import scalar_pb2 as reference
 import catalog_pb2 as catalog
 import composition_pb2 as composition
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, read_port, stop
 from scalar_cases import varint, verify_scalars
 from optional_cases import verify_optional
 from identity_cases import verify_identities
@@ -163,6 +163,8 @@ def verify(executable):
             client.close()
             client = None
             assert stop(server) == 0
+            log.seek(0)
+            check_contract_markers(log.read().decode(errors='replace'), count)
         except BaseException:
             stop(server)
             log.seek(0)

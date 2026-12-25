@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import check_contract_markers, check_keep_alive, expect_contract_marker, resident_kib
+from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_contract_marker, resident_kib
 
 
 MARKER = b"roxum-contract-request-ok\n"
@@ -31,6 +31,26 @@ class CompletionTests(unittest.TestCase):
             else:
                 with self.assertRaises(RuntimeError):
                     check_contract_markers(output, 2)
+
+    @patch.dict(os.environ, ROXUM_CONTRACT_ALLOC="1")
+    @patch("roxum_process.time.sleep")
+    @patch("roxum_process.read_live_log")
+    def test_live_markers(self, read_log, sleep):
+        read_log.side_effect = ["", MARKER.decode()]
+        await_contract_markers(None, 1)
+        sleep.assert_called_once()
+        read_log.side_effect = [MARKER.decode() * 2]
+        with self.assertRaises(RuntimeError):
+            await_contract_markers(None, 1)
+        read_log.side_effect = [""]
+        with patch("roxum_process.time.monotonic", side_effect=[0, 5]), self.assertRaises(RuntimeError):
+            await_contract_markers(None, 1)
+
+    @patch.dict(os.environ, ROXUM_CONTRACT_ALLOC="0")
+    def test_arena_has_no_markers(self):
+        check_contract_markers("", 1)
+        with self.assertRaises(RuntimeError):
+            check_contract_markers(MARKER.decode(), 1)
 
 
 class ResidentMemoryTests(unittest.TestCase):
