@@ -152,10 +152,15 @@ def verify(executable, http2):
                     port = read_port(process)
                     (verify_http2 if http2 else verify_http1)(port, broker)
                 finally:
-                    status = stop(process)
-                log.seek(0)
-                output = log.read()
-                assert status == 0, (status, output)
+                    try:
+                        status = stop(process)
+                    finally:
+                        log.seek(0)
+                        output = log.read()
+                        for line in output.splitlines(keepends=True):
+                            if line.rstrip("\r\n") != "roxum-contract-request-ok":
+                                sys.stderr.write(line)
+                assert status == 0, status
                 # Three publishes with a subscriber and two after disconnect.
                 check_contract_markers(output, 5)
         finally:

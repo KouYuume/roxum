@@ -2,6 +2,7 @@
 from collections import deque
 from contextlib import ExitStack
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -10,7 +11,7 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
 
-from roxum_process import children, ready_workers, stop
+from roxum_process import children, read_live_log, ready_workers, stop
 import input_lifecycle
 from transport import listener, scheme
 import streaming_pb2 as messages
@@ -312,10 +313,11 @@ def verify(executable, unix, mode, backend):
             if unix and mode != 'proxy':
                 assert 'the drain timeout passed; 1 connections were cut' in diagnostic, diagnostic
         except BaseException:
-            print('pressure failure', mode, 'Unix' if unix else 'TCP', backend)
+            # The check runner displays only the last 40 lines of a failed job.
+            print(read_live_log(errors), file=sys.stderr)
+            print('pressure failure', mode, 'Unix' if unix else 'TCP', backend, file=sys.stderr)
             if process is not None:
-                print('supervisor exit', process.poll(), 'initial workers', workers, 'current workers', children(process.pid))
-            errors.seek(0)
-            print(errors.read())
+                print('supervisor exit', process.poll(), 'initial workers', workers,
+                      'current workers', children(process.pid), file=sys.stderr)
             raise
     print('PASS pressure/cancellation ' + mode + ' ' + ('Unix' if unix else 'TCP'), flush=True)
