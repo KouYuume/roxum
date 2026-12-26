@@ -681,17 +681,12 @@ test "a deadline-only wait ends early when woken, from any thread" {
     defer ready.deinit(std.heap.smp_allocator);
     try setup.waits.collectExpired(try net.monotonicNanoseconds(), &ready, std.heap.smp_allocator);
     try testing.expectEqual(@as(usize, 0), ready.items.len);
-    const Other = struct {
-        fn wake(waits: *Waits, woken: *fiber.Fiber, serial: u64) void {
-            waits.wake(woken, serial);
-        }
-    };
     // A wake for an earlier wait does nothing; the current one ends it.
-    const stale = try std.Thread.spawn(.{}, Other.wake, .{ &setup.waits, target, target.wait_serial - 1 });
+    const stale = try std.Thread.spawn(.{}, Waits.wake, .{ &setup.waits, target, target.wait_serial - 1 });
     stale.join();
     try setup.waits.collectExpired(try net.monotonicNanoseconds(), &ready, std.heap.smp_allocator);
     try testing.expectEqual(@as(usize, 0), ready.items.len);
-    const current = try std.Thread.spawn(.{}, Other.wake, .{ &setup.waits, target, target.wait_serial });
+    const current = try std.Thread.spawn(.{}, Waits.wake, .{ &setup.waits, target, target.wait_serial });
     current.join();
     try testing.expectEqual(@as(?u32, 0), setup.waits.millisecondsUntilEarliest(try net.monotonicNanoseconds()));
     try setup.waits.collectExpired(try net.monotonicNanoseconds(), &ready, std.heap.smp_allocator);

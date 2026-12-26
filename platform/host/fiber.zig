@@ -592,15 +592,12 @@ test "a fiber resumed on another thread keeps its locals and returns to that thr
             after = current();
             marker = currentLocals().?.debug.capture.count;
         }
-        fn resumeElsewhere(target: *Fiber) void {
-            resumeFiber(target);
-        }
     };
     const target = try Fiber.create();
     defer target.destroy();
     target.prepare(Probe.start, null);
     resumeFiber(target);
-    const thread = try std.Thread.spawn(.{}, Probe.resumeElsewhere, .{target});
+    const thread = try std.Thread.spawn(.{}, resumeFiber, .{target});
     thread.join();
     try std.testing.expect(target.finished);
     try std.testing.expectEqual(@as(?*Fiber, target), Probe.before);
