@@ -283,6 +283,9 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_items_without_visible_change_text(self):
         for item in ("- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
+                     "- `\u200b`", "- `` ``", "- [`\u200b`](/guide)", "- ` \n  \u200b`",
+                     "- \u034f", "- \u180b", "- `\u180c`", "- &#x180F;", "- \U000e007f",
+                     "- \ufe0f", "- &#65039;", "- &#xE0100;", "- `\ufe0f`",
                      "- \u200b", "- &#8203;", "- &#x200B;", "- &ZeroWidthSpace;", "- **[&#8203;](/guide)**",
                      "- &shy;&zwj;&NoBreak;", "- \u2066&lrm;\u2069", "-     \u200b",
                      "- \\\n  <br>", "- <br>\\\n  &#8203;", "- [\\\n  <br>](/guide)",
@@ -324,6 +327,9 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_visible_item_text_counts_in_both_sections(self):
         for item in ("- **[](/guide)**\n  <div>Inside.</div>", "- **[](/guide)**\n<span>Inside.</span>",
+                     "- `&#8203;`", "- ``<br>``", "- `\u200bFix`", "- `\u200b``", "- `` `",
+                     "- Fix\u034f", "- \u180bFix", "- `&#x180F;`",
+                     "- Fix\ufe0f", "- \u2705&#65039;", "- ` ` Fix",
                      "- \u200bFix", "- &#8203;Fix", "- &ZeroWidthSpace;Fix", "- [Fix\u200b](/guide)",
                      "- \u2066Fix\u2069", "- <b\u200br>", "-     &#8203;",
                      "- \\\n  Fix", "- Fix\\\n  <br>", "- \\", "- \\\\\n  <br>", "- &#92;\n  <br>",

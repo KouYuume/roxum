@@ -83,11 +83,16 @@ def main(executable):
         try:
             requests = check_limits(read_port(server))
         finally:
-            status = stop(server)
-        log.seek(0)
-        output = log.read()
+            try:
+                status = stop(server)
+            finally:
+                log.seek(0)
+                output = log.read()
+                for line in output.splitlines(keepends=True):
+                    if line.rstrip("\r\n") != "roxum-contract-request-ok":
+                        sys.stderr.write(line)
         if status != 0:
-            raise RuntimeError(f"rate limit server exited with status {status}: {output}")
+            raise RuntimeError(f"rate limit server exited with status {status}")
         check_contract_markers(output, requests)
 
 

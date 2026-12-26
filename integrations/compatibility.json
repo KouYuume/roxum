@@ -223,7 +223,7 @@
         "integrations/roxum-rate-limit/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "ee1657f00dc678a890b1a404b11a73fb233a435f1a3cfa5348b8d3d828a9e96a",
+      "compatibility_sha256": "06f76f8aac3e7842726cc2e48eacd350690e20d6e69bacc8bf32960e46775e3f",
       "max_unpacked_bytes": 65536
     },
     {
