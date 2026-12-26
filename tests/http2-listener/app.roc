@@ -602,7 +602,10 @@ duplex = Handler.duplex({
 				$state = { ..$state, ended: Bool.True }
 			}
 			Idle => {}
-			Failed(Handler.StreamEnd.TooLarge) => return Ok(Handler.DuplexNext.Finish([ResponseHeader.{ name: HeaderName.("x-result"), value: "too-large" }]))
+			Failed(Handler.StreamEnd.TooLarge) => return Ok(Handler.DuplexNext.Finish([
+				ResponseHeader.{ name: HeaderName.("x-result"), value: "too-large" },
+				ResponseHeader.{ name: HeaderName.("x-received"), value: HeaderValue.from_str($state.received.to_str()).map_err(|_| StreamClosed)? },
+			]))
 			Failed(_) => crash "unexpected duplex input failure"
 		}
 		if event.writable and $state.remaining > 0 {

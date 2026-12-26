@@ -148,6 +148,8 @@ def verify_duplex(executable, unix):
                             receive(lambda: sid in ended)
                             if len(payload) > 4:
                                 assert trailers[sid]['x-result'] == 'too-large'
+                                # A prefix may reach the handler before the limit trips.
+                                assert 0 <= int(trailers[sid]['x-received']) <= 4, trailers[sid]
                             else:
                                 assert trailers[sid]['x-received'] == str(len(payload))
                         wait_for_permit()
