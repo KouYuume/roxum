@@ -13,7 +13,6 @@ from contextlib import ExitStack, closing
 import http.client
 import os
 import pathlib
-import re
 import socket
 import subprocess
 import sys
@@ -22,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port  # noqa: E402
+from roxum_process import DrainConnection, check_stream as check, drain_streams, read_port  # noqa: E402
 
 import signal  # noqa: E402
 
@@ -35,6 +34,7 @@ class DelayServer:
     """Answers a line `N` with `done` after N milliseconds."""
 
     def __init__(self):
+        self.long_wait = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self.accept_loop, daemon=True).start()
@@ -57,6 +57,8 @@ class DelayServer:
                 pending += data
                 while b"\n" in pending:
                     line, pending = pending.split(b"\n", 1)
+                    if line == b"60000":
+                        self.long_wait.set()
                     time.sleep(int(line) / 1000)
                     client.sendall(b"done\n")
         except OSError:
@@ -141,11 +143,6 @@ class Call:
     def join(self):
         self.thread.join(timeout=30)
         return self.result
-
-
-def check(label, actual, expected):
-    if actual != expected:
-        raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
 def refuses_connections(port):
@@ -257,39 +254,6 @@ def second_signal(executable, directory, delay):
         server.close()
 
 
-class DrainResponse(http.client.HTTPResponse):
-    def _get_chunk_left(self):
-        # CPython normally discards two bytes without checking their value.
-        if self.chunk_left == 0:
-            check("chunk data terminator", self.fp.read(2), b"\r\n")
-            self.chunk_left = None
-        return super()._get_chunk_left()
-
-    def _read_next_chunk_size(self):
-        # The fixture sends plain hexadecimal sizes without extensions.
-        line = self.fp.readline(64)
-        if not re.fullmatch(rb"[0-9a-fA-F]+\r\n", line):
-            raise RuntimeError(f"invalid chunk size line: {line!r}")
-        return int(line, 16)
-
-    def _read_and_discard_trailer(self):
-        # CPython tolerates EOF after the zero chunk. These streams have no
-        # trailers, so the complete empty trailer section is mandatory.
-        check("chunked terminator", self.fp.readline(3), b"\r\n")
-
-
-class DrainConnection(http.client.HTTPConnection):
-    response_class = DrainResponse
-
-    def stream(self, path):
-        self.request("GET", path)
-        response = self.getresponse()
-        check(f"{path}: status", response.status, 200)
-        check(f"{path}: transfer encoding", response.headers.get_all("Transfer-Encoding"), ["chunked"])
-        check(f"{path}: content length", response.getheader("Content-Length"), None)
-        return response
-
-
 def check_download(data, expected):
     if data != b"x" * expected:
         raise RuntimeError(f"expected {expected} x bytes, received {len(data)} bytes starting with {data[:16]!r}")
@@ -342,13 +306,10 @@ def events_end(executable, directory, delay):
                 events.append((path, response))
             download = clients.enter_context(closing(DrainConnection("127.0.0.1", server.port, timeout=30)))
             downloaded = begin_download(download)
-            started = time.monotonic()
-            server.signal("supervisor")
-            for path, response in events:
-                rest = response.read()
-                elapsed = time.monotonic() - started
-                if elapsed > 1:
-                    raise RuntimeError(f"{path}: ended {elapsed:.2f} s after the signal")
+            if not delay.long_wait.wait(timeout=2):
+                raise RuntimeError("no outbound wait before drain")
+            remaining = drain_streams(events, lambda: server.signal("supervisor"), server.close)
+            for path, rest in remaining.items():
                 if b"never" in rest:
                     raise RuntimeError(f"{path}: the code after the wait ran: {rest!r}")
             finish_download(downloaded)

@@ -1,8 +1,7 @@
 import pf.RequestExecution
 import pf.Respond
-import pf.Reply
+import ProtocolFailure
 import GrpcWire
-import GrpcMetadata
 import GrpcStatus
 
 GrpcDecode := [].{
@@ -24,4 +23,6 @@ map_result = |decoded| {
 	result.map_err(|_| (GrpcStatus.Code.InvalidArgument, "invalid Protobuf message"))
 }
 
-exhausted_response = Respond.to_response(GrpcWire.failure(GrpcStatus.Code.ResourceExhausted, "message allocation limit", [], { status_bytes: 128, metadata: GrpcMetadata.defaults }) ?? Reply.status(500))
+error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)
+
+exhausted_response = Respond.to_response(error_reply(GrpcStatus.Code.ResourceExhausted, "message allocation limit"))

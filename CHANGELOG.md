@@ -6,6 +6,9 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `roxum-http-client` preserves non-breaking spaces in response field values. Only surrounding spaces and horizontal tabs are removed.
+- `RateCounter` keeps elapsed time consistent with the active window when concurrent updates arrive out of timestamp order.
+
 - Static files ignore malformed byte ranges surrounded by Unicode whitespace and return the full file.
 - `roxum-grpc` accepts HTTP `Content-Encoding` values such as `Identity` and `IDENTITY` as uncompressed.
 - HTTP/2 access logs and request counters report `too_large` when the server resets a stream because a whole request body exceeds the server limit. Previously these resets counted as `client_closed`.
@@ -80,6 +83,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
 
 ### Fixed
+
+- `RateCounter` starts with zeroed slot stamps in safe builds.
 
 - `roxum-sse` example tick IDs wrap to zero after the largest U64, including on reconnect.
 - `protoc-gen-roc` checks binding imports per service so unrelated services can use the same name in different scopes.

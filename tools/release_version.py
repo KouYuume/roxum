@@ -60,7 +60,8 @@ PAIRED_TAG = (
     r"(?:p|div|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
     r"bdi|bdo|ruby|rt|rp|rb|rtc|label|data|font|big|strike|tt|acronym|nobr)"
 )
-INVISIBLE = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>|\s|<!--(?:(?!-->).)*-->)"
+EMPTY_TAG = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>)"
+INVISIBLE = rf"(?:{EMPTY_TAG}|\s|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
@@ -68,7 +69,8 @@ REFERENCE_LINK = re.compile(rf"\]{LABEL}")
 ANGLE = re.compile(ANGLE_DESTINATION)
 LINK_END = re.compile(rf"{LINK_SUFFIX}\)")
 TITLE_END = re.compile(rf"{LINK_TITLE}[ \t]*(?:\n|\Z)")
-COMMENT = re.compile(r"^ {0,3}<!--")
+# A comment inside an otherwise empty HTML wrapper can span list markers.
+COMMENT = re.compile(rf" {{0,3}}(?:{EMPTY_TAG}\s*)*<!--", re.IGNORECASE)
 
 
 class Invalid(Exception):
@@ -304,18 +306,19 @@ def changelog_lines(lines):
                 key, reference_end = result
                 yield ChangelogLine(line, structural, reference=key)
                 continue
-        if comment or COMMENT.match(content):
+        opening = None if comment else COMMENT.match(content)
+        if comment or opening:
             paragraph = False
-            # A closing line can contain more comments and then visible item text.
-            if not comment:
-                content = content.partition("<!--")[2]
+            # Skip complete tags, including comment delimiters inside quoted attributes.
             while True:
+                if opening:
+                    content = content[opening.end():]
                 _, end, content = content.partition("-->")
                 comment = not end
                 content = content.lstrip()
-                if not content.startswith("<!--"):
+                opening = COMMENT.match(content)
+                if not opening:
                     break
-                content = content[4:]
             if not starts_item:
                 structural = ""
         elif marker and (marker[1][0] == "~" or "`" not in marker[2]):

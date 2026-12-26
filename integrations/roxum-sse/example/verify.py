@@ -8,14 +8,13 @@ import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import DrainConnection, drain_streams, read_port, ready_workers  # noqa: E402
 
 
 def open_stream(port, path, headers=None):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    connection.request("GET", path, headers=headers or {})
-    response = connection.getresponse()
-    if response.status != 200 or response.getheader("content-type") != "text/event-stream":
+    connection = DrainConnection("127.0.0.1", port, timeout=5)
+    response = connection.stream(path, headers)
+    if response.getheader("content-type") != "text/event-stream":
         raise RuntimeError(f"{path}: unexpected response {response.status}")
     return connection, response
 
@@ -83,6 +82,12 @@ def main():
         text=True,
         start_new_session=True,
     )
+
+    def stop_server():
+        if server.poll() is None:
+            os.killpg(server.pid, signal.SIGKILL)
+            server.wait(timeout=6)
+
     try:
         port = read_port(server)
         ready_workers(server)
@@ -118,24 +123,18 @@ def main():
         print("ticks, retry, and Last-Event-ID: PASS")
         check_keep_alive(port)
         print("keep-alive: PASS")
-        # A stream without end ends cleanly when the server stops: a body
-        # cut without its end raises IncompleteRead.
         connection, response = open_stream(port, "/ticks")
-        read_event(response)
-        read_event(response)
-        started = time.monotonic()
-        os.killpg(server.pid, signal.SIGTERM)
-        response.read()
-        if time.monotonic() - started > 1:
-            raise RuntimeError("the stream did not end when the server stopped")
-        connection.close()
+        try:
+            check("drain: retry", read_event(response), [b"retry: 3000"])
+            check("drain: first tick", read_event(response), [b"id: 0", b"data: tick 0"])
+            drain_streams([("/ticks", response)], lambda: os.killpg(server.pid, signal.SIGTERM), stop_server)
+        finally:
+            connection.close()
         print("a stream ends on a drain: PASS")
         if server.wait(timeout=6) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
     finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=6)
+        stop_server()
 
 
 if __name__ == "__main__":

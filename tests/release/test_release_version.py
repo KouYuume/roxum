@@ -245,6 +245,10 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_empty_markup_and_whitespace_references(self):
         for item in ("- &#32;", "- &#x20;", "- &nbsp;", "- **&nbsp;**", "- <span></span>", "- ##",
+                     "- <div><!-- draft\n  - placeholder\n  --></div>", "- <p><!--\n  ### hidden\n  --></p>",
+                     '- <div title="<!-- fake -->"><!--\n  - draft\n  --></div>',
+                     "- <div><!-- A --></div><div><!--\n  - draft\n  --></div>",
+                     "- <div ><!--\n  - draft\n  --></div>",
                      "- <p></p>", "- <div><!-- draft --></div>", "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
                      '- <data value="1">&nbsp;</data>',
                      '- <a href="/guide"></a>', "- <b><!-- TODO --></b>", "- <i></i>", "- <em></em>", "- <strong>&nbsp;</strong>",

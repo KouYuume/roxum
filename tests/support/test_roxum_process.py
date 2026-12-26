@@ -36,6 +36,14 @@ class CompletionTests(unittest.TestCase):
     @patch("roxum_process.time.sleep")
     @patch("roxum_process.read_live_log")
     def test_live_markers(self, read_log, sleep):
+        for observed in (4.999, 5.0, 5.001):
+            read_log.side_effect = [MARKER.decode()]
+            with self.subTest(observed=observed), patch("roxum_process.time.monotonic", side_effect=[0, observed]):
+                if observed < 5:
+                    await_contract_markers(None, 1)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "deadline"):
+                        await_contract_markers(None, 1)
         read_log.side_effect = ["", MARKER.decode()]
         await_contract_markers(None, 1)
         sleep.assert_called_once()

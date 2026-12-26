@@ -69,6 +69,7 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   `HttpClientClosed`
 - With `decompress` (on by default), `Accept-Encoding` defaults to `identity` for requests with `Range` and
   `gzip, zstd` otherwise. Regular or secret headers can override it. The client checks again after each redirect.
+- Response field values lose only surrounding ASCII spaces and horizontal tabs. Other UTF-8 whitespace is preserved.
 - The client preserves the body and headers of 206 responses so byte offsets still match the selected representation.
   For other responses, the client decodes gzip and Zstandard in reverse order
   across all `Content-Encoding` lines. Each step must fit `maximum_body_bytes`. Decoding removes `Content-Encoding` and `Content-Length`. If any coding is unsupported,

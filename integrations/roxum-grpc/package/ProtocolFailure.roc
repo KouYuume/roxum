@@ -2,6 +2,8 @@ import pf.Reply
 import GrpcMetadata
 
 ProtocolFailure := [].{
+	limits = { status_bytes: 128.U64, metadata: GrpcMetadata.defaults }
+
 	text_fallback = |failure| |code, message|
 		diagnostic(failure, code, message) ?? Reply.text("gRPC response failure").with_status(500)
 
@@ -10,4 +12,4 @@ ProtocolFailure := [].{
 }
 
 diagnostic = |failure, code, message|
-	failure(code, message, [], { status_bytes: 128, metadata: GrpcMetadata.defaults })
+	failure(code, message, [], ProtocolFailure.limits)
