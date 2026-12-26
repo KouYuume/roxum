@@ -40,6 +40,13 @@ class Sections(unittest.TestCase):
             with self.subTest(spaces=spaces), self.assertRaisesRegex(Invalid, "has no entries"):
                 release_version.release_version(manifest(), text)
 
+    def test_four_spaces_keep_a_heading_in_the_current_release_as_code(self):
+        example = "    ## 0.1.0"
+        text = RELEASED.replace("- A change.", "").replace("## 0.1.0", example)
+        self.assertEqual([title for title, _ in release_version.sections(text)], ["Unreleased", "0.2.0"])
+        self.assertIn(example, release_version.notes("0.2.0", text).splitlines())
+        self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+
     def test_accepts_unreleased_then_releases_newest_first(self):
         titles = [title for title, _ in release_version.sections(RELEASED)]
         self.assertEqual(titles, ["Unreleased", "0.2.0", "0.1.0"])
