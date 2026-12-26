@@ -1073,3 +1073,27 @@ reuse, empty changelog entries and stale generated test modules.
 
 The full runs above predate these fixes. Record full results for the same
 candidate tree across all three targets before closing the review.
+
+## Follow-up on December 26, 2026
+
+The source compatibility check now calls `is_ok` and `is_err` on the
+unannotated route returned by `Router.dispatch_with_route!`. The guide
+application compiles and passes initialization with the explicit `Try` result.
+The [versioning procedure](../design/versioning.md) records the limits of
+RC2's whole-platform API comparison.
+
+The greeting example reserves room for the added text and Protobuf length.
+Boundary calls passed on arm64mac with dev and speed in both allocator modes.
+The Watch deadline check now requires the server's trailers with a shorter,
+absent or longer client timeout. The rate limit and shutdown checks count
+completed requests in both allocator modes. Tests cover saturation of a rate
+counter and release entries consisting only of invisible text or line breaks.
+
+Host response dispatch classifies the body and innermost compression options
+in one walk. The existing `Reply` inspection methods remain available to
+callers. HTTP/1 trailer values use the same validation before and after
+leading whitespace. The file effect imports its implementation directly.
+Removing the unused host re-export preserved the host test inventory.
+The focused compression, chunked decoding and host tests passed on arm64mac.
+
+These focused results do not replace full checks of the same candidate tree.

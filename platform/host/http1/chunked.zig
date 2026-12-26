@@ -61,7 +61,6 @@ const State = enum {
     chunk_data_lf,
     trailer_line_start,
     trailer_name,
-    trailer_value_leading_ows,
     trailer_value,
     trailer_line_lf,
     trailer_end_lf,
@@ -208,7 +207,6 @@ pub const Decoder = struct {
             },
             State.trailer_line_start => return self.consumeTrailerLineStart(byte),
             State.trailer_name => return self.consumeTrailerName(byte),
-            State.trailer_value_leading_ows => return self.consumeTrailerValueLeadingOws(byte),
             State.trailer_value => return self.consumeTrailerValue(byte),
             State.trailer_line_lf => {
                 if (byte != '\n') return DecodeError.invalid_line_ending;
@@ -395,26 +393,13 @@ pub const Decoder = struct {
     fn consumeTrailerName(self: *Decoder, byte: u8) ?DecodeError {
         if (byte == ':') {
             if (self.trailer_name.isForbidden()) return DecodeError.forbidden_trailer;
-            self.state = State.trailer_value_leading_ows;
+            self.state = State.trailer_value;
             return null;
         }
         if (byte == '\n') return DecodeError.invalid_line_ending;
         if (!syntax.isToken(byte)) return DecodeError.invalid_trailer_name;
 
         self.trailer_name.consume(byte);
-        return null;
-    }
-
-    fn consumeTrailerValueLeadingOws(self: *Decoder, byte: u8) ?DecodeError {
-        if (byte == '\n') return DecodeError.invalid_line_ending;
-        if (byte == '\r') {
-            self.state = State.trailer_line_lf;
-            return null;
-        }
-        if (!syntax.isFieldValue(byte)) return DecodeError.invalid_trailer_value;
-        if (syntax.isOptionalWhitespace(byte)) return null;
-
-        self.state = State.trailer_value;
         return null;
     }
 
