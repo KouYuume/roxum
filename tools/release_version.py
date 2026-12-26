@@ -57,7 +57,7 @@ ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]+
 ATTRIBUTE_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+)"""
 ATTRIBUTE = rf"\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*{ATTRIBUTE_VALUE})?"
 PAIRED_TAG = (
-    r"(?:p|div|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
+    r"(?:p|div|blockquote|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
     r"bdi|bdo|ruby|rt|rp|rb|rtc|label|data|font|big|strike|tt|acronym|nobr)"
 )
 EMPTY_TAG = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>)"

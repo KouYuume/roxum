@@ -12,7 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
 
 JSON = {"content-type": "application/json"}
 FORM = {"content-type": "application/x-www-form-urlencoded"}
@@ -242,7 +242,6 @@ def first_status_withheld(port, path, headers, length=3):
 
 
 def main():
-    contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = read_port(server)
@@ -299,8 +298,7 @@ def main():
         for state in ["last=7;"] + [state for _, _, _, state in REJECTED_UPLOADS]:
             if stderr.count(f"multipart-test-rejected {state}\n") != 1:
                 raise RuntimeError(f"expected one multipart abort with {state!r}: {stderr!r}")
-        if contract_alloc and stderr.count("roxum-contract-request-ok") != len(CASES) + 5:
-            raise RuntimeError(f"allocator markers for {len(CASES) + 5} requests: {stderr!r}")
+        check_contract_markers(stderr, len(CASES) + 5)
     finally:
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)

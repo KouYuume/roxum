@@ -99,10 +99,10 @@ add_item! = |_model, context| {
 | `Extract.request` | the whole `Request` | — |
 
 roxum receives the whole body before the handler runs, so reading it does not wait on the network, and running a body
-extractor twice gives the same bytes. Exceeding `Server.Limits.maximum_body_bytes` (2 MiB by default) or
-timing out before the body arrives results in `413` or `408` respectively on HTTP/1. HTTP/2 resets the stream
-in either case. Exceeding a lower route limit set by `BodyLimit.whole` while within the server limit returns
-`413` on both protocols. See [Deployment](deployment.md#keep-alive-and-timeouts).
+extractor twice gives the same bytes. On HTTP/1, `BodyLimit.whole` can raise or lower the server default
+of 2 MiB. Exceeding that route's limit returns `413` and a body timeout returns `408`. On HTTP/2, a timeout
+or receiving more than `Server.Limits.maximum_body_bytes` resets the stream. Exceeding a lower route limit
+while within the server limit returns `413`. See [Deployment](deployment.md#keep-alive-and-timeouts).
 
 ## Decoding JSON
 

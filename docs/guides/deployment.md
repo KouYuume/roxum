@@ -238,7 +238,8 @@ to represent in nanoseconds.
 On HTTP/1, timeouts are checked every 50 ms, so a connection closes up to 50 ms after its deadline. Request heads are limited
 to 32 KiB.
 
-On HTTP/1, a request body is received before the handler runs, under `Server.Limits.maximum_body_bytes` (2 MiB), unless the handler
+On HTTP/1, a request body is received before the handler runs, under `BodyLimit.whole` or its default
+`Server.Limits.maximum_body_bytes` (2 MiB), unless the handler
 is `Handler.streaming`, which reads it in parts under `maximum_streamed_body_bytes` (none); see
 [Streaming](streaming.md#reading-a-large-request-body). A body over its limit is answered `413`, a late one `408`, and
 malformed chunked framing `400`; a handler that takes its body whole does not run.

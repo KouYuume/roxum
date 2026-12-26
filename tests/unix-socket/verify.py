@@ -13,7 +13,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import children, read_stdout_line, stop
+from roxum_process import check_contract_markers, children, read_stdout_line, stop
 
 
 class Client(http.client.HTTPConnection):
@@ -143,6 +143,7 @@ def main():
                 assert get(long_path) == (200, b'unix')
             finally:
                 assert stop(server) == 0, server.stderr.read()
+            check_contract_markers(server.stderr.read(), 1)
             assert not long_path.exists()
         for invalid in ['relative.sock', '', '/tmp/' + 'x' * 99, '/tmp/x\x00y', '/tmp/x\ny', '/tmp/x\ry', str(path / 'missing.sock')]:
             refused(invalid)

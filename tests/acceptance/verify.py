@@ -56,7 +56,11 @@ def chunked(port, path, body, size=4096):
 
 def get(port, path, headers=None):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    connection.request("GET", path, headers=headers or {})
+    if headers:
+        connection.request("GET", path, headers=headers)
+    else:
+        connection.putrequest("GET", path, skip_accept_encoding=True)
+        connection.endheaders()
     response = connection.getresponse()
     body = response.read()
     connection.close()

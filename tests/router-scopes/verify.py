@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
 
 ROOT = ["root"]
 
@@ -78,7 +78,7 @@ FALLBACK = [
 ]
 
 
-def run(executable, cases, contract_alloc):
+def run(executable, cases):
     server = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = read_port(server)
@@ -105,8 +105,7 @@ def run(executable, cases, contract_alloc):
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
-        if contract_alloc and stderr.count("roxum-contract-request-ok") != len(cases):
-            raise RuntimeError(f"allocator markers for {len(cases)} requests: {stderr!r}")
+        check_contract_markers(stderr, len(cases))
     finally:
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)
@@ -114,9 +113,8 @@ def run(executable, cases, contract_alloc):
 
 
 def main():
-    contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
-    run(sys.argv[1], SCOPES, contract_alloc)
-    run(sys.argv[2], FALLBACK, contract_alloc)
+    run(sys.argv[1], SCOPES)
+    run(sys.argv[2], FALLBACK)
 
 
 if __name__ == "__main__":

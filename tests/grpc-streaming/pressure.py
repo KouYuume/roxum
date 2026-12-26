@@ -1,6 +1,8 @@
 """Bounded output, peer progress and repeated cancellation on production listeners."""
 from collections import deque
 from contextlib import ExitStack
+import http.client
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,7 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
 
-from roxum_process import children, read_live_log, ready_workers, stop
+from roxum_process import await_contract_markers, children, read_live_log, ready_workers, stop
 import input_lifecycle
 from transport import listener, scheme
 import streaming_pb2 as messages
@@ -22,6 +24,27 @@ def terminal_fields(headers):
     statuses = [v for k, v in headers if k == 'grpc-status']
     assert len(statuses) == 1, ('expected one grpc-status', headers)
     return dict(headers)
+
+
+def wait_for_requests(path, *, active):
+    # The gauge is sampled periodically. Observe the held request first so
+    # a stale zero from before Watch cannot signal successful cleanup.
+    deadline = time.monotonic() + 5
+    while (remaining := deadline - time.monotonic()) > 0:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(remaining)
+            sock.connect(path)
+            sock.sendall(b'GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            with http.client.HTTPResponse(sock) as response:
+                response.begin()
+                assert response.status == 200
+                counts = [int(line.split()[-1]) for line in response.read().splitlines()
+                          if line.startswith(b'roxum_requests_in_progress{')]
+        assert len(counts) == 1, counts
+        if (counts[0] > 0) == active and time.monotonic() < deadline:
+            return
+        time.sleep(.01)
+    raise AssertionError(f'request gauge did not reach active={active} within five seconds')
 
 
 class Peer:
@@ -43,7 +66,8 @@ class Peer:
         self.history.append((time.monotonic(), stream, method))
         self.h2.send_headers(stream, [(':method', 'POST'), (':scheme', scheme(self.sock)),
             (':authority', 'localhost'), (':path', '/streaming.Updates/' + method),
-            ('content-type', 'application/grpc'), ('te', 'trailers')])
+            ('content-type', 'application/grpc'), ('te', 'trailers'),
+            ('x-request-id', f'pressure-{stream}')])
         body = messages.Request(count=count, mode=mode).SerializeToString()
         self.h2.send_data(stream, b'\0' + len(body).to_bytes(4, 'big') + body, end_stream=True)
         self.flush()
@@ -176,10 +200,12 @@ class Peer:
         input_lifecycle.await_marker(progress, expected, 5)
         return stream
 
-    def reset(self, stream):
+    def reset(self, stream, metrics):
+        wait_for_requests(metrics, active=True)
         self.history.append((time.monotonic(), stream, "local reset"))
         self.h2.reset_stream(stream)
         self.flush()
+        wait_for_requests(metrics, active=False)
         self.echo()
 
     def consume(self, count, checkpoint, stream=None, prefix=b''):
@@ -246,9 +272,14 @@ def verify(executable, unix, mode, backend):
         errors = stack.enter_context(tempfile.TemporaryFile(mode='w+'))
         process, workers = None, set()
         try:
-            process, transport = stack.enter_context(listener(executable, directory, errors, unix, mode, backend))
+            metrics = directory + '/metrics.sock'
+            process, transport = stack.enter_context(listener(executable, directory, errors, unix, mode, backend, metrics=metrics))
             workers = set(ready_workers(process))
             connect = transport.connect
+
+            with connect() as probe:
+                Peer(probe).echo()
+            await_contract_markers(errors, 1)
 
             def sample_rss():
                 return rss_tree(process.pid, workers)
@@ -266,7 +297,7 @@ def verify(executable, unix, mode, backend):
                 peer = Peer(sock)
                 # Repeated zero-credit resets must release the single writer slot.
                 for _ in range(16):
-                    peer.reset(peer.stall())
+                    peer.reset(peer.stall(), metrics)
                 # A producer suspended in another effect is also cancellable.
                 with transport.channel() as channel:
                     echo = services.UpdatesStub(channel).Echo
@@ -276,7 +307,7 @@ def verify(executable, unix, mode, backend):
 
                     baseline = progress()
                     for index in range(1, 17):
-                        peer.reset(peer.wait_for_producer(progress, baseline + index))
+                        peer.reset(peer.wait_for_producer(progress, baseline + index), metrics)
                 samples = []
                 def checkpoint(count):
                     samples.append((count, sample_rss()))
@@ -299,6 +330,8 @@ def verify(executable, unix, mode, backend):
             for _ in range(4):
                 with connect() as sock:
                     Peer(sock).stall()
+                    wait_for_requests(metrics, active=True)
+                wait_for_requests(metrics, active=False)
             verify_recovery()
             # A replacement worker can serve new connections after a cleanup
             # crash; successful RPCs alone must not hide that failure.

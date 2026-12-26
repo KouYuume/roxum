@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 SECRET = "tcp-secret-5e1d0a"
 SLOW_SECONDS = 0.3
@@ -302,7 +302,9 @@ def main(executable, certificates, contract_alloc):
                 check("secret received", echo.secrets, [SECRET])
                 requests += 11
             finally:
-                stop(server)
+                status = stop(server)
+            if status != 0:
+                raise RuntimeError(f"server shutdown returned {status}")
             stderr.seek(0)
             log = stderr.read().decode(errors="replace")
         if SECRET in log:
@@ -312,11 +314,10 @@ def main(executable, certificates, contract_alloc):
         normalized = [re.sub(r"request_id=[0-9a-f]{32}", "request_id=ID", re.sub(r"pid=\d+", "pid=N", line))
                       for line in crashes]
         check("crash log", normalized, ["Roc crashed: pid=N GET /crash-in-with request_id=ID: tcp test crash"])
-        other = [line for line in log.splitlines() if "roxum-contract-request-ok" not in line and line not in crashes]
+        other = [line for line in log.splitlines() if line != "roxum-contract-request-ok" and line not in crashes]
         if other:
             raise RuntimeError("unexpected stderr:\n" + "\n".join(other[:20]))
-        if contract_alloc and log.count("roxum-contract-request-ok") != requests:
-            raise RuntimeError(f"expected {requests} contract markers, found {log.count('roxum-contract-request-ok')}")
+        check_contract_markers(log, requests, tracking=contract_alloc)
         print(f"32 waiting requests in {elapsed:.3f} s; quick requests median {statistics.median(probes) * 1000:.1f} ms")
 
 

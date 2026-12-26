@@ -47,14 +47,15 @@ class Client:
 
 
 @contextmanager
-def listener(executable, directory, errors, unix, mode, backend):
+def listener(executable, directory, errors, unix, mode, backend, *, metrics=None):
     directory = Path(directory)
     path = str(directory / 'rpc.sock') if unix else ''
     config = directory / 'config'
     config.mkdir()
     threads = 1 if backend == 'interpreter' else 2
     direct_tls = mode == 'tls'
-    (config / 'local.toml').write_text(f'path = {json.dumps(path)}\nthreads = {threads}\ntls = {json.dumps(direct_tls)}\n')
+    extra = f'metrics_path = {json.dumps(metrics)}\n' if metrics else ''
+    (config / 'local.toml').write_text(extra + f'path = {json.dumps(path)}\nthreads = {threads}\ntls = {json.dumps(direct_tls)}\n')
     context, certificate = proxy.make_credentials(directory) if direct_tls else (None, None)
     if direct_tls:
         context.options &= ~getattr(ssl, 'OP_IGNORE_UNEXPECTED_EOF', 0)

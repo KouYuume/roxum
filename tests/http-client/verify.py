@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 SECRET = "http-client-secret-7c2e"
 INVALID_SECRET = "invalid-token-9ef4\nsecond-line"
@@ -678,16 +678,17 @@ def main(executable, certificates, contract_alloc):
                 if plain.max_active > 64:
                     raise RuntimeError(f"{plain.max_active} connections to one origin at once")
             finally:
-                stop(server)
+                status = stop(server)
+            if status != 0:
+                raise RuntimeError(f"server shutdown returned {status}")
             stderr.seek(0)
             log = stderr.read().decode(errors="replace")
         if SECRET in log or INVALID_SECRET.splitlines()[0] in log:
             raise RuntimeError("the secret appeared in the server's output")
-        other = [line for line in log.splitlines() if "roxum-contract-request-ok" not in line]
+        other = [line for line in log.splitlines() if line != "roxum-contract-request-ok"]
         if other:
             raise RuntimeError("unexpected stderr:\n" + "\n".join(other[:20]))
-        if contract_alloc and log.count("roxum-contract-request-ok") != requests:
-            raise RuntimeError(f"expected {requests} contract markers, found {log.count('roxum-contract-request-ok')}")
+        check_contract_markers(log, requests, tracking=contract_alloc)
         print(f"deadline overshoot {overshoot * 1000:.1f} ms")
 
 

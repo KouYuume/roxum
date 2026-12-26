@@ -11,7 +11,7 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 from h2.settings import SettingCodes
-from roxum_process import read_port, ready_workers, stop
+from roxum_process import DrainConnection, read_port, ready_workers, stop
 from startup import read_address
 from permit import recovered
 
@@ -151,7 +151,9 @@ def verify_duplex(executable, unix):
                                 # A prefix may reach the handler before the limit trips.
                                 assert 0 <= int(trailers[sid]['x-received']) <= 4, trailers[sid]
                             else:
-                                assert trailers[sid]['x-received'] == str(len(payload))
+                                assert headers[sid][':status'] == '200' and sid not in resets
+                                assert trailers[sid] == {'x-received': str(len(payload))}
+                                assert bodies[sid] == b'x' * 32768
                         wait_for_permit()
                     assert ready_workers(process) == workers, 'worker restart hid failure'
                 assert stop(process) == 0
@@ -166,7 +168,6 @@ def verify_duplex(executable, unix):
 
 
 def verify_http1(executable):
-    import http.client
     import os
     import signal
 
@@ -179,15 +180,13 @@ def verify_http1(executable):
                                        stderr=errors, text=True, start_new_session=True)
             try:
                 endpoint = read_port(process)
-                client = http.client.HTTPConnection('127.0.0.1', endpoint, timeout=5)
+                client = DrainConnection('127.0.0.1', endpoint, timeout=5)
                 try:
                     client.request('POST', '/duplex', b'a')
                     response = client.getresponse()
                     assert response.status == 501
                     response.read()
-                    client.request('GET', '/stream-keep-alive', headers={'x-request-id': 'http1-drain'})
-                    response = client.getresponse()
-                    assert response.status == 200
+                    response = client.stream('/stream-keep-alive', {'x-request-id': 'http1-drain'})
                     event = b'data: ' + b'x' * 20000 + b'\n\n'
                     assert response.read(len(event)) == event
                     assert response.read(6) == b':\n\n:\n\n'

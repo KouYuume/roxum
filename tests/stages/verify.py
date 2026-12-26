@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
 
 
 def send(port, path, body, headers=None):
@@ -66,7 +66,6 @@ def expect_continue_then_body(port, path, body):
 
 
 def main():
-    contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
     server = subprocess.Popen(
         [sys.argv[1]],
         stdout=subprocess.PIPE,
@@ -164,10 +163,7 @@ def main():
         aborts = [line.partition(marker)[2] for line in stderr.splitlines() if marker in line]
         if sorted(aborts) != sorted(expected_aborts):
             raise RuntimeError(f"expected one abort per rejected request: {aborts!r}, expected {expected_aborts!r}")
-        if contract_alloc:
-            markers = stderr.count("roxum-contract-request-ok")
-            if markers != requests:
-                raise RuntimeError(f"{markers} allocator markers for {requests} requests: {stderr!r}")
+        check_contract_markers(stderr, requests)
     finally:
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)

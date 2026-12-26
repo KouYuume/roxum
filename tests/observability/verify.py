@@ -43,7 +43,7 @@ import time
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import children, read_port, stop  # noqa: E402
+from roxum_process import DrainConnection, children, read_port, stop  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
@@ -390,7 +390,7 @@ def interrupted_streams(executable, directory):
     route = "/stream/{id}"
     body = b"abcabc"
     with (running_server(executable, directory, "json_lines", metrics_port=port) as server,
-          closing(http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)) as client):
+          closing(DrainConnection("127.0.0.1", server.port, timeout=5)) as client):
         # Once the first chunk has gone out, a crash cannot replace the response with a 500.
         client.request("GET", "/stream-crash/1")
         with client.getresponse() as response:
@@ -411,8 +411,7 @@ def interrupted_streams(executable, directory):
         wait_for(lambda t: scrape(port, t).get(("roxum_queue_wait_seconds_count", ())) == 2, "the crash and disconnect", timeout=5)
         samples = scrape(port)
 
-        client.request("GET", "/stream/2", headers={"Accept-Encoding": "gzip"})
-        with client.getresponse() as response:
+        with client.stream("/stream/2", {"Accept-Encoding": "gzip"}) as response:
             check("stream before drain", (response.status, response.getheader("Content-Encoding")), (200, "gzip"))
             decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
             text = b""
