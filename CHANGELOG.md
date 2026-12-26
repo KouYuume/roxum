@@ -84,6 +84,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Fixed
 
+- `Router.dispatch_with_route!` preserves the `Try(Str, [Unrouted])` type of `route`, so callers can use `.is_ok()` and `.is_err()` without adding a type annotation.
+- `roxum-grpc` greeting example accepts names up to the configured request limit without exceeding the response limit when adding the greeting.
 - `RateCounter` starts with zeroed slot stamps in safe builds.
 
 - `roxum-sse` example tick IDs wrap to zero after the largest U64, including on reconnect.

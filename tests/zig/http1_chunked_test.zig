@@ -101,7 +101,9 @@ test "Decoder result is independent of every split position" {
         "4; foo=bar; note=\"a,b\\\"c\"; bare\r\nWiki\r\n" ++
         "5\r\npedia\r\n" ++
         "0; finished=yes\r\n" ++
-        "Digest: abc\r\n" ++
+        "Empty:\r\n" ++
+        "Whitespace: \t\r\n" ++
+        "Digest:abc\r\n" ++
         "Host-Extra: allowed\r\n" ++
         "X-Trace:\t complete \t\r\n" ++
         "\r\n";
@@ -114,13 +116,13 @@ test "Decoder result is independent of every split position" {
         if (first.completion) |completion| {
             try std.testing.expectEqual(input.len, split);
             try std.testing.expectEqual(@as(u64, 9), completion.decoded_length);
-            try std.testing.expectEqual(@as(usize, 3), completion.trailer_count);
+            try std.testing.expectEqual(@as(usize, 5), completion.trailer_count);
         } else {
             const second = try driveSlice(&decoder, input[split..], &output);
             const completion = second.completion orelse
                 return error.MissingCompletion;
             try std.testing.expectEqual(@as(u64, 9), completion.decoded_length);
-            try std.testing.expectEqual(@as(usize, 3), completion.trailer_count);
+            try std.testing.expectEqual(@as(usize, 5), completion.trailer_count);
         }
 
         try std.testing.expectEqualStrings("Wikipedia", output.slice());
@@ -303,6 +305,10 @@ test "Decoder rejects malformed trailer lines" {
         .{
             .input = "0\r\n: value\r\n\r\n",
             .expected = DecodeError.invalid_trailer_name,
+        },
+        .{
+            .input = "0\r\nX: \t\x01value\r\n\r\n",
+            .expected = DecodeError.invalid_trailer_value,
         },
         .{
             .input = "0\r\nX: bad\x01value\r\n\r\n",

@@ -108,6 +108,13 @@ routes =
 		.route("/json", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "application/json"))))
 		.route("/large", compressed(Handler.static(|{}| Reply.text(repeat("roxum compresses this line. ", 16)))))
 		.route("/etag", compressed(Handler.static(|{}| Reply.text(tagged_body).with_headers([strong_tag]))))
+		# The inner threshold allows this body. The outer one alone would skip it.
+		.route(
+			"/etag/nested",
+			MethodRouter.get(Handler.static(|{}| Reply.text(tagged_body).with_headers([strong_tag])))
+				.layer(Compression.layer(Compression.Options.{ above_bytes: 128 }))
+				.layer(Compression.layer(Compression.Options.{})),
+		)
 		.route("/etag/weak", compressed(Handler.static(|{}| Reply.text(tagged_body).with_headers([header("etag", "W/\"two\"")]))))
 		.route("/etag/trailer/{length}", compressed(Handler.pure(trailing_etag)))
 		.route(

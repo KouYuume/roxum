@@ -21,13 +21,12 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import DrainConnection, check_stream as check, drain_streams, read_port  # noqa: E402
+from roxum_process import DrainConnection, check_contract_markers, check_stream as check, drain_streams, read_port  # noqa: E402
 
 import signal  # noqa: E402
 
 CUT_MESSAGE = "connections were cut"
 MARKER = "roxum-contract-request-ok"
-CONTRACT_ALLOC = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
 
 
 class DelayServer:
@@ -101,9 +100,6 @@ class Server:
     def log(self):
         """The server's stderr without the allocator's per-request markers."""
         return "".join(line for line in self.raw_log().splitlines(keepends=True) if line.strip() != MARKER)
-
-    def markers(self):
-        return self.raw_log().splitlines().count(MARKER)
 
     def raw_log(self):
         self.stderr.seek(0)
@@ -204,8 +200,7 @@ def drains(executable, directory, delay, how):
         check(f"{how}: log", server.log(), "")
         # The idle connection's request and the three that finished during
         # the drain each released all their memory.
-        if CONTRACT_ALLOC:
-            check(f"{how}: allocator markers", server.markers(), 4)
+        check_contract_markers(server.raw_log(), 4)
     finally:
         server.close()
 
@@ -285,8 +280,7 @@ def stream_finishes(executable, directory, delay):
             server.signal("supervisor")
             finish_download(response)
         check("stream: exit status", server.wait(10), 0)
-        if CONTRACT_ALLOC:
-            check("stream: allocator markers", server.markers(), 1)
+        check_contract_markers(server.raw_log(), 1)
     finally:
         server.close()
 
@@ -315,6 +309,9 @@ def events_end(executable, directory, delay):
             finish_download(downloaded)
         check("events: exit status", server.wait(10), 0)
         check("events: log", server.log(), "")
+        # Only the download completes normally. The two event streams are
+        # abandoned on drain and emit no allocator marker.
+        check_contract_markers(server.raw_log(), 1)
     finally:
         server.close()
 

@@ -14,7 +14,6 @@ pub const launch = @import("launch.zig");
 pub const body_effect = @import("effect/body.zig");
 pub const files_effect = @import("effect/files.zig");
 pub const compress_effect = @import("effect/compress.zig");
-pub const files = @import("files.zig");
 pub const gzip = @import("gzip.zig");
 pub const log_effect = @import("effect/log.zig");
 pub const runtime = @import("runtime.zig");

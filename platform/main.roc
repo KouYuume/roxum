@@ -223,6 +223,17 @@ init_for_host! = |{}|
 release_model : Box(Model) -> {}
 release_model = |_model| {}
 
+# Walk wrappers once. A nearer compression layer replaces the outer options.
+body_plan : Reply, Try({ above_bytes : U64 }, [NotCompressible]) -> _
+body_plan = |reply, compression|
+	match reply {
+		WithStatus(_, inner) | WithHeaders(_, inner) | WithTrailers(_, inner) | ReplaceHeaders(_, inner) => body_plan(inner, compression)
+		Compressible(options, inner) => body_plan(inner, Ok(options))
+		Writes(options, write!) => Streaming(options, write!, compression)
+		File(root, path) => FromFile({ root, path }, compression)
+		Text(_) | Json(_) | Bytes(_, _) | Empty | StatusOnly(_) | Full(_) | Err(_) => Finite(compression)
+	}
+
 ## Routes one request. The host gets the response and the route pattern that
 ## answered it, empty when none did, for its access log.
 handle_for_host! : Box(Model), Http.Request => HostResponse
@@ -232,59 +243,42 @@ handle_for_host! = |model, request| {
 		Ok(pattern) => pattern
 		Err(Unrouted) => ""
 	}
-	# The common case needs none of the streamed, file, or compressed paths
-	# below, each of which would inspect the reply's wrappers again.
-	if Reply.is_plain_response(answered.reply) {
-		return HostResponse.{ response: answered.response, route }
-	}
-	writer = Reply.writer(answered.reply)
-	file = Reply.file_target(answered.reply)
+	plan = body_plan(answered.reply, Err(NotCompressible))
 	if !List.is_empty(answered.response.trailers) {
-		match (writer, file) {
-			(Err(NotStreamed), Err(NotFile)) => {}
-			_ => crash "Response trailers require a finite response"
+		match plan {
+			Finite(_) => {}
+			Streaming(_, _, _) | FromFile(_, _) => crash "Response trailers require a finite response"
 		}
 	}
-	# A streamed body: send the head, then let the reply's function
-	# write the body here, on the request's fiber. The host ends the body
-	# once this returns; the response handed back is only its head.
-	match writer {
-		Ok(written) => {
-			(keep_alive_milliseconds, keep_alive_bytes) = match written.options.keep_alive {
+	response = match plan {
+		Finite(Err(NotCompressible)) => answered.response
+		Finite(Ok(options)) => Compression.respond!(request, options, answered.response)
+		FromFile(target, compression) => FileReply.send!(request, answered.response, target, compression, route)
+		Streaming(settings, write!, compression) => {
+			# Send the head, then run the callback on this request's fiber.
+			(keep_alive_milliseconds, keep_alive_bytes) = match settings.keep_alive {
 				ResponseWriter.KeepAlive.None => (0, [])
 				ResponseWriter.KeepAlive.Every({ milliseconds, bytes }) => (milliseconds, bytes)
 			}
 			# Negotiate before starting the writer or invoking the callback.
-			planned = match Reply.compression(answered.reply) {
+			planned = match compression {
 				Ok(options) =>
 					match Compression.plan(request, options, answered.response, Stream) {
-						Ok(plan) => plan
+						Ok(negotiated) => negotiated
 						Err(NotAcceptable) => return HostResponse.{ response: Compression.not_acceptable(answered.response), route }
 					}
 				Err(NotCompressible) => { headers: answered.response.headers, gzip: Bool.False, negotiated: Bool.False }
 			}
 			head = { ..answered.response, headers: planned.headers }
-			token = HostStream.start!(head, keep_alive_milliseconds, keep_alive_bytes, written.options.ends_on_drain, 18_446_744_073_709_551_615, planned.gzip, route)
+			token = HostStream.start!(head, keep_alive_milliseconds, keep_alive_bytes, settings.ends_on_drain, 18_446_744_073_709_551_615, planned.gzip, route)
 			if token != 0 {
-				write! = written.write!
 				match write!(ResponseWriter.from_token(token)) {
 					Ok({}) => {}
 					Err(StreamClosed) => HostStream.abort!(token)
 				}
 			}
-			return HostResponse.{ response: answered.response, route }
+			answered.response
 		}
-		Err(NotStreamed) => {}
-	}
-	# A file: the platform opens it and sends it here. A body in
-	# memory is compressed for `Compression.layer`.
-	response = match file {
-		Ok(target) => FileReply.send!(request, answered.response, target, Reply.compression(answered.reply), route)
-		Err(NotFile) =>
-			match Reply.compression(answered.reply) {
-				Ok(options) => Compression.respond!(request, options, answered.response)
-				Err(NotCompressible) => answered.response
-			}
 	}
 	HostResponse.{ response, route }
 }

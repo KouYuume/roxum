@@ -29,7 +29,11 @@ init! = |{}| {
 		remote_addr: RemoteAddr.Unix,
 		request_id: "test",
 	}
-	ok = Router.dispatch!(ItemRoutes.routes, {}, {}, Request.(request))
+	answered = Router.dispatch_with_route!(ItemRoutes.routes, {}, {}, Request.(request))
+	if !answered.route.is_ok() or answered.route != Ok("/lists/{list}/search") {
+		return Err(StartupErr("search should report the registered pattern"))
+	}
+	ok = answered.response
 	body_matches = match ok.body {
 		ResponseBody.Bytes(bytes) => bytes == "searching tools for roc, page 1\n".to_utf8()
 		ResponseBody.Empty => Bool.False
@@ -40,6 +44,11 @@ init! = |{}| {
 	missing = Router.dispatch!(ItemRoutes.routes, {}, {}, Request.{ ..request, raw_target: request.path.to_utf8(), query: [] })
 	if missing.status != 400 {
 		return Err(StartupErr("missing search query should return 400"))
+	}
+
+	unmatched = Router.dispatch_with_route!(ItemRoutes.routes, {}, {}, Request.{ ..request, raw_target: "/unknown".to_utf8(), path: "/unknown", query: [] })
+	if !unmatched.route.is_err() or unmatched.response.status != 404 {
+		return Err(StartupErr("the default 404 should have no route"))
 	}
 
 	private_path = "/private"

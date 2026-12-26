@@ -96,7 +96,7 @@ def check_variant_fallback(port, request, page, dynamic_gzip):
 def check_etags(port, send, stream_gzip):
     # HEAD describes the same representation as GET. HTTP/2 streams stay uncompressed.
     for path, tag, can_gzip in (("/etag", '"one"', True), ("/etag/weak", 'W/"two"', True),
-                                ("/etag/stream", '"one"', stream_gzip)):
+                                ("/etag/nested", '"one"', True), ("/etag/stream", '"one"', stream_gzip)):
         for accept in ("identity", "gzip"):
             compressed = can_gzip and accept == "gzip"
             expected_tag = 'W/"one"' if compressed and tag == '"one"' else tag
