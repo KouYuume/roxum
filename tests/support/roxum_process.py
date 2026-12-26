@@ -4,11 +4,14 @@ A server prints its port on stdout once every worker is ready. Reading that
 line, and stopping the server afterwards, must not hang a test run when the
 server fails: a test should report the failure and leave no process behind.
 """
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import http.client
 import os
-import sys
+import re
 import select
 import signal
 import subprocess
+import sys
 import time
 
 PORT_TIMEOUT_SECONDS = 30
@@ -39,6 +42,66 @@ def read_pipe_line(pipe, timeout, description):
     raise RuntimeError(f"server printed no {description} within {timeout} s")
 
 
+def check_stream(label, actual, expected):
+    if actual != expected:
+        raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
+
+
+class DrainResponse(http.client.HTTPResponse):
+    def _get_chunk_left(self):
+        # CPython normally discards two bytes without checking their value.
+        if self.chunk_left == 0:
+            check_stream("chunk data terminator", self.fp.read(2), b"\r\n")
+            self.chunk_left = None
+        return super()._get_chunk_left()
+
+    def _read_next_chunk_size(self):
+        # The fixture sends plain hexadecimal sizes without extensions.
+        line = self.fp.readline(64)
+        if not re.fullmatch(rb"[0-9a-fA-F]+\r\n", line):
+            raise RuntimeError(f"invalid chunk size line: {line!r}")
+        return int(line, 16)
+
+    def _read_and_discard_trailer(self):
+        # CPython tolerates EOF after the zero chunk. These streams have no
+        # trailers, so the complete empty trailer section is mandatory.
+        check_stream("chunked terminator", self.fp.readline(3), b"\r\n")
+
+
+class DrainConnection(http.client.HTTPConnection):
+    response_class = DrainResponse
+
+    def stream(self, path, headers=None):
+        self.request("GET", path, headers=headers or {})
+        response = self.getresponse()
+        check_stream(f"{path}: status", response.status, 200)
+        check_stream(f"{path}: transfer encoding", response.headers.get_all("Transfer-Encoding"), ["chunked"])
+        check_stream(f"{path}: content length", response.getheader("Content-Length"), None)
+        return response
+
+
+def drain_streams(events, signal_drain, stop_server):
+    """Read through any buffered chunks before signalling, then require a clean end."""
+    with ThreadPoolExecutor(max_workers=len(events)) as readers:
+        pending = {readers.submit(response.read): path for path, response in events}
+        try:
+            done, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+            if done:
+                raise RuntimeError(f"{pending[next(iter(done))]} ended before drain")
+            deadline = time.monotonic() + 1
+            signal_drain()
+            remaining = {}
+            for future, path in pending.items():
+                remaining[path] = future.result(timeout=max(0, deadline - time.monotonic()))
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"{path}: did not end within 1 s of the drain signal")
+            return remaining
+        except BaseException:
+            # Stop producers before the executor joins blocked readers.
+            stop_server()
+            raise
+
+
 def check_keep_alive(connection, original, response):
     # HTTPConnection can silently reconnect on the next request.
     if original is None or connection.sock is not original or response.will_close:
@@ -60,9 +123,11 @@ def verify_marker_count(read_output, requests, *, wait):
     while True:
         output = read_output()
         markers = output.splitlines().count("roxum-contract-request-ok")
+        if wait and time.monotonic() >= deadline:
+            raise RuntimeError(f"allocator marker deadline expired after 5 s (expected {expected}, found {markers})")
         if markers == expected:
             return
-        if not wait or markers > expected or time.monotonic() >= deadline:
+        if not wait or markers > expected:
             raise RuntimeError(f"expected {expected} allocator markers, found {markers}")
         time.sleep(0.01)
 

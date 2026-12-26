@@ -44,6 +44,7 @@ pub const Counter = struct {
     window_ns: u64,
     max_keys: u64,
     start_ns: u64,
+    last_since_ns: u64 = 0,
     /// The slots of both tables: `capacity` each.
     slots: []Slot,
     capacity: u64,
@@ -60,8 +61,10 @@ pub const Counter = struct {
         if (window_seconds == 0 or window_seconds > maximum_window_seconds) return error.Invalid;
         if (max_keys == 0 or max_keys > maximum_keys) return error.Invalid;
         const capacity = std.math.ceilPowerOfTwoAssert(u64, @max(max_keys * 2, 8));
-        const slots = std.heap.page_allocator.alloc(Slot, capacity * 2) catch return error.Failed;
-        // The pages are zero from the system; writing them would touch them all.
+        // Preserve the zero stamps on demand-zero pages. Allocator.alloc would
+        // mark the storage undefined and can fill every page in safe builds.
+        const bytes = std.heap.page_allocator.rawAlloc(capacity * 2 * @sizeOf(Slot), std.mem.Alignment.of(Slot), @returnAddress()) orelse return error.Failed;
+        const slots = @as([*]Slot, @ptrCast(@alignCast(bytes)))[0 .. capacity * 2];
         var seed: [Hash128.key_length]u8 = undefined;
         random.fill(&seed);
         return .{
@@ -84,11 +87,13 @@ pub const Counter = struct {
         var bytes: [Hash128.mac_length]u8 = undefined;
         Hash128.create(&bytes, key, &self.seed);
         const hash: [2]u64 = @bitCast(bytes);
-        // A clock behind the start counts as the start.
-        const since = now_ns -| self.start_ns;
 
         self.lock.lock();
         defer self.lock.unlock();
+        // Threads can acquire the lock in reverse timestamp order. Keep
+        // the table selection and the elapsed fraction on one timeline.
+        const since = @max(now_ns -| self.start_ns, self.last_since_ns);
+        self.last_since_ns = since;
         self.moveTo(since / self.window_ns);
         const previous = self.find(self.active ^ 1, hash);
         const current = if (amount == 0) self.find(self.active, hash) else self.count(hash, amount) orelse return null;
@@ -311,6 +316,24 @@ test "many keys over many windows: counts stay right and tables stay bounded" {
         }
         try std.testing.expect(counter.add("one too many", 1, now) == null);
     }
+}
+
+test "both tables start with unused stamps" {
+    var counter = try testCounter(1, 2);
+    defer counter.deinit();
+    for (counter.slots) |slot| try std.testing.expectEqual(@as(u32, 0), slot.stamp);
+}
+
+test "late callers observe the latest window and elapsed time" {
+    var counter = try Counter.init(60, 2, 0);
+    defer counter.deinit();
+    const boundary = 60 * second;
+    _ = counter.add("a", 100, boundary - 1).?;
+    for ([_]u64{ boundary, boundary + 1, boundary - 1 }, 1..) |now, i| {
+        try std.testing.expectEqual(Counts{ .current = i, .previous = 100, .elapsed_ms = 0 }, counter.add("a", 1, now).?);
+    }
+    _ = counter.add("b", 1, boundary + nanoseconds_per_millisecond).?;
+    try std.testing.expectEqual(Counts{ .current = 3, .previous = 100, .elapsed_ms = 1 }, counter.add("a", 0, boundary).?);
 }
 
 test "threads count without losing any" {

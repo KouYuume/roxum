@@ -106,6 +106,21 @@ class GracefulShutdown(StartupFailure, unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             connection.stream("/stream").read()
 
+    def test_stream_ending_before_drain(self):
+        body = b"data: tick\n\n"
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(body), body))
+        with closing(self.verify.DrainConnection("unused")) as connection:
+            connection.sock = sock
+            response = connection.stream("/ticks")
+            self.assertEqual(response.read(len(body)), body)
+            server = Mock()
+            with self.assertRaisesRegex(RuntimeError, "ended before drain"):
+                self.verify.drain_streams([("/ticks", response)], server.signal, server.close)
+            server.signal.assert_not_called()
+            server.close.assert_called_once()
+
     def test_download_content_and_length(self):
         self.verify.check_download(b"x", 1)
         for data in (b"", b"y", b"xx"):

@@ -12,6 +12,7 @@ import GrpcStatus
 import GrpcTimeout
 import GrpcUnary
 import GrpcWire
+import ProtocolFailure
 import StreamFrame
 
 ## One finite request and incremental, typed output. The integration owns the
@@ -42,7 +43,7 @@ GrpcServerStream := [].{
 			input = GrpcDecode.message!(payload, decode).map_err(|(code, message)| error_reply(code, message))?
 			GrpcServerStream.Response.(prepared) = call!(model, input, metadata).map_err(|GrpcUnary.Failure.(problem)| GrpcWire.failure(problem.code, problem.message, problem.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status"))?
 			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| error_reply(GrpcStatus.Code.Internal, "invalid response metadata"))?
-			expiry = GrpcWire.terminal_fields(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], internal_limits).map_err(|_| Reply.status(500))?
+			expiry = GrpcWire.terminal_fields(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], ProtocolFailure.limits).map_err(|_| Reply.status(500))?
 			RequestExecution.limit_with_trailers!(duration, expiry).map_err(|_| error_reply(GrpcStatus.Code.Internal, "execution control unavailable"))?
 			Ok(Reply.stream(|writer| send!(writer, prepared.stream, encode, limits)).with_headers(headers.prepend(ResponseHeader.{ name: HeaderName.("content-type"), value: "application/grpc+proto" })))
 		},
@@ -70,7 +71,7 @@ send! = |writer, stream, encode, limits| {
 			Ok(Message(message, rest)) => {
 				output = match StreamFrame.prepare_output(message, encode, limits.response_bytes, limits.messages - $messages, limits.payload_bytes - $bytes) {
 					Ok(value) => value
-					Err(GrpcUnary.Failure.(problem)) => return finish!(writer, problem.code, problem.message, problem.trailing, internal_limits, Bool.False)
+					Err(GrpcUnary.Failure.(problem)) => return finish!(writer, problem.code, problem.message, problem.trailing, ProtocolFailure.limits, Bool.False)
 				}
 				ResponseWriter.write!(writer, output.frame)?
 				$messages = $messages + 1
@@ -87,11 +88,8 @@ finish! = |writer, code, message, trailing, limits, success| {
 	} else {
 		GrpcWire.terminal_fields(code, message, trailing, limits)
 	}
-	terminal = fields ?? (GrpcWire.terminal_fields(GrpcStatus.Code.Internal, "invalid application status", [], internal_limits) ?? [])
+	terminal = fields ?? (GrpcWire.terminal_fields(GrpcStatus.Code.Internal, "invalid application status", [], ProtocolFailure.limits) ?? [])
 	ResponseWriter.finish!(writer, terminal).map_err(|_| StreamClosed)
 }
 
-error_reply = |code, message| GrpcWire.failure(code, message, [], internal_limits) ?? Reply.status(500)
-
-# Protocol diagnostics have a fixed budget independent of application messages.
-internal_limits = { status_bytes: 128, metadata: GrpcMetadata.defaults }
+error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)

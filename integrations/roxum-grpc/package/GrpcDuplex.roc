@@ -11,6 +11,7 @@ import GrpcStatus
 import GrpcTimeout
 import GrpcUnary
 import GrpcWire
+import ProtocolFailure
 import StreamFrame
 
 ## Incremental bidirectional framing for typed HTTP/2 streaming routes.
@@ -25,10 +26,10 @@ GrpcDuplex := [].{
 	handler = |decode, encode, callbacks, limits| Handler.duplex({
 		begin!: |model, head| {
 			metadata = GrpcWire.request_metadata(head.version, head.method, head.headers, limits.metadata).map_err(GrpcWire.reject_request)?
-			duration = GrpcTimeout.streaming_duration(head.headers, limits.duration_nanoseconds).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.InvalidArgument, "invalid grpc-timeout"), internal_limits))?
+			duration = GrpcTimeout.streaming_duration(head.headers, limits.duration_nanoseconds).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.InvalidArgument, "invalid grpc-timeout"), ProtocolFailure.limits))?
 			prepared = (callbacks.begin!)(model, metadata).map_err(|problem| rejection(problem, limits))?
-			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.Internal, "invalid initial metadata"), internal_limits))?
-			expiry = terminal(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], internal_limits)
+			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.Internal, "invalid initial metadata"), ProtocolFailure.limits))?
+			expiry = terminal(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], ProtocolFailure.limits)
 			RequestExecution.limit_with_trailers!(duration, expiry).map_err(|_| Reply.status(500))?
 			state = { service: prepared.state, frame: StreamFrame.start(limits.messages, limits.payload_bytes), ended: Bool.False, waiting_for_input: Bool.False, pending: [], partial: Bool.False, deferred: None, messages: limits.messages, payload: limits.payload_bytes }
 			Ok({ state, interest: Handler.Interest.Both, status: 200, headers: headers.prepend(ResponseHeader.{ name: HeaderName.("content-type"), value: "application/grpc+proto" }) })
@@ -72,13 +73,13 @@ GrpcDuplex := [].{
 					Ok(Finish(trailing)) => return Ok(Handler.DuplexNext.Finish(terminal(GrpcStatus.Code.Ok, "", trailing, limits)))
 					Ok(Read) => {
 						if $state.ended {
-							return Ok(Handler.DuplexNext.Finish(failure_fields(GrpcUnary.failure(GrpcStatus.Code.Internal, "read after request EOF"), internal_limits)))
+							return Ok(Handler.DuplexNext.Finish(failure_fields(GrpcUnary.failure(GrpcStatus.Code.Internal, "read after request EOF"), ProtocolFailure.limits)))
 						}
 						return Ok(Handler.DuplexNext.Await({ state: { ..$state, waiting_for_input: Bool.True }, interest: Handler.Interest.Read }))
 					}
 					Ok(Send(value, service)) => {
 						match StreamFrame.prepare_output(value, encode, limits.response_bytes, $state.messages, $state.payload) {
-							Err(problem) => return Ok(Handler.DuplexNext.Finish(failure_fields(problem, internal_limits)))
+							Err(problem) => return Ok(Handler.DuplexNext.Finish(failure_fields(problem, ProtocolFailure.limits)))
 							Ok(output) => {
 								$state = { ..$state, service, pending: output.frame, messages: $state.messages - 1, payload: $state.payload - output.size }
 							}
@@ -97,20 +98,22 @@ GrpcDuplex := [].{
 }
 
 receive! = |state, input, decode, step!, limits| {
-	fields = |problem| failure_fields(problem, internal_limits)
+	fields = |problem| failure_fields(problem, ProtocolFailure.limits)
 	match input {
 		Idle => Ok(state)
-		Failed(reason) => Err(fields(
-			GrpcUnary.failure(
-				match reason {
-					TooLarge => GrpcStatus.Code.ResourceExhausted
-					TimedOut => GrpcStatus.Code.DeadlineExceeded
-					BadRequest => GrpcStatus.Code.InvalidArgument
-					_ => GrpcStatus.Code.Internal
-				},
-				"request input failed",
+		Failed(reason) => Err(
+			fields(
+				GrpcUnary.failure(
+					match reason {
+						TooLarge => GrpcStatus.Code.ResourceExhausted
+						TimedOut => GrpcStatus.Code.DeadlineExceeded
+						BadRequest => GrpcStatus.Code.InvalidArgument
+						_ => GrpcStatus.Code.Internal
+					},
+					"request input failed",
+				),
 			),
-		))
+		)
 		End => {
 			if !StreamFrame.at_boundary(state.frame) {
 				return Err(fields(GrpcUnary.failure(GrpcStatus.Code.InvalidArgument, "truncated request envelope")))
@@ -127,8 +130,12 @@ receive! = |state, input, decode, step!, limits| {
 				match StreamFrame.read($frame, $chunk, limits.request_bytes).map_err(|(code, msg)| fields(GrpcUnary.failure(code, msg)))? {
 					Partial(frame) => return Ok({ ..state, service: $service, frame, waiting_for_input: $waiting })
 					Message(bytes, frame, rest) => {
-						remaining = if state.partial { state.pending } else { [] }
-						value = GrpcDecode.duplex_message!(bytes, remaining, decode).map_err(|(code, message)| terminal(code, message, [], internal_limits))?
+						remaining = if state.partial {
+							state.pending
+						} else {
+							[]
+						}
+						value = GrpcDecode.duplex_message!(bytes, remaining, decode).map_err(|(code, message)| terminal(code, message, [], ProtocolFailure.limits))?
 						$service = step!($service, Message(value)).map_err(|problem| failure_fields(problem, limits))?
 						$waiting = Bool.False
 						$frame = frame
@@ -141,15 +148,14 @@ receive! = |state, input, decode, step!, limits| {
 	}
 }
 
-terminal = |code, message, trailing, limits| GrpcWire.terminal_fields(code, message, trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? (GrpcWire.terminal_fields(GrpcStatus.Code.Internal, "invalid application status", [], internal_limits) ?? [])
+terminal = |code, message, trailing, limits| GrpcWire.terminal_fields(code, message, trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? (GrpcWire.terminal_fields(GrpcStatus.Code.Internal, "invalid application status", [], ProtocolFailure.limits) ?? [])
 
 failure_fields = |GrpcUnary.Failure.(failure), limits| if failure.code == GrpcStatus.Code.Ok {
-	terminal(GrpcStatus.Code.Internal, "invalid application status", [], internal_limits)
+	terminal(GrpcStatus.Code.Internal, "invalid application status", [], ProtocolFailure.limits)
 } else {
 	terminal(failure.code, failure.message, failure.trailing, limits)
 }
 
-rejection = |GrpcUnary.Failure.(failure), limits| GrpcWire.failure(failure.code, failure.message, failure.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? (GrpcWire.failure(GrpcStatus.Code.Internal, "invalid application status", [], internal_limits) ?? Reply.status(500))
+rejection = |GrpcUnary.Failure.(failure), limits| GrpcWire.failure(failure.code, failure.message, failure.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status")
 
-# Protocol diagnostics have a fixed budget independent of application messages.
-internal_limits = { status_bytes: 128, metadata: GrpcMetadata.defaults }
+error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)

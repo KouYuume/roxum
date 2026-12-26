@@ -23,7 +23,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, check_keep_alive, read_port, stop  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 # The loop leaves new connections to other workers for a 50 ms grace and
@@ -299,8 +299,12 @@ def connections_full(executable, directory, delay):
     held = []
     for _ in range(2):
         connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+        connection.connect()
+        original = connection.sock
         connection.request("GET", "/fast")
-        check("held connection", connection.getresponse().read(), b"fast\n")
+        response = connection.getresponse()
+        check("held connection", (response.status, response.read()), (200, b"fast\n"))
+        check_keep_alive(connection, original, response)
         held.append(connection)
         time.sleep(0.1)
     status, _, body, elapsed = Call(server.port, "/fast").join()
@@ -309,8 +313,12 @@ def connections_full(executable, directory, delay):
         raise RuntimeError(f"the third connection waited {elapsed * 1000:.0f} ms with idle connections to close")
     held[0].sock.settimeout(2)
     check("the longest-idle connection was closed", held[0].sock.recv(1), b"")
+    original = held[1].sock
     held[1].request("GET", "/fast")
-    check("the other idle connection still serves", held[1].getresponse().read(), b"fast\n")
+    if original is None or held[1].sock is not original:
+        raise RuntimeError("the second idle connection was replaced")
+    response = held[1].getresponse()
+    check("the other idle connection still serves", (response.status, response.read()), (200, b"fast\n"))
     for connection in held:
         connection.close()
 

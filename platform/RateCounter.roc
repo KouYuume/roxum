@@ -13,7 +13,7 @@ import HostRateCounter
 ## keyed 128-bit hash of it.
 RateCounter :: { handle : U64, window_ms : U64 }.{
 	## A key's counts. `elapsed_ms` says how far this window has gone, of
-	## `window_ms`.
+	## `window_ms`. Concurrent calls use the latest time observed by the counter.
 	Counts : { current : U64, previous : U64, elapsed_ms : U64, window_ms : U64 }
 
 	## A counter with this window and this many keys in a window. `window_seconds`
