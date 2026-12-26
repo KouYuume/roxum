@@ -242,7 +242,7 @@
         "tests/support/http_status.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "f0855d326acef5e75b15dc52cb0ac05d762da089f2bb15f54d685e162c0420db",
+      "compatibility_sha256": "ad5b28b47dcb06229219b2f5efd6a88d8976185e8b0117bf617ac3fb5250af03",
       "max_unpacked_bytes": 65536
     },
     {

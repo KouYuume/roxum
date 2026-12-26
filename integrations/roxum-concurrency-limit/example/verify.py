@@ -204,11 +204,12 @@ def wait_for_recovery(port, path):
 
 
 def check_held_count(port):
-    # A request may hold 8 keys; the ninth stops it, and it gives back the eight.
-    expect(port, "/eight", 200)
-    expect(port, "/eight", 200)
+    # Start with unused keys so a previous holder cannot mask the ninth-key crash.
     expect(port, "/nine", 500)
-    wait_for_recovery(port, "/eight")
+    # Response arrival can precede release. Require all eight keys back after
+    # the crash and again after each successful request.
+    for _ in range(3):
+        wait_for_recovery(port, "/eight")
 
 
 if __name__ == "__main__":
