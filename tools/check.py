@@ -389,12 +389,16 @@ def main():
     if not __debug__ or os.environ.get("PYTHONOPTIMIZE") not in (None, "", "0"):
         sys.exit("Release checks require Python assertions. Remove -O and unset PYTHONOPTIMIZE.")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", help="run one test or command by its zig build step name")
+    parser.add_argument("--only", action="append", help="run one test or command by its zig build step name")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--timing-jobs", type=int, default=1,
                         help="variants of timing tests to run at once after everything else (default: 1)")
     arguments = parser.parse_args()
+    if arguments.only:
+        if len(arguments.only) != 1:
+            parser.error("--only can be specified once per invocation")
+        arguments.only = arguments.only[0]
     if arguments.only == "":
         parser.error("--only requires a nonempty step name")
     if arguments.jobs < 1:

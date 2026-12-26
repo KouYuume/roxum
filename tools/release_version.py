@@ -346,6 +346,8 @@ def changelog_lines(lines):
         paragraph = bool(content.strip() and not fence and not comment
                          and not HEADING.match(content) and not content.startswith(("    ", ">")))
         if heading := HEADING.match(content):
+            if not containers and HEADING.match(structural.expandtabs(4)):
+                structural = structural.expandtabs(4).lstrip(" ")
             # A closing hash run requires a separator. Preserve C# and #123.
             content = re.sub(r"(?:^| )#+ *$", "", content[heading.end():])
         item_text = content if in_item and content.strip() else ""
@@ -362,13 +364,13 @@ def sections(text):
     for parsed in changelog_lines(lines[1:]):
         line, visible = parsed.original, parsed.structural
         if visible.startswith("## "):
-            found.append((line[3:].strip(), []))
+            found.append((visible[3:].strip(), []))
             has_kind = False
             continue
         if visible.startswith("### "):
             if not found:
                 raise Invalid(f"`{line}` comes before any `## ` section")
-            if line[4:].strip() not in KINDS:
+            if visible[4:].strip() not in KINDS:
                 raise Invalid(f"`{line}` in {found[-1][0]}: use one of " + ", ".join(f"`### {kind}`" for kind in KINDS))
             has_kind = True
         elif visible.startswith("#"):

@@ -206,12 +206,8 @@ pub fn hostedConcurrencyAcquire(handle: u64, key: abi.RocStr, limit: u64) callco
     }
 }
 
-fn testLimiter(max_keys: u64) !Limiter {
-    return Limiter.init(max_keys);
-}
-
 test "a key holds up to its limit and opens when one ends" {
-    var limiter = try testLimiter(10);
+    var limiter = try Limiter.init(10);
     defer limiter.deinit();
     const first = limiter.acquire("a", 2).acquired;
     const second = limiter.acquire("a", 2).acquired;
@@ -222,7 +218,7 @@ test "a key holds up to its limit and opens when one ends" {
 }
 
 test "limits of 0 and 1, and keys held apart" {
-    var limiter = try testLimiter(10);
+    var limiter = try Limiter.init(10);
     defer limiter.deinit();
     try std.testing.expect(limiter.acquire("a", 0) == Acquire.at_limit);
     try std.testing.expectEqual(@as(u64, 0), limiter.used);
@@ -232,7 +228,7 @@ test "limits of 0 and 1, and keys held apart" {
 }
 
 test "a full limiter refuses a new key, goes on with its keys, and opens when a key ends" {
-    var limiter = try testLimiter(2);
+    var limiter = try Limiter.init(2);
     defer limiter.deinit();
     const a = limiter.acquire("a", 5).acquired;
     _ = limiter.acquire("b", 5);
@@ -250,7 +246,7 @@ test "settings out of range are refused" {
 }
 
 test "keys stay reachable as others leave, across colliding probes" {
-    var limiter = try testLimiter(4);
+    var limiter = try Limiter.init(4);
     defer limiter.deinit();
     // Hashes chosen by hand so that they share and wrap around a table's probes.
     const end = limiter.slots.len - 1;
@@ -272,7 +268,7 @@ test "keys stay reachable as others leave, across colliding probes" {
 }
 
 test "many keys come and go: the table stays bounded and right" {
-    var limiter = try testLimiter(100);
+    var limiter = try Limiter.init(100);
     defer limiter.deinit();
     var name: [16]u8 = undefined;
     var held: [100][2]u64 = undefined;
@@ -289,7 +285,7 @@ test "many keys come and go: the table stays bounded and right" {
 }
 
 test "threads never go past the limit, and lose nothing" {
-    var limiter = try testLimiter(10);
+    var limiter = try Limiter.init(10);
     defer limiter.deinit();
     const Worker = struct {
         fn run(shared: *Limiter, inside: *std.atomic.Value(u32), over: *std.atomic.Value(bool)) void {

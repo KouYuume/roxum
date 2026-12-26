@@ -399,8 +399,8 @@ append_endpoints = |endpoints, methods, param_names, route, pattern| {
 ## merged or nested route reads as one pattern and static segments appear in
 ## the normalized form they match in. Escape literal braces so only parameters
 ## and catch-alls use the pattern syntax.
+render_route : List(Segment), List(Str) -> Str
 render_route = |segments, param_names| {
-	if segments == [Segment.Asterisk] { return "*" }
 	var $parts = []
 	var $name_index = 0
 	for segment in segments {
@@ -421,7 +421,7 @@ render_route = |segments, param_names| {
 				$parts = List.append($parts, "{*${list_get(param_names, $name_index)}}")
 				$name_index = $name_index + 1
 			}
-			Asterisk => { $parts = List.append($parts, "*") }
+			Asterisk => return "*"
 		}
 	}
 	"/${Str.join_with($parts, "/")}"

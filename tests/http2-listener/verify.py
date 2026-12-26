@@ -280,12 +280,13 @@ def verify(executable, unix, debug=False):
                     # Route limits can tighten the finite server cap. Whole and
                     # streamed adapters reject the first excess byte before EOF.
                     for route in ('/metadata-limit', '/metadata-stream', '/metadata-stream-default'):
-                        for size in (3, 4, 5):
+                        cap = 5 if route == '/metadata-stream-default' else 4
+                        for size in (cap - 1, cap, cap + 1):
                             stream += 2
-                            request(stream, route, body=b'x' * size, end=size <= 4)
+                            request(stream, route, body=b'x' * size, end=size <= cap)
                             receive([stream])
-                            assert headers[stream][':status'] == ('413' if size > 4 else '200')
-                            if size <= 4:
+                            assert headers[stream][':status'] == ('413' if size > cap else '200')
+                            if size <= cap:
                                 expected = (b'42|h2|' if route == '/metadata-limit' else b'') + b'x' * size
                                 assert bodies[stream] == expected
                             else:

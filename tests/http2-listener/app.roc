@@ -75,7 +75,7 @@ init! = |{}| {
 					Err(Missing) => Server.Count.Auto
 				},
 				maximum_body_bytes: settings.body_bytes ?? 1024,
-				maximum_streamed_body_bytes: Server.BodyLimit.Bytes(4),
+				maximum_streamed_body_bytes: Server.BodyLimit.Bytes(5),
 				http2_execution: execution,
 			},
 			access_log: Server.AccessLog.JsonLines,
@@ -602,7 +602,11 @@ duplex = Handler.duplex({
 				$state = { ..$state, ended: Bool.True }
 			}
 			Idle => {}
-			Failed(_) => return Ok(Handler.DuplexNext.Finish([ResponseHeader.{ name: HeaderName.("x-result"), value: "input-failed" }]))
+			Failed(Handler.StreamEnd.TooLarge) => return Ok(Handler.DuplexNext.Finish([
+				ResponseHeader.{ name: HeaderName.("x-result"), value: "too-large" },
+				ResponseHeader.{ name: HeaderName.("x-received"), value: HeaderValue.from_str($state.received.to_str()).map_err(|_| StreamClosed)? },
+			]))
+			Failed(_) => crash "unexpected duplex input failure"
 		}
 		if event.writable and $state.remaining > 0 {
 			count = if $state.remaining > 16384 {

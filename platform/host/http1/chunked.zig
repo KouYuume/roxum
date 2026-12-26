@@ -282,17 +282,11 @@ pub const Decoder = struct {
     }
 
     fn consumeAfterExtensionName(self: *Decoder, byte: u8) ?DecodeError {
-        if (syntax.isOptionalWhitespace(byte)) return null;
-        if (byte == ';') {
-            self.state = State.before_extension_name;
-            return null;
-        }
         if (byte == '=') {
             self.state = State.before_extension_value;
             return null;
         }
-        if (byte == '\n') return DecodeError.invalid_line_ending;
-        return DecodeError.invalid_chunk_extension;
+        return self.consumeExtensionSeparator(byte);
     }
 
     fn consumeBeforeExtensionValue(self: *Decoder, byte: u8) ?DecodeError {
@@ -310,11 +304,7 @@ pub const Decoder = struct {
 
     fn consumeExtensionToken(self: *Decoder, byte: u8) ?DecodeError {
         if (syntax.isToken(byte)) return null;
-        if (syntax.isOptionalWhitespace(byte)) {
-            self.state = State.extension_value_bws;
-            return null;
-        }
-        return self.consumeExtensionEnd(byte);
+        return self.consumeAfterExtensionValue(byte);
     }
 
     fn consumeExtensionQuoted(self: *Decoder, byte: u8) ?DecodeError {

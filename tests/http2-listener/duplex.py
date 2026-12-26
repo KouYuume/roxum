@@ -133,7 +133,7 @@ def verify_duplex(executable, unix):
                         ('/duplex-reject-end', b'', True),
                         ('/duplex-limit', b'AAA', False),
                         ('/duplex-limit', b'AAAA', False),
-                        ('/duplex-limit', b'aaaaa', False),
+                        ('/duplex-limit', b'AAAAA', False),
                     ):
                         sid = request(route)
                         receive(lambda: len(bodies[sid]) == 1024, hold=sid)
@@ -147,7 +147,9 @@ def verify_duplex(executable, unix):
                             flush()
                             receive(lambda: sid in ended)
                             if len(payload) > 4:
-                                assert trailers[sid]['x-result'] == 'input-failed'
+                                assert trailers[sid]['x-result'] == 'too-large'
+                                # A prefix may reach the handler before the limit trips.
+                                assert 0 <= int(trailers[sid]['x-received']) <= 4, trailers[sid]
                             else:
                                 assert trailers[sid]['x-received'] == str(len(payload))
                         wait_for_permit()

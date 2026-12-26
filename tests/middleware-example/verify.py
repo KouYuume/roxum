@@ -3,14 +3,13 @@
 allocator. A fresh process starts with no posts counted."""
 import http.client
 import json
-import os
 import pathlib
-import signal
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
 ALICE = {"Authorization": "Bearer alice-token"}
 ADMIN = {"Authorization": "Bearer admin-token"}
@@ -61,30 +60,32 @@ def request(port, method, path, headers, body):
 
 
 def main():
-    server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
-        port = read_port(server)
-        ready_workers(server)
-        for method, path, headers, body, status, expected, cache in CASES:
-            response, data = request(port, method, path, headers, body)
-            label = f"{method} {path} {headers}"
-            if response.status != status:
-                raise RuntimeError(f"{label}: status {response.status}, expected {status}: {data!r}")
-            if isinstance(expected, bytes) and data != expected:
-                raise RuntimeError(f"{label}: body {data!r}, expected {expected!r}")
-            if isinstance(expected, (list, dict)) and json.loads(data) != expected:
-                raise RuntimeError(f"{label}: body {data!r}, expected {expected!r}")
-            if response.getheader("cache-control") != cache:
-                raise RuntimeError(f"{label}: cache-control {response.getheader('cache-control')!r}, expected {cache!r}")
-            if status == 401 and response.getheader("www-authenticate") != "Bearer":
-                raise RuntimeError(f"{label}: www-authenticate {response.getheader('www-authenticate')!r}")
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=10) != 0:
-            raise RuntimeError(f"server exited with {server.returncode}")
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait()
+    with tempfile.TemporaryFile(mode="w+", errors="replace") as log, subprocess.Popen(
+        [sys.argv[1]], stdout=subprocess.PIPE, stderr=log, text=True, start_new_session=True
+    ) as server:
+        try:
+            port = read_port(server)
+            ready_workers(server)
+            for method, path, headers, body, status, expected, cache in CASES:
+                response, data = request(port, method, path, headers, body)
+                label = f"{method} {path} {headers}"
+                if response.status != status:
+                    raise RuntimeError(f"{label}: status {response.status}, expected {status}: {data!r}")
+                if isinstance(expected, bytes) and data != expected:
+                    raise RuntimeError(f"{label}: body {data!r}, expected {expected!r}")
+                if isinstance(expected, (list, dict)) and json.loads(data) != expected:
+                    raise RuntimeError(f"{label}: body {data!r}, expected {expected!r}")
+                if response.getheader("cache-control") != cache:
+                    raise RuntimeError(f"{label}: cache-control {response.getheader('cache-control')!r}, expected {cache!r}")
+                if status == 401 and response.getheader("www-authenticate") != "Bearer":
+                    raise RuntimeError(f"{label}: www-authenticate {response.getheader('www-authenticate')!r}")
+        finally:
+            status = stop(server)
+        log.seek(0)
+        output = log.read()
+        if status != 0:
+            raise RuntimeError(f"server exited with {status}: {output}")
+        check_contract_markers(output, len(CASES))
     print("PASS — examples/middleware")
 
 

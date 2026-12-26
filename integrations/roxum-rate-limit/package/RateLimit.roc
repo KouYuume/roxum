@@ -100,8 +100,8 @@ estimate = |counts| {
 	weighted.to_u64_wrap() + counts.current
 }
 
-# The earliest the client could be let in: the counts change no sooner than the
-# window's end.
+# Suggest retrying at the next window boundary. The weighted estimate may
+# fall below the limit earlier or still exceed it at that point.
 too_many : RateCounter.Counts -> Reply
 too_many = |counts| {
 	seconds = (counts.window_ms - counts.elapsed_ms + 999) / 1000

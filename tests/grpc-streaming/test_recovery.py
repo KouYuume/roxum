@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from h2.events import DataReceived, ResponseReceived, StreamEnded, TrailersReceived
+from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset, TrailersReceived
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ('tests/grpc-streaming', 'tests/support', 'tests/grpc-unary', 'zig-out/grpc-streaming')]
@@ -128,6 +128,23 @@ class RecoveryTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(AssertionError, 'duplex input'):
                         verify.wait_for_observation(observe, 0)
+
+    def test_reset_identifies_active_rpc_during_echo(self):
+        for sid in (1, 3):
+            with self.subTest(reset=sid):
+                peer = pressure.Peer(Mock())
+                peer.begin('Watch', 2)
+                peer.h2.receive_data = Mock(return_value=[
+                    ResponseReceived(stream_id=1, headers=[(':status', '200')]),
+                    StreamReset(stream_id=sid, error_code=8, remote_reset=True),
+                ])
+                with self.assertRaises(AssertionError) as failure:
+                    peer._echo(pressure.time.monotonic() + 5)
+                text = str(failure.exception)
+                self.assertIn(f"stream_id:{sid}", text)
+                self.assertIn("1, 'Watch'", text)
+                self.assertIn("3, 'Echo'", text)
+                self.assertIn("(':status', '200')", text)
 
     def test_echo_requires_http_success_one_status_and_expected_payload(self):
         for code, values, text in [

@@ -9,7 +9,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, read_port, stop
 
 
 def get(port, path='/'):
@@ -73,6 +73,7 @@ def main():
                 log.seek(0)
                 output = log.read().decode(errors='replace')
                 assert status == 0, output
+        check_contract_markers(output, 2)
         worker.join(timeout=12)
         assert not worker.is_alive(), 'upstream did not stop'
         assert not errors, errors
