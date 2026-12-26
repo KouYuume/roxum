@@ -34,6 +34,12 @@ RELEASED = """# Changelog
 
 
 class Sections(unittest.TestCase):
+    def test_indented_release_heading_separates_older_entries(self):
+        for spaces in range(4):
+            text = RELEASED.replace("- A change.", "").replace("## 0.1.0", " " * spaces + "## 0.1.0")
+            with self.subTest(spaces=spaces), self.assertRaisesRegex(Invalid, "has no entries"):
+                release_version.release_version(manifest(), text)
+
     def test_accepts_unreleased_then_releases_newest_first(self):
         titles = [title for title, _ in release_version.sections(RELEASED)]
         self.assertEqual(titles, ["Unreleased", "0.2.0", "0.1.0"])

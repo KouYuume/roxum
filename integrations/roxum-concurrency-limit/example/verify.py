@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
 from http_status import read_status, remaining  # noqa: E402
-from roxum_process import read_port, ready_workers, stop  # noqa: E402
+from roxum_process import await_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
 def get(port, path):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -83,6 +83,9 @@ def main(executable):
                 check_limit(resources, port)
                 check_keys(resources, port)
                 check_full(resources, port)
+                # Completed requests in check_limit, check_keys and check_full.
+                # Later cases deliberately crash, disconnect or retry.
+                await_contract_markers(diagnostics, 9 + 6 + 6)
                 check_ends(port)
                 assert ready_workers(server) == workers, "worker changed during stream recovery"
                 check_held_count(port)

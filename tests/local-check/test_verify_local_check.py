@@ -20,6 +20,13 @@ DISTRIBUTION = "libraries/roc-protobuf/DISTRIBUTION.md"
 
 
 class RunnerTests(unittest.TestCase):
+    def test_repeated_only_cannot_silently_drop_a_group(self):
+        result = subprocess.run([sys.executable, str(ROOT / "tools/check.py"), "--list",
+                                 "--only", "test-files", "--only", "test-cookie"],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--only can be specified once", result.stderr)
+
     def test_optimized_python_cannot_run_checks(self):
         result = subprocess.run([sys.executable, "-O", str(ROOT / "tools/check.py"), "--list"],
                                 text=True, capture_output=True)

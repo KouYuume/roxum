@@ -14,7 +14,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 # Appears only as a value in the override files; never in any output.
 SENSITIVE = "value-9d2e4b"
@@ -36,7 +36,7 @@ def check(label, actual, expected):
         raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-def serve(executable, directory, contract_alloc, expected_config):
+def serve(executable, directory, expected_config):
     with tempfile.TemporaryFile() as output:
         server = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE, stderr=output, text=True,
                                   start_new_session=True)
@@ -45,11 +45,12 @@ def serve(executable, directory, contract_alloc, expected_config):
             check("merged settings", get(port, "/config"), expected_config)
             check("base settings", get(port, "/base"), BASE)
         finally:
-            stop(server)
+            status = stop(server)
         output.seek(0)
         log = output.read().decode(errors="replace")
-        if contract_alloc and log.count("roxum-contract-request-ok") != 2:
-            raise RuntimeError(f"expected 2 contract markers:\n{log}")
+        if status != 0:
+            raise RuntimeError(f"server exited with status {status}: {log}")
+        check_contract_markers(log, 2)
 
 
 def refuse(executable, directory, label, expected_message):
@@ -62,7 +63,7 @@ def refuse(executable, directory, label, expected_message):
         raise RuntimeError(f"{label}: a value appeared in the startup error")
 
 
-def main(executable, aligned_model, contract_alloc):
+def main(executable, aligned_model):
     with tempfile.TemporaryDirectory() as directory:
         config = pathlib.Path(directory) / "config"
         local = config / "local.toml"
@@ -90,7 +91,7 @@ def main(executable, aligned_model, contract_alloc):
         # Cover nested references and a scalar with stricter alignment than a pointer.
         for app in (executable, aligned_model):
             subprocess.run([app, "--check-init"], cwd=directory, check=True, timeout=10)
-        serve(executable, directory, contract_alloc, BASE)
+        serve(executable, directory, BASE)
 
         # Roc hands the model to the host before the host validates this endpoint.
         local.write_text('[listen]\npath = ""\n')
@@ -112,7 +113,7 @@ def main(executable, aligned_model, contract_alloc):
             '[log]\n'
             'level = "debug"\n'
             'json = true\n')
-        serve(executable, directory, contract_alloc, "\n".join([
+        serve(executable, directory, "\n".join([
             "name=config-test",
             "database=db.internal:5432",
             "replicas=replica-c",
@@ -142,4 +143,4 @@ def main(executable, aligned_model, contract_alloc):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], os.environ.get("ROXUM_CONTRACT_ALLOC") == "1")
+    main(sys.argv[1], sys.argv[2])

@@ -1,4 +1,5 @@
 """Bounded output, peer progress and repeated cancellation on production listeners."""
+from collections import deque
 from contextlib import ExitStack
 import subprocess
 import tempfile
@@ -25,6 +26,7 @@ def terminal_fields(headers):
 class Peer:
     def __init__(self, sock):
         self.sock = sock
+        self.history = deque(maxlen=32)
         self.connection_consumed = 0
         self.pending = []
         self.h2 = H2Connection(config=H2Configuration(header_encoding='utf-8'))
@@ -37,6 +39,7 @@ class Peer:
 
     def begin(self, method, count, mode=''):
         stream = self.h2.get_next_available_stream_id()
+        self.history.append((time.monotonic(), stream, method))
         self.h2.send_headers(stream, [(':method', 'POST'), (':scheme', scheme(self.sock)),
             (':authority', 'localhost'), (':path', '/streaming.Updates/' + method),
             ('content-type', 'application/grpc'), ('te', 'trailers')])
@@ -91,7 +94,11 @@ class Peer:
         assert data, 'unexpected disconnect'
         events = self.h2.receive_data(data)
         for event in events:
-            assert not isinstance(event, StreamReset), event
+            if isinstance(event, (ResponseReceived, TrailersReceived)):
+                self.history.append((time.monotonic(), event.stream_id, event.headers))
+            if isinstance(event, StreamReset):
+                self.history.append((time.monotonic(), event.stream_id, event))
+                raise AssertionError(f"remote reset {event}, recent RPCs (monotonic seconds, stream, event): {list(self.history)}")
             if isinstance(event, DataReceived):
                 # Keep connection credit available while withholding stream credit.
                 self.connection_consumed += event.flow_controlled_length
@@ -169,6 +176,7 @@ class Peer:
         return stream
 
     def reset(self, stream):
+        self.history.append((time.monotonic(), stream, "local reset"))
         self.h2.reset_stream(stream)
         self.flush()
         self.echo()
@@ -304,6 +312,7 @@ def verify(executable, unix, mode, backend):
             if unix and mode != 'proxy':
                 assert 'the drain timeout passed; 1 connections were cut' in diagnostic, diagnostic
         except BaseException:
+            print('pressure failure', mode, 'Unix' if unix else 'TCP', backend)
             if process is not None:
                 print('supervisor exit', process.poll(), 'initial workers', workers, 'current workers', children(process.pid))
             errors.seek(0)

@@ -15,7 +15,7 @@ from h2.connection import H2Connection
 from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, StreamEnded, StreamReset
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
-from roxum_process import read_port, stop
+from roxum_process import check_contract_markers, read_port, stop
 
 
 class BrokerRequest(socketserver.StreamRequestHandler):
@@ -145,14 +145,19 @@ def verify(executable, http2):
         thread = threading.Thread(target=broker.serve_forever)
         thread.start()
         try:
-            with subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
-                                  start_new_session=True) as process:
+            with tempfile.TemporaryFile(mode="w+", errors="replace") as log, subprocess.Popen(
+                    [executable], cwd=directory, stdout=subprocess.PIPE, stderr=log,
+                    start_new_session=True) as process:
                 try:
                     port = read_port(process)
                     (verify_http2 if http2 else verify_http1)(port, broker)
                 finally:
                     status = stop(process)
-                assert status == 0, status
+                log.seek(0)
+                output = log.read()
+                assert status == 0, (status, output)
+                # Three publishes with a subscriber and two after disconnect.
+                check_contract_markers(output, 5)
         finally:
             broker.shutdown()
             thread.join()

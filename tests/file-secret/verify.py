@@ -12,11 +12,10 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import await_contract_markers, check_contract_markers, read_port, stop  # noqa: E402
 
 ENV_SECRET = "env-secret-7f3a9c"
 FILE_SECRET = "file-secret-c41b2e"
@@ -32,7 +31,7 @@ def check(label, actual, expected):
         raise RuntimeError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-def main(executable, contract_alloc):
+def main(executable):
     with tempfile.TemporaryDirectory() as directory:
         data = pathlib.Path(directory) / "data"
         data.mkdir()
@@ -61,27 +60,17 @@ def main(executable, contract_alloc):
                 check("file secret", get(port, "/sha256/file"), hashlib.sha256(FILE_SECRET.encode()).hexdigest())
                 check("exposed", get(port, "/exposed"), "SecretExposed")
                 requests = 9
-                if contract_alloc:
-                    # Receiving the response can precede the worker's final
-                    # allocation check. SIGTERM must not race that check.
-                    # pread leaves the shared child/file offset untouched.
-                    deadline = time.monotonic() + 5
-                    while True:
-                        log = os.pread(output.fileno(), os.fstat(output.fileno()).st_size, 0)
-                        if log.count(b"roxum-contract-request-ok") >= requests:
-                            break
-                        if time.monotonic() >= deadline:
-                            raise RuntimeError(f"request checks did not finish:\n{log.decode(errors='replace')}")
-                        time.sleep(0.01)
+                await_contract_markers(output, requests)
             finally:
-                stop(server)
+                status = stop(server)
             output.seek(0)
             log = output.read().decode(errors="replace")
             for secret in (ENV_SECRET, FILE_SECRET):
                 if secret in log:
                     raise RuntimeError("a secret appeared in the server's output")
-            if contract_alloc and log.count("roxum-contract-request-ok") != requests:
-                raise RuntimeError(f"expected {requests} contract markers:\n{log}")
+            if status != 0:
+                raise RuntimeError(f"server exited with status {status}")
+            check_contract_markers(log, requests)
 
         # Without the injected secret, init! fails and the server exits.
         missing = {key: value for key, value in os.environ.items() if key != "ROXUM_TEST_SECRET"}
@@ -93,4 +82,4 @@ def main(executable, contract_alloc):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], os.environ.get("ROXUM_CONTRACT_ALLOC") == "1")
+    main(sys.argv[1])

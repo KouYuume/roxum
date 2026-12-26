@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 KEY = "current-key-7f3a"
 OLD_KEY = "previous-key-91bc"
@@ -71,7 +71,11 @@ CASES = [
 
 def main(executable):
     environment = {**os.environ, "ROXUM_COOKIE_KEY": KEY, "ROXUM_COOKIE_OLD_KEY": OLD_KEY}
-    errors = tempfile.TemporaryFile("w+")
+    with tempfile.TemporaryFile("w+", errors="replace") as errors:
+        verify(executable, environment, errors)
+
+
+def verify(executable, environment, errors):
     server = subprocess.Popen([executable], env=environment, stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True)
     try:
         port = read_port(server)
@@ -100,7 +104,12 @@ def main(executable):
             raise RuntimeError("the second Cookie field was not read")
         connection.close()
     finally:
-        stop(server)
+        status = stop(server)
+    errors.seek(0)
+    output = errors.read()
+    if status != 0:
+        raise RuntimeError(f"server exited with status {status}: {output}")
+    check_contract_markers(output, len(CASES) * 10 + 1)
 
 
 if __name__ == "__main__":
