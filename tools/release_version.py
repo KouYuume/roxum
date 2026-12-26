@@ -61,7 +61,12 @@ PAIRED_TAG = (
     r"bdi|bdo|ruby|rt|rp|rb|rtc|label|data|font|big|strike|tt|acronym|nobr)"
 )
 EMPTY_TAG = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>)"
-INVISIBLE = rf"(?:{EMPTY_TAG}|\s|<!--(?:(?!-->).)*-->)"
+# Soft hyphens, zero-width characters and directional controls alone show no text.
+# Keep them in the Markdown source so they cannot join separate pieces of markup.
+BLANK_CHAR = r"[\s\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]"
+BLANK_TEXT = re.compile(rf"{BLANK_CHAR}*")
+# A backslash makes a hard break only before a newline within the same paragraph.
+INVISIBLE = rf"(?:{EMPTY_TAG}|{BLANK_CHAR}|\\\n|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
@@ -188,7 +193,7 @@ def empty_inline_end(content, pos, references, *, in_label=False):
             pos = token.end()
         elif entity := ENTITY.match(content, pos):
             # Character references are text and cannot introduce fresh markup.
-            if not html.unescape(entity[0]).isspace():
+            if not BLANK_TEXT.fullmatch(html.unescape(entity[0])):
                 return None
             pos = entity.end()
         elif marker := EMPHASIS.match(content, pos):
@@ -291,14 +296,15 @@ def changelog_lines(lines):
         if new_block or starts_item or not content.strip():
             paragraph = False
         marker = FENCE.match(content)
+        in_item = any(indent is not None for indent in containers)
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""
-            literal = bool(fence and content.strip() and any(indent is not None for indent in containers))
+            literal = bool(fence and in_item and not BLANK_TEXT.fullmatch(content))
             yield ChangelogLine(line, "", literal=literal)
             continue
-        in_item = any(indent is not None for indent in containers)
-        if in_item and not paragraph and not comment and content.startswith("    ") and content.strip():
+        if (in_item and not paragraph and not comment and content.startswith("    ")
+                and not BLANK_TEXT.fullmatch(content)):
             yield ChangelogLine(line, line, content, literal=True)
             continue
         if not comment and not paragraph:

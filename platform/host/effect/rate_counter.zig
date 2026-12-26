@@ -285,12 +285,28 @@ test "reading records nothing" {
     try std.testing.expectEqual(@as(u64, 1), counter.add("b", 0, 1000).?.current);
 }
 
-test "a count stops at its largest value, and a clock behind the start counts as the start" {
-    var counter = try testCounter(10, 2);
+test "both first and subsequent additions saturate at the per-window count limit" {
+    var counter = try testCounter(10, 4);
     defer counter.deinit();
-    try std.testing.expectEqual(@as(u64, std.math.maxInt(u32)), counter.add("a", std.math.maxInt(u64), 1000).?.current);
-    try std.testing.expectEqual(@as(u64, std.math.maxInt(u32)), counter.add("a", 1, 1000).?.current);
-    try std.testing.expectEqual(@as(u64, 1), counter.add("b", 1, 0).?.current);
+    const limit: u64 = std.math.maxInt(u32);
+    const now = counter.start_ns;
+    try std.testing.expectEqual(limit - 1, counter.add("steps", limit - 1, now).?.current);
+    try std.testing.expectEqual(limit, counter.add("at", limit, now).?.current);
+    try std.testing.expectEqual(limit, counter.add("above", limit + 1, now).?.current);
+    try std.testing.expectEqual(limit, counter.add("maximum", std.math.maxInt(u64), now).?.current);
+
+    try std.testing.expectEqual(limit, counter.add("steps", 1, now).?.current);
+    try std.testing.expectEqual(limit, counter.add("steps", 1, now).?.current);
+    try std.testing.expectEqual(limit, counter.add("steps", std.math.maxInt(u64), now).?.current);
+    const next = counter.add("steps", 1, now + counter.window_ns).?;
+    try std.testing.expectEqual(limit, next.previous);
+    try std.testing.expectEqual(@as(u64, 1), next.current);
+}
+
+test "a clock behind the start counts as the start" {
+    var counter = try testCounter(10, 1);
+    defer counter.deinit();
+    try std.testing.expectEqual(Counts{ .current = 1, .previous = 0, .elapsed_ms = 0 }, counter.add("a", 1, 0).?);
 }
 
 test "settings out of range are refused" {

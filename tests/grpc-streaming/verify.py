@@ -297,6 +297,59 @@ def verify_upload(channel, transport):
                 assert not output
 
 
+def check_watch_expiry(elapsed, seconds):
+    # Allow a millisecond of clock rounding and less than a second for delivery.
+    assert seconds - .001 <= elapsed < seconds + 1, (elapsed, seconds)
+
+
+def verify_watch(transport, mode, timeout=None, seconds=None):
+    first = input_lifecycle.envelope(messages.Update(sequence=0, text='item'))
+    body = input_lifecycle.envelope(messages.Request(count=2, mode=mode))
+    with transport.connect() as sock:
+        started = time.monotonic()
+        client = input_lifecycle.begin(sock, '/streaming.Updates/Watch', timeout)
+        client.send_data(1, body, end_stream=True)
+        sock.sendall(client.data_to_send())
+        initial, output, terminal = [], bytearray(), []
+        ended = released = False
+        while not ended:
+            if seconds is not None:
+                remaining = started + seconds + 1 - time.monotonic()
+                assert remaining > 0, 'Watch deadline trailers arrived too late'
+                sock.settimeout(remaining)
+            wire = sock.recv(65536)
+            assert wire
+            for event in client.receive_data(wire):
+                assert not isinstance(event, StreamReset), event
+                if isinstance(event, ResponseReceived):
+                    initial.append(event.headers)
+                elif isinstance(event, DataReceived):
+                    output.extend(event.data)
+                    client.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
+                elif isinstance(event, TrailersReceived):
+                    terminal.append(event.headers)
+                elif isinstance(event, StreamEnded):
+                    ended = True
+            if mode == 'gated' and not released and len(output) >= len(first):
+                # The producer can proceed only after this peer sees the full first reply.
+                assert output == first and not ended, 'producer completed before peer observation'
+                with transport.channel() as channel:
+                    reply = services.UpdatesStub(channel).Echo(messages.Request(mode='release', count=42), timeout=5)
+                    assert reply.sequence == 42
+                released = True
+            sock.sendall(client.data_to_send())
+        assert len(initial) == len(terminal) == 1, (initial, terminal)
+        input_lifecycle.check_initial_fields(initial[0])
+        status = pressure.terminal_fields(terminal[0])['grpc-status']
+        if mode == 'deadline':
+            check_watch_expiry(time.monotonic() - started, seconds)
+            assert output == first and status == '4', (output, terminal)
+            assert [v for k, v in terminal[0] if k == 'grpc-message'] == ['deadline%20exceeded'], terminal
+        else:
+            second = input_lifecycle.envelope(messages.Update(sequence=1, text='item'))
+            assert released and output == first + second and status == '0', (output, terminal)
+
+
 def verify(executable, unix, transport_mode, backend):
     with tempfile.TemporaryDirectory(prefix='roxum-grpc-stream-', dir='/tmp') as directory:
         with tempfile.TemporaryFile(mode='w+') as errors, ExitStack() as stack:
@@ -351,64 +404,19 @@ def verify(executable, unix, transport_mode, backend):
                     ):
                         received, call = stream(count, mode)
                         assert len(received) == accepted and call.code() == code, (mode, received, call.code(), call.details())
-                    # The client deadline is long; the server's metadata-anchored
-                    # duration triggers status 4 after the first message.
+                    # grpcio can synthesize DEADLINE_EXCEEDED at its own five-second timeout.
+                    started = time.monotonic()
                     received, call = stream(2, 'deadline')
-                    assert [m.sequence for m in received] == [0]
+                    check_watch_expiry(time.monotonic() - started, 2)
+                    assert received == [messages.Update(sequence=0, text='item')]
                     assert call.code() == grpc.StatusCode.DEADLINE_EXCEEDED
+                    assert call.details() == 'deadline exceeded', call.details()
                     assert stub.Echo(messages.Request(count=42), timeout=5).sequence == 42
-                # The producer is held by an explicit peer-observation latch.
-                # It cannot finish until this client has received a full message.
-                for mode in ('gated', 'deadline'):
-                    with transport.connect() as sock:
-                        client = H2Connection(config=H2Configuration(client_side=True, header_encoding='utf-8'))
-                        client.initiate_connection()
-                        body = messages.Request(count=2, mode=mode).SerializeToString()
-                        headers = [(':method', 'POST'), (':scheme', scheme(sock)), (':authority', 'localhost'),
-                                   (':path', '/streaming.Updates/Watch'), ('content-type', 'application/grpc'), ('te', 'trailers')]
-                        if mode == 'deadline':
-                            headers.append(('grpc-timeout', '1S'))
-                        client.send_headers(1, headers)
-                        client.send_data(1, b'\0' + len(body).to_bytes(4, 'big') + body, end_stream=True)
-                        sock.sendall(client.data_to_send())
-                        output, terminal, ended = b'', [], False
-                        first_seen = False
-                        while not ended:
-                            wire = sock.recv(65536)
-                            assert wire
-                            for event in client.receive_data(wire):
-                                assert not isinstance(event, StreamReset), event
-                                if isinstance(event, ResponseReceived):
-                                    input_lifecycle.check_initial_fields(event.headers)
-                                elif isinstance(event, DataReceived):
-                                    output += event.data
-                                    client.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
-                                elif isinstance(event, TrailersReceived):
-                                    terminal.append(pressure.terminal_fields(event.headers))
-                                elif isinstance(event, StreamEnded):
-                                    ended = True
-                            if not first_seen and len(output) >= 5 and len(output) >= 5 + int.from_bytes(output[1:5], 'big'):
-                                first_seen = True
-                                if mode == 'gated':
-                                    assert not ended, 'producer completed before peer observation'
-                                    with transport.channel() as release_channel:
-                                        reply = services.UpdatesStub(release_channel).Echo(messages.Request(mode='release', count=42), timeout=5)
-                                        assert reply.sequence == 42
-                            sock.sendall(client.data_to_send())
-                        # A raw peer cannot synthesize DEADLINE_EXCEEDED: status4
-                        # must arrive in the server's terminal HEADERS, once.
-                        assert len(terminal) == 1
-                        assert terminal[0]['grpc-status'] == ('4' if mode == 'deadline' else '0'), terminal
-                        if mode == 'deadline':
-                            assert terminal[0]['grpc-message'] == 'deadline%20exceeded'
-                        decoded = []
-                        while output:
-                            assert len(output) >= 5 and output[0] == 0
-                            length = int.from_bytes(output[1:5], 'big')
-                            assert len(output) >= length + 5
-                            decoded.append(messages.Update.FromString(output[5:5 + length]))
-                            output = output[5 + length:]
-                        assert [m.sequence for m in decoded] == ([0] if mode == 'deadline' else [0, 1])
+                verify_watch(transport, 'gated')
+                # A shorter client timeout wins. A missing or longer one leaves
+                # the two-second service cap in effect on the wire.
+                for timeout, seconds in (('1S', 1), (None, 2), ('5S', 2)):
+                    verify_watch(transport, 'deadline', timeout, seconds)
                 assert stop(process) == 0
                 errors.seek(0)
                 diagnostic = errors.read()

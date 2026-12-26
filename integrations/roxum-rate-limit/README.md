@@ -30,6 +30,8 @@ per_minute = RateCounter.new!({ window_seconds: 60, max_keys: 100000 })?
 ```
 
 `limit` applies over about a window: this window's count, plus the window before weighted by what is left of this one.
+Each key's count stops at 4,294,967,295 in each window. Further additions to a saturated count have no effect.
+For `RateLimit.check!` to detect a count above the limit within a single window, choose a limit below this maximum.
 
 ## Limits only an app can count
 
@@ -48,6 +50,9 @@ if password_matches {
 ```
 
 ## When the counter is full
+
+`RateCounter.add!(counter, key, 0)` reads the same counts as `RateCounter.counts!(counter, key)` without
+recording a new key. This read succeeds even when the window is full.
 
 A client can send as many keys as it likes, so keep them from reaching the counter: limit by address first, and count by
 user name only for users that exist. An attacker with many addresses can still fill it. Then a new key is not recorded,

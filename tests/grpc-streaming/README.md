@@ -16,8 +16,13 @@ application failure before and after output, invalid success-as-failure status,
 message encoding/count/payload bounds, execution expiry after a message, and Unary
 coexistence. A raw HTTP/2 client releases a producer latch only after receiving
 the first complete envelope, then verifies ordered output and one final status.
-It also checks the actual deadline trailers independently of grpcio's local
-deadline synthesis. Multiple short header names and
+For deadline expiry, the raw client sends one request with no `grpc-timeout`,
+one with `1S` and one with `5S`. The two-second service cap applies unless the
+client asks for a shorter deadline. Each call must return one complete message
+and terminal trailers with exactly one status 4 and one `deadline%20exceeded`
+diagnostic. Both the raw and grpcio checks allow one millisecond for clock
+rounding and less than a second for delivery. This excludes a timeout
+synthesized locally by grpcio at five seconds. Multiple short header names and
 values exercise the host's inline Roc-string ownership across trailer conversion.
 
 The same assertions run through a hash-pinned nginx TLS proxy with both TCP and

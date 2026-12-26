@@ -283,6 +283,9 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_items_without_visible_change_text(self):
         for item in ("- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
+                     "- \u200b", "- &#8203;", "- &#x200B;", "- &ZeroWidthSpace;", "- **[&#8203;](/guide)**",
+                     "- &shy;&zwj;&NoBreak;", "- \u2066&lrm;\u2069", "-     \u200b",
+                     "- \\\n  <br>", "- <br>\\\n  &#8203;", "- [\\\n  <br>](/guide)",
                      "- [ref\n  label]: /guide", "- [][ref label]\n\n[ref\nlabel]: /guide",
                      "- **[<br>][]**\n\n[<br>]: /guide", "- **[<br>]**\n\n[<br>]: /guide",
                      "- [ref]:\n  /guide\nOutside.\n\n  Actual text.", "- [ref]:\n  /guide\n[other]: /next\n  Actual text.",
@@ -321,6 +324,9 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_visible_item_text_counts_in_both_sections(self):
         for item in ("- **[](/guide)**\n  <div>Inside.</div>", "- **[](/guide)**\n<span>Inside.</span>",
+                     "- \u200bFix", "- &#8203;Fix", "- &ZeroWidthSpace;Fix", "- [Fix\u200b](/guide)",
+                     "- \u2066Fix\u2069", "- <b\u200br>", "-     &#8203;",
+                     "- \\\n  Fix", "- Fix\\\n  <br>", "- \\", "- \\\\\n  <br>", "- &#92;\n  <br>",
                      "- [ref\n  label]: /guide\n  x", "- [x][ref label]\n\n[ref\nlabel]: /guide",
                      "- **[<br>][]**", "- **[<br>]**", "- **[<br>x][]**\n\n[<br>x]: /guide",
                      "- [ref]:\n  /guide\n  Inside.\n\n  Actual text.", "- [ref]:\n  /guide\n  [other]: /next\n  Actual text.",
@@ -386,12 +392,13 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_fenced_item_requires_visible_content(self):
         for marker in ("~~~", "```"):
-            for content in ("", "   ", "x"):
+            for content, visible in (("", False), ("   ", False), ("\u200b", False),
+                                     ("x", True), ("&#8203;", True), ("\\", True)):
                 item = f"- {marker}roc\n  {content}\n  {marker}"
                 released = RELEASED.replace("- A change.", item)
                 pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Added\n\n{item}")
                 with self.subTest(item=item):
-                    valid, invalid = (released, pending) if content.strip() else (pending, released)
+                    valid, invalid = (released, pending) if visible else (pending, released)
                     self.assertEqual(release_version.release_version(manifest(), valid), "0.2.0")
                     with self.assertRaises(Invalid):
                         release_version.release_version(manifest(), invalid)

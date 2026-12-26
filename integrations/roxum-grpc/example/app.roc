@@ -30,7 +30,21 @@ init! = |{}| Ok({
 	},
 })
 
-routes = GreeterService.register(Router.new, { call_greet!: greet!, call_watch!: watch!, call_countgreetings!: count_greetings!, duplex_converse: converse }, { unary: { request_bytes: 1024, response_bytes: 1024, status_bytes: 128, metadata: GrpcMetadata.defaults }, streaming: GrpcServerStream.defaults }, ProtobufWire.default_limits)
+# Greet adds "Hello ". The shared streaming budget also allows Watch's
+# two-byte suffix and a wider Protobuf length prefix at the 2 MiB boundary.
+unary_bytes = 1024.U64
+
+streaming = GrpcServerStream.defaults
+
+routes = GreeterService.register(
+	Router.new,
+	{ call_greet!: greet!, call_watch!: watch!, call_countgreetings!: count_greetings!, duplex_converse: converse },
+	{
+		unary: { request_bytes: unary_bytes, response_bytes: unary_bytes + 6, status_bytes: 128, metadata: GrpcMetadata.defaults },
+		streaming: { ..streaming, response_bytes: streaming.request_bytes + 9 },
+	},
+	ProtobufWire.default_limits,
+)
 
 greet! = |_model, Greeting.(input), metadata| {
 	Log.info!("Greeting RPC received")

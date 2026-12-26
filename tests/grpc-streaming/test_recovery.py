@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from h2.events import DataReceived, ResponseReceived, StreamEnded, TrailersReceived
 
@@ -25,6 +25,48 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_watch_expiry_requires_the_effective_deadline(self):
+        for seconds in (1, 2):
+            for elapsed in (seconds - .001, seconds, seconds + .001, seconds + .999):
+                verify.check_watch_expiry(elapsed, seconds)
+            # Reject early expiry, late delivery and grpcio's own five-second timeout.
+            for elapsed in (seconds - .002, seconds + 1, seconds + 1.001, 5):
+                with self.subTest(seconds=seconds, elapsed=elapsed), self.assertRaises(AssertionError):
+                    verify.check_watch_expiry(elapsed, seconds)
+
+    def test_watch_requires_one_reply_and_one_deadline_diagnostic(self):
+        first = input_lifecycle.envelope(verify.messages.Update(sequence=0, text='item'))
+        status = [('grpc-status', '4')]
+        detail = [('grpc-message', 'deadline%20exceeded')]
+        for body, fields, elapsed in [
+            (first, status + detail, 2),
+            (first, status + detail, 3),
+            (first, [], 2),
+            (first, status, 2),
+            (first, status * 2 + detail, 2),
+            (first, status + detail * 2, 2),
+            (b'', status + detail, 2),
+            (first * 2, status + detail, 2),
+        ]:
+            with self.subTest(size=len(body), fields=fields, elapsed=elapsed), patch.object(
+                verify, 'time', Clock()
+            ) as clock, patch.object(input_lifecycle, 'begin') as begin:
+                transport = MagicMock()
+
+                def receive(_wire):
+                    clock.now = elapsed
+                    return [ResponseReceived(stream_id=1, headers=[(':status', '200')]),
+                            DataReceived(stream_id=1, data=body, flow_controlled_length=len(body)),
+                            TrailersReceived(stream_id=1, headers=fields),
+                            StreamEnded(stream_id=1)]
+
+                begin.return_value.receive_data.side_effect = receive
+                if body == first and fields == status + detail and elapsed == 2:
+                    verify.verify_watch(transport, 'deadline', None, 2)
+                else:
+                    with self.assertRaises(AssertionError):
+                        verify.verify_watch(transport, 'deadline', None, 2)
+
     def test_finite_status_must_appear_once_in_trailers(self):
         for convert in (str, str.encode):
             def fields(name, values):

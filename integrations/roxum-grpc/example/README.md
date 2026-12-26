@@ -7,8 +7,16 @@ one count, including zero for an empty stream. `Converse` replies to names
 while the request stream is open.
 `Greet` returns a greeting, initial `service` metadata, and the request's `request-bin`
 metadata as trailers. An empty name returns `INVALID_ARGUMENT`. The generated
-route installs `grpc-timeout` before body reception. Message and body limits are
-explicit in `app.roc`.
+route installs `grpc-timeout` before body reception.
+
+The [service limits](app.roc) count encoded Protobuf bytes. `Greet` accepts
+1,024 bytes and allows 1,030 bytes for the reply, including the six bytes of
+`Hello `. The streaming methods share a 2 MiB request limit per message. Their
+reply limit allows nine extra bytes for the greeting, the space and digit in
+`Watch`, and a possible extra byte in the Protobuf string length prefix.
+The HTTP/2 host also limits finite request bodies to 4,096 bytes including the
+five-byte envelope, so `Watch` accepts up to 4,091 Protobuf bytes. This body cap
+does not apply to the streamed input of `Converse` or `CountGreetings`.
 
 From the repository root, with the [pinned toolchain](../../../docs/toolchain.md):
 
@@ -42,7 +50,8 @@ zig-out/grpc-example/venv/bin/python integrations/roxum-grpc/example/generate.py
 ```
 
 Use `python3 tools/check.py --only test-grpc-example` to run the two-thread server on
-dev and speed with both allocators. The more exhaustive protocol, deadline and
+dev and speed with both allocators. The checks include requests just below,
+at and above each greeting limit. The more exhaustive protocol, deadline and
 cancellation matrices remain in `tests/grpc-unary` and `tests/grpc-streaming`.
 
 For direct TLS, replace `Server.Protocol.Http2`

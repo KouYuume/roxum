@@ -12,7 +12,9 @@ import HostRateCounter
 ## `max(384, 192 * max_keys)` bytes of table storage before page rounding. A key itself is not kept, only a
 ## keyed 128-bit hash of it.
 RateCounter :: { handle : U64, window_ms : U64 }.{
-	## A key's counts. `elapsed_ms` says how far this window has gone, of
+
+	## A key's `current` and `previous` counts each stop at 4,294,967,295
+	## (the maximum U32 value). `elapsed_ms` says how far this window has gone, of
 	## `window_ms`. Concurrent calls use the latest time observed by the counter.
 	Counts : { current : U64, previous : U64, elapsed_ms : U64, window_ms : U64 }
 
@@ -27,12 +29,14 @@ RateCounter :: { handle : U64, window_ms : U64 }.{
 			Failed => Err(RateCounterFailed)
 		}
 
-	## Adds `amount` to the key and returns its counts, this addition included.
+	## Adds `amount` to this window's count and returns the updated counts.
+	## Any part of the addition above 4,294,967,295 is discarded.
+	## Adding zero returns `Ok` with the same counts as `counts!`. It reads
+	## without recording the key and succeeds even when the window is full.
 	##
-	## When the window already has `max_keys` keys, a new key is not recorded or
-	## counted, and no key is pushed out: the result is `Err(Full)`. A key already in
-	## this window goes on counting. The window's keys end with it, so a full counter
-	## opens again with the next window.
+	## Once the window holds `max_keys` keys, adding a positive amount to a new
+	## key returns `Err(Full)`. The counter keeps all existing keys and continues
+	## counting them. The next window starts with room for `max_keys` keys.
 	add! : RateCounter, Str, U64 => Try(RateCounter.Counts, [Full])
 	add! = |counter, key, amount|
 		match HostRateCounter.add!(counter.handle, key, amount) {

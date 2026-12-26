@@ -72,6 +72,11 @@ When a normalized static segment starts with `{` or ends with `}`, `Router.route
 `Router.dispatch_with_route!` escape its braces as `%7B` and `%7D`. This keeps a literal segment such as
 `%7Bid%7D` distinct from a parameter such as `{id}` in the reported pattern.
 
+`Router.dispatch_with_route!` returns a record whose `route` field has type
+`Try(Str, [Unrouted])`. For example, a match for `/users/42` can return
+`Ok("/users/{id}")`. A custom NotFound fallback reports `Ok("fallback")`.
+The default 404 and a method mismatch report `Err(Unrouted)`.
+
 Static patterns and paths passed to `Router.probe` retain malformed escapes such as `%GG` during static matching.
 The HTTP server rejects request targets containing malformed escapes before routing.
 For links, `Path.new` rejects malformed escapes. `Path.url` writes a literal `?` as `%3F` so the server

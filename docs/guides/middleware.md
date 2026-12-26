@@ -189,6 +189,9 @@ routes =
 Each process has its own counts, and a restart starts from nothing. With the default of one process that is the whole
 instance. With more `processes` or more instances, the limit applies to each.
 
+Each key can count up to 4,294,967,295 per window. `RateCounter.add!` discards any excess. Adding zero
+works like `RateCounter.counts!` and reads the counts without taking a key slot, even when the window is full.
+
 ## Limits on requests at once
 
 `Concurrency` holds keys in the host, and [`roxum-concurrency-limit`](../../integrations/roxum-concurrency-limit/README.md)

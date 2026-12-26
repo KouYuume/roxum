@@ -322,7 +322,9 @@ Router(model, tag, provided) :: {
 	## A custom NotFound fallback is named `fallback`. MethodNotAllowed,
 	## the default NotFound response, and a
 	## reply a layer made before a fallback or bad-parameter answer ran have none.
-	## The platform calls this for each request; the access log names the route.
+	## The `route` field is `Ok(pattern)` for a named route and `Err(Unrouted)`
+	## otherwise. The platform uses the name in the access log.
+	dispatch_with_route! : Router(model, tag, provided), provided, model, Http.Request => { response : Http.Response, route : Try(Str, [Unrouted]), reply : Reply }
 	dispatch_with_route! = |Router.(router), initial, model, request| dispatch_router!(router, initial, model, request)
 
 	## The route patterns the router answers with, as `dispatch_with_route!`
