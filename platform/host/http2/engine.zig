@@ -402,10 +402,10 @@ pub const Engine = struct {
     pub fn validateFiniteResponse(self: *Engine, id: StreamId, status: u16, headers: []const Header, body: []const u8, trailers: []const Header) Error!void {
         if (self.entered) return error.ReentrantCall;
         try self.validateTrailers(trailers);
-        try self.validateResponseHead(id, status, headers, body, trailers.len > 0, null);
+        _ = try self.validateResponseHead(id, status, headers, body, trailers.len > 0, null);
     }
 
-    fn validateResponseHead(self: *Engine, id: StreamId, status: u16, headers: []const Header, body: []const u8, trailers: bool, streamed_length: ?u64) Error!void {
+    fn validateResponseHead(self: *Engine, id: StreamId, status: u16, headers: []const Header, body: []const u8, trailers: bool, streamed_length: ?u64) Error!*Slot {
         const slot = self.find(@backingInt(id)) orelse return error.Closed;
         if (slot.rejected) return error.Closed;
         if (slot.responded) return error.InvalidState;
@@ -433,15 +433,13 @@ pub const Engine = struct {
         }
         if (streamed_length != null and !has_content_length) return error.InvalidHeaders;
         if (total > self.limits.header_bytes) return error.LimitExceeded;
+        return slot;
     }
 
     fn submitResponse(self: *Engine, id: StreamId, status: u16, headers: []const Header, body: []const u8, trailers: bool, streamed_length: ?u64) Error!void {
         try self.enter();
         defer self.entered = false;
-        const slot = self.find(@backingInt(id)) orelse return error.Closed;
-        if (slot.rejected) return error.Closed;
-        if (slot.responded) return error.InvalidState;
-        try self.validateResponseHead(id, status, headers, body, trailers, streamed_length);
+        const slot = try self.validateResponseHead(id, status, headers, body, trailers, streamed_length);
         var status_buffer: [3]u8 = undefined;
         const status_text = std.fmt.bufPrint(&status_buffer, "{d}", .{status}) catch unreachable;
         var fields: [65]c.nghttp2_nv = undefined;

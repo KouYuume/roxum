@@ -137,7 +137,7 @@ Router(model, tag, provided) :: {
 		match parse_pattern(pattern) {
 			Err(error) => Err(error)
 			Ok(parsed) =>
-				match add_route(router, pattern, parsed, methods) {
+				match add_route(router, pattern, parsed, methods, Incremental) {
 					Ok(updated) => Ok(Router.(updated))
 					Err(error) => Err(error)
 				}
@@ -360,7 +360,8 @@ parse_pattern = |pattern|
 		Ok({ segments, param_names: parsed.names, asterisk: Bool.False })
 	}
 
-add_route = |router, pattern, parsed, methods| {
+# Merge and nest rebuild the index after installing child layers.
+add_route = |router, pattern, parsed, methods, indexing| {
 	if List.is_empty(methods) { return Err(InvalidPattern(pattern)) }
 	route_pattern = render_route(parsed.segments, parsed.param_names)
 	if parsed.asterisk and List.any(methods, |(method, _)| method != Http.Method.OPTIONS) { return Err(InvalidAsteriskMethod) }
@@ -369,11 +370,16 @@ add_route = |router, pattern, parsed, methods| {
 		route = list_get(router.routes, $route_index)
 		if route.segments == parsed.segments {
 			updated_endpoints = append_endpoints(route.endpoints, methods, parsed.param_names, route_pattern, pattern)?
-			added = List.drop_first(updated_endpoints, List.len(route.endpoints))
 			return Ok({
 				..router,
 				routes: list_set(router.routes, $route_index, { ..route, endpoints: updated_endpoints }),
-				nodes: insert_endpoints(router.nodes, parsed.segments, added, route.tags, flat_layers(route)),
+				nodes: match indexing {
+					Incremental => {
+						added = List.drop_first(updated_endpoints, List.len(route.endpoints))
+						insert_endpoints(router.nodes, parsed.segments, added, route.tags, flat_layers(route))
+					}
+					RebuildAfterBatch => router.nodes
+				},
 			})
 		}
 		$route_index = $route_index + 1
@@ -382,7 +388,10 @@ add_route = |router, pattern, parsed, methods| {
 	Ok({
 		..router,
 		routes: List.append(router.routes, { segments: parsed.segments, endpoints, tags: [], router_layers: [], inner_layers: [] }),
-		nodes: insert_endpoints(router.nodes, parsed.segments, endpoints, [], []),
+		nodes: match indexing {
+			Incremental => insert_endpoints(router.nodes, parsed.segments, endpoints, [], [])
+			RebuildAfterBatch => router.nodes
+		},
 	})
 }
 
@@ -447,7 +456,7 @@ merge_route_endpoints = |router, segments, endpoints, index|
 	} else {
 		endpoint = list_get(endpoints, index)
 		parsed = { segments, param_names: endpoint.param_names, asterisk: segments == [Segment.Asterisk] }
-		updated = add_route(router, "merged route", parsed, [(endpoint.method, { layers: flat_layers(endpoint), handler: endpoint.handler, tags: endpoint.tags })])?
+		updated = add_route(router, "merged route", parsed, [(endpoint.method, { layers: flat_layers(endpoint), handler: endpoint.handler, tags: endpoint.tags })], RebuildAfterBatch)?
 		merge_route_endpoints(updated, segments, endpoints, index + 1)
 	}
 
@@ -504,7 +513,7 @@ nest_route_endpoints = |router, segments, prefix_names, endpoints, index|
 		}
 		if has_duplicate_name(names) { return Err(DuplicateParameter("nested route")) }
 		parsed = { segments, param_names: names, asterisk }
-		updated = add_route(router, "nested route", parsed, [(endpoint.method, { layers: flat_layers(endpoint), handler: endpoint.handler, tags: endpoint.tags })])?
+		updated = add_route(router, "nested route", parsed, [(endpoint.method, { layers: flat_layers(endpoint), handler: endpoint.handler, tags: endpoint.tags })], RebuildAfterBatch)?
 		nest_route_endpoints(updated, segments, prefix_names, endpoints, index + 1)
 	}
 
