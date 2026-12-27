@@ -23,7 +23,7 @@ ItemRoutes := [].{
 			.route(
 				"/lists/{list}/items",
 				MethodRouter.post(Handler.typed(add_item!))
-					# Refuses a non-JSON Content-Type before the body is received.
+					# Refuses a non-JSON Content-Type during `BeforeBody`.
 					.layer(Extract.require_json({})),
 			)
 			.route("/lists/{list}/search", MethodRouter.get(Handler.typed(search!)))

@@ -98,6 +98,7 @@ or become a directory before it can be reopened, the server returns 404. Other r
 Both reopen errors keep any app-supplied validators and include `Vary: Accept-Encoding` because
 the request's accepted encodings determined whether roxum needed to reopen the file.
 
+Only spaces and horizontal tabs around a coding name are ignored. A non-breaking space is part of the name.
 Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
 For example, a request with two field values, `*` and `gzip;q=0`, excludes gzip.
 Both steps preserve existing `Vary` values and add `Accept-Encoding` only if it is absent from all

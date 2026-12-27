@@ -4,6 +4,8 @@ import ItemRoutes
 import ProtectedRoutes
 import pf.IpAddr
 import pf.Method
+import pf.Middleware
+import pf.Reply
 import pf.Request
 import pf.RequestBody
 import pf.ResponseBody
@@ -29,7 +31,20 @@ init! = |{}| {
 		remote_addr: RemoteAddr.Unix,
 		request_id: "test",
 	}
-	answered = Router.dispatch_with_route!(ItemRoutes.routes, {}, {}, Request.(request))
+	observed : Router(Model, [], {})
+	observed = ItemRoutes.routes
+		.before_routing(|_model, head| if List.is_empty(head.path_params) { Ok(head) } else { Err(Reply.status(500)) })
+		.layer([
+			Middleware.Stage.BeforeBody(|_model, head| match head.path_params {
+				[param] if param.name == "list" and param.value == "tools" => Ok(head)
+				_ => Err(Reply.status(500))
+			}),
+			Middleware.Stage.AfterHandler(|_model, head, reply| match head.path_params {
+				[param] if param.name == "list" and param.value == "tools" => reply
+				_ => Reply.status(500)
+			}),
+		])
+	answered = Router.dispatch_with_route!(observed, {}, {}, Request.(request))
 	if !answered.route.is_ok() or answered.route != Ok("/lists/{list}/search") {
 		return Err(StartupErr("search should report the registered pattern"))
 	}

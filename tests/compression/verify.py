@@ -200,6 +200,12 @@ def check_negotiation(port, send, page_size):
     status, headers, body = send(port, "/json", {"accept-encoding": "*;q=0"}, "HEAD")
     check("HEAD refusal", (status, headers.get("vary"), body), (406, "accept-encoding", b""))
 
+    # Neither dynamic nor precompressed gzip matches a token containing NBSP.
+    for coding in (b"\xc2\xa0gzip", b"gzip\xc2\xa0"):
+        for path in ("/large", "/pre/packed.html"):
+            status, headers, body = send(port, path, {"accept-encoding": coding + b", identity;q=0"})
+            check(f"{path} rejects {coding!r}", (status, headers.get("content-encoding"), body), (406, None, b""))
+
     # An accepted sibling remains available even when dynamic gzip is unavailable.
     status, headers, body = send(port, "/pre/packed.html", {"accept-encoding": "gzip, identity;q=0"})
     check("precompressed gzip", (status, headers.get("content-encoding"), gzip.decompress(body)),

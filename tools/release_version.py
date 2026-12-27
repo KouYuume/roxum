@@ -76,6 +76,9 @@ BLANK_CODE = rf"(?P<ticks>`+)(?!`){BLANK_CHAR}+(?P=ticks)(?!`)"
 # A backslash makes a hard break only before a newline within the same paragraph.
 INVISIBLE = rf"(?:{EMPTY_TAG}|{BLANK_CODE}|{BLANK_CHAR}|\\\n|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
+# These block wrappers end at a blank line. Markdown inside is literal text.
+HTML_WRAPPER = re.compile(r"^ {0,3}</?(?:div|p|blockquote)(?: |/?>|$)", re.IGNORECASE)
+EMPTY_HTML = re.compile(rf"(?:{EMPTY_TAG}|{BLANK_CHAR}|<!--(?:(?!-->).)*-->)", re.IGNORECASE | re.DOTALL)
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
 REFERENCE_LINK = re.compile(rf"\]{LABEL}")
@@ -193,17 +196,20 @@ def consume_emphasis(content, marker, markers):
     return True
 
 
-def empty_inline_end(content, pos, references, *, in_label=False):
+def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False):
     """Return the end of empty content, or None for visible text or incomplete markup."""
+    invisible = EMPTY_HTML if raw_html else EMPTY_INLINE
     markers = []
     while pos < len(content):
-        if token := EMPTY_INLINE.match(content, pos):
+        if token := invisible.match(content, pos):
             pos = token.end()
         elif entity := ENTITY.match(content, pos):
             # Character references are text and cannot introduce fresh markup.
             if not BLANK_TEXT.fullmatch(html.unescape(entity[0])):
                 return None
             pos = entity.end()
+        elif raw_html:
+            return None
         elif marker := EMPHASIS.match(content, pos):
             if not consume_emphasis(content, marker, markers):
                 return None
@@ -245,6 +251,7 @@ class ChangelogLine(NamedTuple):
     reference: str = ""
     literal: bool = False
     heading: bool = False
+    raw_html: bool = False
 
 
 def changelog_lines(lines):
@@ -252,6 +259,7 @@ def changelog_lines(lines):
     comment = False
     # Each list item requires relative indentation, each quote a fresh > marker.
     containers = []
+    raw_html = False
     paragraph = False
     reference_end = -1
     for index_in_file, line in enumerate(lines):
@@ -282,6 +290,11 @@ def changelog_lines(lines):
             fence = ""
             comment = False
             break
+        if new_block or not content.strip():
+            raw_html = False
+        if raw_html:
+            yield ChangelogLine(line, "", content, raw_html=True)
+            continue
         # An underline closes the preceding paragraph without adding visible text.
         if paragraph and not new_block and not lazy_continuation and SETEXT.fullmatch(content):
             paragraph = False
@@ -321,6 +334,11 @@ def changelog_lines(lines):
         if (in_item and not paragraph and not comment and content.startswith("    ")
                 and not BLANK_TEXT.fullmatch(content)):
             yield ChangelogLine(line, line, content, literal=True)
+            continue
+        if in_item and not comment and HTML_WRAPPER.match(content):
+            raw_html = True
+            paragraph = False
+            yield ChangelogLine(line, structural, content, new_block=True, raw_html=True)
             continue
         if not comment and not paragraph:
             if result := definition(lines, index_in_file, content, containers):
@@ -417,15 +435,16 @@ def has_entries(body):
         if parsed.heading:
             current = []
             if parsed.item:
-                paragraphs.append([parsed.item])
+                paragraphs.append(([parsed.item], False))
             continue
         if not parsed.item or parsed.new_block:
             current = []
         if parsed.item:
             if not current:
-                paragraphs.append(current)
+                paragraphs.append((current, parsed.raw_html))
             current.append(parsed.item)
-    return any(empty_inline_end("\n".join(lines), 0, references) is None for lines in paragraphs)
+    return any(empty_inline_end("\n".join(lines), 0, references, raw_html=raw_html) is None
+               for lines, raw_html in paragraphs)
 
 
 def notes(version, text=None):

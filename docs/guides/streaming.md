@@ -221,7 +221,7 @@ upload = Handler.streaming(Handler.Streaming.{
 })
 ```
 
-- `begin!` runs before the body is received, with the request's metadata, and returns the state to start from or a
+- `begin!` runs before the first chunk callback, with the request's metadata, and returns the state to start from or a
   reply to answer at once.
 - `chunk!` gets the state and the next part, and returns the next state. `OnChunk` stages have already passed it.
 - `done!` runs after the whole body arrived and returns the reply.

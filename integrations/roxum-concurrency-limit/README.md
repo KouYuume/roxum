@@ -5,9 +5,10 @@ can limit a path, but it cannot see a key only the app knows, such as the user.
 
 ```roc
 import concurrency_limit.ConcurrencyLimit
+import pf.Concurrency
 
 # In init!, kept in the model:
-limiter = Concurrency.new!({ max_keys: 100000 })?
+limiter = Concurrency.new!({ max_keys: 100000 }).map_err(|_| StartupErr("cannot create limiter"))?
 
 # On the route:
 MethodRouter.get(Handler.effectful(export!))

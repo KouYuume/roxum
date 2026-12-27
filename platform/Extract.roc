@@ -304,7 +304,7 @@ Extract :: [].{
 
 	## An `application/x-www-form-urlencoded` body, into the type the caller's
 	## annotation names. Requires that Content-Type, or answers 415, with
-	## `require_form` to refuse before the body is received. Answers 413 past
+	## `require_form` to refuse during `BeforeBody`. Answers 413 past
 	## `form_limits`, and 422 for a body that does not fit the type. Only the body
 	## is read: a `<form method="get">` arrives in the query, for `query`.
 	form : {} -> Extractor(a, provided) where [a.UrlEncoded.Parseable([TooManyBytes, TooManyFields, BadValue, MissingRequiredField(Str), ..errs])]
@@ -347,7 +347,7 @@ Extract :: [].{
 			},
 	}
 
-	## A layer that answers 415 before the body is received, unless the request
+	## A layer that answers 415 during `BeforeBody`, unless the request
 	## has the Content-Type `json` requires. A client that sent
 	## `Expect: 100-continue` then never sends the body. Add it to a route that
 	## reads JSON with `MethodRouter.layer`. A function of `{}` because a value
@@ -366,8 +366,8 @@ Extract :: [].{
 
 	## A `multipart/form-data` body, read whole, into the type the caller's
 	## annotation names (see `MultipartBody.Parseable`). Requires that Content-Type
-	## with a boundary, or answers 415, with `require_multipart` to refuse before the
-	## body is received. Answers 400 for a malformed body, 413 past the default
+	## with a boundary, or answers 415, with `require_multipart` to refuse
+	## during `BeforeBody`. Answers 400 for a malformed body, 413 past the default
 	## `MultipartBody.Limits`, and 422 for a body that does not fit the type. An
 	## upload too large to hold uses `Multipart.streaming`.
 	multipart : {} -> Extractor(a, provided) where [a.MultipartBody.Parseable([Invalid, TooLarge, BadValue, MissingRequiredField(Str), ..errs])]

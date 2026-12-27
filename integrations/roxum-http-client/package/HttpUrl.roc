@@ -53,26 +53,26 @@ HttpUrl := [].{
 	## absolute-path (`/path`), or relative to the base's directory.
 	resolve : HttpUrl.Parts, Str -> Try(HttpUrl.Parts, [InvalidUrl(Str)])
 	resolve = |base, location| {
-		trimmed = location.trim()
-		if starts_with_ignoring_case(trimmed, "http://") or starts_with_ignoring_case(trimmed, "https://") {
-			return HttpUrl.parse(trimmed)
+		# HttpWire already removed the HTTP field whitespace. Preserve query bytes.
+		if starts_with_ignoring_case(location, "http://") or starts_with_ignoring_case(location, "https://") {
+			return HttpUrl.parse(location)
 		}
 		scheme_text = match base.scheme {
 			Http => "http:"
 			Https => "https:"
 		}
-		if trimmed.starts_with("//") {
-			return HttpUrl.parse("${scheme_text}${trimmed}")
+		if location.starts_with("//") {
+			return HttpUrl.parse("${scheme_text}${location}")
 		}
-		if !all_visible(trimmed) {
+		if !all_visible(location) {
 			return Err(InvalidUrl("the redirect location contains spaces or control characters"))
 		}
 		# Only the first path segment can contain a scheme delimiter.
-		first_delimiter = trimmed.to_utf8().find_first(|byte| byte == ':' or byte == '/' or byte == '?' or byte == '#')
+		first_delimiter = location.to_utf8().find_first(|byte| byte == ':' or byte == '/' or byte == '?' or byte == '#')
 		if first_delimiter == Ok(':') {
 			return Err(InvalidUrl("only http:// and https:// URLs are supported"))
 		}
-		relative = before_byte(trimmed, '#')
+		relative = before_byte(location, '#')
 		target = if relative.starts_with("/") {
 			relative
 		} else if relative.starts_with("?") {
@@ -338,6 +338,15 @@ normalize_target = |target| {
 		""
 	}
 	"${normalized}${suffix}${query}"
+}
+
+expect {
+	base = HttpUrl.parse("https://example.com/a/b") ?? crash "base"
+	List.all(["x", "x%C2%A0", "x\u(A0)"], |value| {
+		direct = HttpUrl.parse("https://example.com/a/next?q=${value}")
+		HttpUrl.resolve(base, "next?q=${value}") == direct
+			and HttpUrl.resolve(base, "next?q=${value}#fragment") == direct
+	})
 }
 
 # Only a colon in the first path segment can introduce a scheme.

@@ -157,6 +157,10 @@ CASES = [
     ("POST", "/decompress", {}, b"plain", 200, b"plain"),
     ("POST", "/decompress", {"content-encoding": "identity"}, b"plain", 200, b"plain"),
     ("POST", "/decompress", {"content-encoding": "gzip"}, gzip.compress(b"hello"), 200, b"hello"),
+    # Only SP and HTAB delimit a supported coding.
+    ("POST", "/decompress", {"content-encoding": b" \tgzip\t "}, gzip.compress(b"hello"), 200, b"hello"),
+    ("POST", "/decompress", {"content-encoding": b"\xc2\xa0gzip"}, gzip.compress(b"hello"), 415, None),
+    ("POST", "/decompress", {"content-encoding": b"gzip\xc2\xa0"}, gzip.compress(b"hello"), 415, None),
     ("POST", "/decompress", {"content-encoding": "GZIP"}, gzip.compress(b"hello"), 200, b"hello"),
     # Missing frame, incomplete empty frame, and complete empty frame.
     ("POST", "/decompress", {"content-encoding": "zstd"}, b"", 400, None),

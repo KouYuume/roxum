@@ -13,6 +13,16 @@ MediaSyntax := [].{
 		List.drop_first(bytes, $count)
 	}
 
+	trim_ows : List(U8) -> Str
+	trim_ows = |bytes| {
+		started = MediaSyntax.skip_ows(bytes)
+		var $end = List.len(started)
+		while $end > 0 and [Ok(' '), Ok('\t')].contains(List.get(started, $end - 1)) {
+			$end = $end - 1
+		}
+		Str.from_utf8_lossy(List.take_first(started, $end))
+	}
+
 	take_token : List(U8) -> { token : List(U8), rest : List(U8) }
 	take_token = |bytes| {
 		var $count = 0

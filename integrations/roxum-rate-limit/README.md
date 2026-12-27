@@ -26,7 +26,7 @@ routes =
 The counter is made in `init!` and kept in the model:
 
 ```roc
-per_minute = RateCounter.new!({ window_seconds: 60, max_keys: 100000 })?
+per_minute = RateCounter.new!({ window_seconds: 60, max_keys: 100000 }).map_err(|_| StartupErr("cannot create rate counter"))?
 ```
 
 `limit` applies over about a window: this window's count, plus the window before weighted by what is left of this one.

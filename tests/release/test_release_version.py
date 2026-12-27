@@ -294,6 +294,22 @@ class ReleaseVersion(unittest.TestCase):
                 with self.assertRaisesRegex(Invalid, "still has entries"):
                     release_version.release_version(manifest(), pending)
 
+    def test_html_blocks_keep_literal_markdown_until_a_blank_line(self):
+        link = '[](/guide "Fix timeout")'
+        for wrapper in ("div", "p", "blockquote"):
+            for gap in ("", "\n  ", "\n\n  "):
+                item = f"- <{wrapper}>{gap}{link}\n  </{wrapper}>"
+                with self.subTest(item=item):
+                    visible = gap != "\n\n  "
+                    released = RELEASED.replace("- A change.", item)
+                    pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
+                    valid, invalid = (released, pending) if visible else (pending, released)
+                    self.assertEqual(release_version.release_version(manifest(), valid), "0.2.0")
+                    with self.assertRaises(Invalid):
+                        release_version.release_version(manifest(), invalid)
+        self.assertFalse(release_version.has_entries(f"- <span>{link}</span>"))
+        self.assertFalse(release_version.has_entries("- <div>\n  &nbsp;<!-- draft -->\n  </div>"))
+
     def test_items_without_visible_change_text(self):
         for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",
                      "- [](/guide)\n   ===", "- > [](/guide)\n  > ===",
