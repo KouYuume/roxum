@@ -53,8 +53,9 @@ All backends check the worker PID set before shutdown.
 Before cancelling a blocked Watch, the pressure check observes a positive
 `roxum_requests_in_progress` gauge. It waits for zero after reset or disconnect
 before probing for progress. Each observation has a five-second deadline.
-The direct listeners log the pressure stream ID in the request ID to correlate
-resets with admission outcomes.
+The direct listeners log `pressure-<connection>-<stream>` as the request ID.
+The reset diagnostic includes the same ID so that repeated stream numbers
+on different connections can be matched to admission outcomes.
 
 Writer recovery must observe HTTP 200 before the five-second deadline, retrying
 only an admission rejection (503). Input checkpoints have five seconds after

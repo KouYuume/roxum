@@ -2,6 +2,7 @@
 from collections import deque
 from contextlib import ExitStack
 import http.client
+import itertools
 import socket
 import subprocess
 import sys
@@ -48,8 +49,11 @@ def wait_for_requests(path, *, active):
 
 
 class Peer:
+    connections = itertools.count(1)
+
     def __init__(self, sock):
         self.sock = sock
+        self.connection_id = next(self.connections)
         self.history = deque(maxlen=32)
         self.connection_consumed = 0
         self.pending = []
@@ -67,7 +71,7 @@ class Peer:
         self.h2.send_headers(stream, [(':method', 'POST'), (':scheme', scheme(self.sock)),
             (':authority', 'localhost'), (':path', '/streaming.Updates/' + method),
             ('content-type', 'application/grpc'), ('te', 'trailers'),
-            ('x-request-id', f'pressure-{stream}')])
+            ('x-request-id', f'pressure-{self.connection_id}-{stream}')])
         body = messages.Request(count=count, mode=mode).SerializeToString()
         self.h2.send_data(stream, b'\0' + len(body).to_bytes(4, 'big') + body, end_stream=True)
         self.flush()
@@ -123,7 +127,7 @@ class Peer:
                 self.history.append((time.monotonic(), event.stream_id, event.headers))
             if isinstance(event, StreamReset):
                 self.history.append((time.monotonic(), event.stream_id, event))
-                raise AssertionError(f"remote reset {event}, recent RPCs (monotonic seconds, stream, event): {list(self.history)}")
+                raise AssertionError(f"remote reset {event} on pressure-{self.connection_id}-{event.stream_id}, recent RPCs (monotonic seconds, stream, event): {list(self.history)}")
             if isinstance(event, DataReceived):
                 # Keep connection credit available while withholding stream credit.
                 self.connection_consumed += event.flow_controlled_length

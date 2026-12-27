@@ -48,7 +48,9 @@ def verify_whole_limits(executable):
                                 conn.request('POST', '/metadata-limit', body)
                                 with conn.getresponse() as response:
                                     assert response.status == expected, (server_limit, size, response.status)
-                                    response.read()
+                                    data = response.read()
+                                    if expected == 200:
+                                        assert data == b'42|wrong-version|' + body, (server_limit, size, data)
                             finally:
                                 conn.close()
                         else:
@@ -61,6 +63,7 @@ def verify_whole_limits(executable):
                                 client.send_data(1, body, end_stream=True)
                                 sock.sendall(client.data_to_send())
                                 status = None
+                                data = bytearray()
                                 terminal = None
                                 while terminal is None:
                                     wire = sock.recv(65536)
@@ -68,12 +71,16 @@ def verify_whole_limits(executable):
                                     for event in client.receive_data(wire):
                                         if isinstance(event, ResponseReceived):
                                             status = int(dict(event.headers)[b':status'])
+                                        if isinstance(event, DataReceived):
+                                            data.extend(event.data)
                                         if isinstance(event, (StreamEnded, StreamReset)):
                                             terminal = event
                                 if size > server_limit:
                                     assert status is None and isinstance(terminal, StreamReset) and terminal.error_code == 8
                                 else:
                                     assert status == expected and isinstance(terminal, StreamEnded), (size, status, terminal)
+                                    if expected == 200:
+                                        assert data == b'42|h2|' + body, (server_limit, size, data)
                     assert stop(process) == 0
                 finally:
                     stop(process)
