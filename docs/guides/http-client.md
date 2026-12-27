@@ -151,6 +151,8 @@ app neither sees the token nor repeats the options. For `Authorization: Basic`, 
 
 - Relative locations resolve against the current URL. From `/events/today`, a `Location` of
   `next?at=12:30#part:1` requests `/events/next?at=12:30`. The client omits the fragment.
+- The client trims only spaces and horizontal tabs around the `Location` field value. If the query
+  ends in a UTF-8 non-breaking space (U+00A0), the redirected request keeps both bytes (`C2 A0`).
 - 301, 302, and 303 turn a request other than GET or HEAD into a GET without a body; 307 and 308 repeat it
 - When switching to GET, the client removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular and secret headers
 - Moving to another origin (scheme, host, or port) drops the secret headers and `Authorization`, `Cookie`,

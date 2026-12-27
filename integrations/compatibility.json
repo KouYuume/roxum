@@ -189,7 +189,7 @@
         "tests/http-client/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "934c96b6425d61001f4e33f63e528eafd5fda0fd4457cf14c88f3971b08a072d",
+      "compatibility_sha256": "8462acd108bc546e3d628885b00034e3eed8cce0d8ff329ad0b7e01ed93beed5",
       "max_unpacked_bytes": 131072
     },
     {

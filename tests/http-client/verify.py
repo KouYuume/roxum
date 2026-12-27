@@ -187,8 +187,12 @@ class Upstream:
             send(302, b"", [("Location", f"http://[localhost]:{port}/hello")])
         elif segment == "relative-query":
             send(302, b"", [("Location", "next?at=12:30#part:1")])
-        elif segment == "next?at=12:30":
-            send(200, handler.path.encode())
+        elif segment == "relative-query-nbsp":
+            location = "next?q=x\u00a0 \t"
+            send(302, b"", [("Location", location.encode().decode("latin1"))])
+        elif handler.raw_requestline.startswith(b"GET /next?"):
+            # BaseHTTPRequestHandler splits on Unicode whitespace, including the final 0xA0.
+            send(200, handler.raw_requestline.removeprefix(b"GET ").rsplit(b" ", 1)[0])
         elif segment.startswith("redirect-"):
             # `redirect-N` redirects N times in all.
             remaining = int(segment[len("redirect-"):])
@@ -515,6 +519,8 @@ def main(executable, certificates, contract_alloc):
                     ("/small/plain/redirect-3", "HttpClientTooManyRedirects"),
                     # Preserve the query and omit the fragment on the wire.
                     ("/get/plain/relative-query", "200 /next?at=12:30"),
+                    # Strip field padding but keep the trailing UTF-8 non-breaking space.
+                    ("/get/plain/relative-query-nbsp", "200 /next?q=x\u00a0"),
                     # 303 turns a POST into a GET without a body or its
                     # Content-Type; 307 repeats it.
                     ("/post/plain/see-other", "200 GET  None"),
