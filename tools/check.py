@@ -171,7 +171,7 @@ TESTS = [
     Test("test-unix-socket", {"app": "tests/unix-socket/app.roc"}, contract_verify("tests/unix-socket/verify.py", "app"), env=CONTRACT_ENV),
     Test("test-inbound-tls", {"app": "tests/inbound-tls/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/inbound-tls/verify-host.py", "--standard", "{exe:app}"],
-         timing=True, checks=[HTTP2_SETUP]),
+         env=CONTRACT_ENV, timing=True, checks=[HTTP2_SETUP]),
     Test("test-http2-listener", {"app": "tests/http2-listener/app.roc"},
          ["zig-out/http2-listener/venv/bin/python", "tests/http2-listener/verify.py", "{exe:app}"],
          env=CONTRACT_ENV, timing=True, checks=[HTTP2_SETUP, ["python3", "tests/http2-listener/test_permit.py"]],

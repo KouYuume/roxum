@@ -87,6 +87,7 @@ routes =
 		.route("/users/{name}", MethodRouter.post(Handler.effectful(create_user!)))
 		.route("/users/{name}/email/{email}", MethodRouter.post(Handler.effectful(set_email!)))
 		.route("/transfer/{from}/{to}/{amount}", MethodRouter.post(Handler.effectful(transfer!)))
+		.route("/transaction-options", MethodRouter.get(Handler.effectful(transaction_options!)))
 		.route("/savepoint/{outer}/{inner}", MethodRouter.post(Handler.effectful(savepoint!)))
 		.route("/escaped-transaction", MethodRouter.get(Handler.effectful(escaped_transaction!)))
 		.route("/nested-scopes", MethodRouter.get(Handler.effectful(nested_scopes!)))
@@ -359,3 +360,38 @@ param = |context, name|
 		Ok(found) => found.value
 		Err(_) => ""
 	}
+
+## The outer transaction owns the isolation level. A failed savepoint
+## must disappear before the next statement on the same connection.
+transaction_options! : Model, RouteContext({}) => Try(Reply, Reply)
+transaction_options! = |model, _context| {
+	options = Postgres.TxOptions.{ isolation: Postgres.Isolation.Serializable }
+	result = Postgres.transaction_with!(model.db, options, |tx| {
+		level! = |inner| {
+			rows : List({ level : Str })
+			rows = Postgres.query!(inner, "SELECT current_setting('transaction_isolation') AS level", [])?
+			Ok((rows.first() ?? { level: "" }).level)
+		}
+		implicit = Postgres.transaction!(tx, level!)?
+		explicit = Postgres.transaction_with!(tx, options, level!)?
+		match Postgres.transaction_with!(tx, Postgres.TxOptions.{}, level!) {
+			Err(PostgresIsolationMismatch) => {}
+			_ => return Err(UnexpectedIsolation)
+		}
+		for _ in [1, 2] {
+			match Postgres.transaction!(tx, |_inner| Err(InnerRefused)) {
+				Err(InnerRefused) => {}
+				_ => return Err(UnexpectedResult)
+			}
+		}
+		# The expected missing savepoint aborts the probe transaction.
+		match Postgres.execute!(tx, "RELEASE SAVEPOINT roxum_savepoint_1", []) {
+			Err(PostgresQueryFailed({ code: "3B001", .. })) => Err(Checked(implicit, explicit))
+			_ => Err(UnexpectedResult)
+		}
+	})
+	match result {
+		Err(Checked(a, b)) => Ok(Reply.text("${a}/${b}"))
+		_ => Err(Reply.status(500))
+	}
+}

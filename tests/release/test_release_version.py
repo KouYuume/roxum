@@ -319,6 +319,13 @@ class ReleaseVersion(unittest.TestCase):
             with self.subTest(item=item):
                 self.assert_entry_visibility(item, visible)
 
+    def test_comment_closing_line_keeps_literal_markdown(self):
+        link = '[](/guide "Fix timeout")'
+        for comment in ("<!-- draft -->", "<!-- draft\n  -->"):
+            self.assert_entry_visibility(f"- {comment} {link}", True)
+            self.assert_entry_visibility(f"- {comment}\n  {link}", False)
+            self.assert_entry_visibility(f"- {comment}", False)
+
     def test_standalone_tag_cannot_interrupt_a_paragraph(self):
         suffix = "\n  <span>\n  [](/guide)\n  </span>"
         self.assert_entry_visibility("- \u00a0" + suffix, False)

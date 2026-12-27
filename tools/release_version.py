@@ -367,6 +367,11 @@ def changelog_lines(lines):
                     break
             if not starts_item:
                 structural = ""
+            # A block comment consumes its entire closing line as raw HTML.
+            # The next line resumes Markdown unless a wrapper is still open.
+            if not raw_html:
+                yield ChangelogLine(line, structural, content if in_item else "", True, raw_html=True)
+                continue
         elif not raw_html and marker and (marker[1][0] == "~" or "`" not in marker[2]):
             paragraph = False
             fence = marker[1]

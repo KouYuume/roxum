@@ -1,6 +1,6 @@
 """Exercise the extracted trial hello on its loopback TCP listener."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import http.client
 import json
 import os
@@ -20,7 +20,7 @@ from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, Stre
 from verify import ALPN_CASES, create_credentials, expect_no_application_protocol
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
-from roxum_process import read_port, read_stdout_line, ready_workers, stop
+from roxum_process import check_contract_markers, read_port, read_stdout_line, ready_workers, stop
 
 
 def create_server_chain(directory, chain, key):
@@ -375,6 +375,17 @@ def check_valid_settings(hello, cert, key, trust):
                 raise AssertionError("valid TLS listener settings failed")
 
 
+@contextmanager
+def server_errors():
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            yield errors
+        except Exception:
+            errors.seek(0)
+            sys.stderr.write(errors.read())
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hello", type=Path)
@@ -390,36 +401,44 @@ def main():
         check_valid_settings(args.hello.resolve(), cert, key, trust)
         for secure in (False, True):
             configure(cert.parent, tls=secure, chain=cert, key=key)
-            process = subprocess.Popen([args.hello.resolve()], cwd=cert.parent, stdout=subprocess.PIPE,
-                                       text=True, start_new_session=True)
-            try:
-                port = read_port(process)
-                if secure:
-                    # Existing workers retain the validated pair until shutdown.
-                    cert.unlink()
-                    key.unlink()
-                    reporting_process = None if args.standard else process
-                    check_handshake_admission(port, trust, reporting_process)
-                    check_established_connections(port, trust, reporting_process)
-                    for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
-                        check_tls(port, trust, version, reporting_process)
-                    with socket.create_connection(("127.0.0.1", port), timeout=5) as stalled:
-                        send_client_hello(stalled, ssl.create_default_context(cafile=str(trust)))
-                        await_server_hello(stalled)
-                        if stop(process, timeout=2) != 0:
-                            raise AssertionError("worker failed to drain an unfinished handshake")
-                else:
-                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-                    try:
-                        conn.request("GET", "/")
-                        response = conn.getresponse()
-                        if (response.status, response.read()) != (200, b"Hello, Roc!\n"):
-                            raise AssertionError("unexpected cleartext hello")
-                    finally:
-                        conn.close()
-            finally:
-                if stop(process) != 0:
-                    raise RuntimeError("hello exited unsuccessfully")
+            with server_errors() as errors:
+                process = subprocess.Popen([args.hello.resolve()], cwd=cert.parent, stdout=subprocess.PIPE,
+                                           stderr=errors, text=True, start_new_session=True)
+                try:
+                    port = read_port(process)
+                    requests = 1
+                    if secure:
+                        # Existing workers retain the validated pair until shutdown.
+                        cert.unlink()
+                        key.unlink()
+                        reporting_process = None if args.standard else process
+                        check_handshake_admission(port, trust, reporting_process)
+                        check_established_connections(port, trust, reporting_process)
+                        requests = 3  # Established HTTPS peers.
+                        for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                            check_tls(port, trust, version, reporting_process)
+                            # Two pipelined GETs, echo and stream, or two multiplexed streams.
+                            requests += sum(4 if protocol == "http/1.1" else 2
+                                            for _, protocol in ALPN_CASES if protocol)
+                        with socket.create_connection(("127.0.0.1", port), timeout=5) as stalled:
+                            send_client_hello(stalled, ssl.create_default_context(cafile=str(trust)))
+                            await_server_hello(stalled)
+                            if stop(process, timeout=2) != 0:
+                                raise AssertionError("worker failed to drain an unfinished handshake")
+                    else:
+                        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        try:
+                            conn.request("GET", "/")
+                            response = conn.getresponse()
+                            if (response.status, response.read()) != (200, b"Hello, Roc!\n"):
+                                raise AssertionError("unexpected cleartext hello")
+                        finally:
+                            conn.close()
+                finally:
+                    if stop(process) != 0:
+                        raise RuntimeError("hello exited unsuccessfully")
+                errors.seek(0)
+                check_contract_markers(errors.read(), requests)
     print("PASS cleartext, HTTPS keep-alive, multiplexed HTTP/2, request and response bodies, TLS admission and shutdown")
 
 

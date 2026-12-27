@@ -169,6 +169,8 @@ def response(sock, client, status, stream=1, *, initial_received=False):
                 initial_received = True
             if isinstance(event, TrailersReceived):
                 statuses.extend(v for k, v in event.headers if k == 'grpc-status')
+                if status == '4':
+                    assert [v for k, v in event.headers if k == 'grpc-message'] == ['deadline%20exceeded'], event
             if isinstance(event, DataReceived):
                 data.extend(event.data)
             if isinstance(event, StreamEnded):
@@ -180,7 +182,17 @@ def response(sock, client, status, stream=1, *, initial_received=False):
     return data
 
 
+def check_expiry(elapsed, seconds):
+    # Allow a millisecond of clock rounding and less than a second for delivery.
+    assert seconds - .001 <= elapsed < seconds + 1, (elapsed, seconds)
+
+
 def deadlines(connect):
+    for expire in (False, True):
+        check_chat_window(connect, expire)
+
+
+def check_chat_window(connect, expire):
     with connect() as sock:
         client = begin(sock, '/streaming.Exchange/Chat', '1S', window=8192)
         client.send_data(1, envelope(messages.Request(count=1, mode='large')), end_stream=True)
@@ -197,17 +209,27 @@ def deadlines(connect):
                     prefix.extend(event.data)
             sock.sendall(client.data_to_send())
         assert len(prefix) == 8192
+        frame = envelope(messages.Update(sequence=1, text='y' * 65536))
+        if not expire:
+            # Restore both windows immediately. The complete frame exceeds 65535 bytes.
+            client.increment_flow_control_window(len(frame))
+            client.increment_flow_control_window(len(frame), stream_id=1)
+            sock.sendall(client.data_to_send())
+            prefix.extend(response(sock, client, '0', initial_received=True))
+            assert prefix == frame
+            return
         # A second, later metadata-anchored deadline establishes that the first
         # elapsed while its response window was zero. Unary output needs no writer slot.
         with connect() as upload:
+            started = time.monotonic()
             other = begin(upload, '/streaming.Uploads/Submit', '1S')
             other.send_data(1, envelope(messages.Request(count=1)) + b'\0\0\0\0\x02\x08')
             upload.sendall(other.data_to_send())
             assert response(upload, other, '4') == b''
+            check_expiry(time.monotonic() - started, 1)
         client.increment_flow_control_window(131072, stream_id=1)
         sock.sendall(client.data_to_send())
         prefix.extend(response(sock, client, '4', initial_received=True))
-        frame = envelope(messages.Update(sequence=1, text='y' * 65536))
         assert len(prefix) < len(frame) and frame.startswith(prefix), len(prefix)
 
 

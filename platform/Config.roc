@@ -22,8 +22,8 @@ import File
 ## replaces the base value. The override file must exist, even if empty, so a
 ## deployment that forgot it does not start with the base settings.
 ##
-## Keys the settings type does not have are errors, and errors name the key
-## path but never the value. A key may be left out of both files when its
+## Unknown keys and type errors report the key path. Missing required
+## fields report only the field name. Diagnostics omit values. A key may be left out of both files when its
 ## field is `Try(T, [Missing])`.
 Config := [].{
 	## Where the override file is read from, relative to the working directory.

@@ -12,6 +12,7 @@ PgRows := [Default].{
 		Record(List((Str, PgRows.Node))),
 		Text(List(U8)),
 		Byte(U8),
+		SqlNull,
 	]
 
 	Frame : [
@@ -38,7 +39,7 @@ PgRows := [Default].{
 						$index = $index + 1
 						match value {
 							Value(bytes) => { $entries = $entries.append((name, PgRows.Node.Text(bytes))) }
-							Null => {}
+							Null => { $entries = $entries.append((name, PgRows.Node.SqlNull)) }
 						}
 					}
 					PgRows.Node.Record($entries)
@@ -183,9 +184,20 @@ PgRows := [Default].{
 		],
 		[PostgresDecodeFailed(Str), MissingRequiredField(Str)],
 	)
-	parse_record_field = |_, _, state| {
+	parse_record_field = |_, fields, state| {
 		(name, rest) = take_entry(state)?
-		Ok(TryField({ name, rest }))
+		# Validate the alias before treating SQL NULL as an absent field.
+		match rest.stack.last() {
+			Ok(Value({ node: SqlNull, path })) => {
+				for field in Encoding.FieldName.FieldNames.iter(fields) {
+					if Encoding.FieldName.name(field) == name {
+						return Ok(Continue(replace_top(rest, Err(Empty))))
+					}
+				}
+				Err(failure(path, "the type has no field for this column"))
+			}
+			_ => Ok(TryField({ name, rest }))
+		}
 	}
 
 	parse_record_after_field : PgRows, PgRows.State -> Try([Continue(PgRows.State), Done(PgRows.State)], [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
@@ -426,4 +438,10 @@ expect {
 	result : Try(List({}), [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
 	result = PgRows.decode(PgRows.rows([], [[text("ignored")]]))
 	result == Ok([{}])
+}
+
+expect {
+	result : Try(List({ email : Try(Str, [Missing]) }), [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
+	result = PgRows.decode(PgRows.rows(["emali"], [[Null]]))
+	result == Err(PostgresDecodeFailed("row 1, column emali: the type has no field for this column"))
 }

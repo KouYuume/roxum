@@ -122,7 +122,8 @@ init! = |{}| {
 The server does not start when `config/local.toml` is missing, so a deployment that forgot it never runs on the
 base settings alone. An empty file is fine. A key that `Settings` does not have, a value of the wrong type, or a
 syntax error also stops the startup; the message names the file or the key's path (`config: database.port: expected
-an integer, found a string`) but never the value. Leave a key out of both files only when its field is
+an integer, found a string`) but never the value. A missing required field reports only its name (for example, `port`).
+Leave a key out of both files only when its field is
 `Try(T, [Missing])`. Tags are written in snake_case: `level = "read_only"` for `ReadOnly`.
 
 With the image above, mount the settings file at runtime:

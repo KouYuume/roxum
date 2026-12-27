@@ -85,6 +85,8 @@ def main(executable, server_port, certificates, contract_alloc):
                 check("empty", post("/transfer/ada/bob/1"), (409, "insufficient"))
                 requests += 4
 
+                check("transaction options", get("/transaction-options"), (200, "serializable/serializable"))
+                requests += 1
                 check("savepoint", post("/savepoint/carol/dave"), (200, "inner rolled back"))
                 check("after savepoint", get("/users"), (200, "1 ada a@x\n3 bob -\n4 carol -"))
                 check("escaped", get("/escaped-transaction"), (200, "PostgresTransactionEnded"))

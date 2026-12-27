@@ -297,11 +297,6 @@ def verify_upload(channel, transport):
                 assert not output
 
 
-def check_watch_expiry(elapsed, seconds):
-    # Allow a millisecond of clock rounding and less than a second for delivery.
-    assert seconds - .001 <= elapsed < seconds + 1, (elapsed, seconds)
-
-
 def verify_watch(transport, mode, timeout=None, seconds=None):
     first = input_lifecycle.envelope(messages.Update(sequence=0, text='item'))
     body = input_lifecycle.envelope(messages.Request(count=2, mode=mode))
@@ -342,7 +337,7 @@ def verify_watch(transport, mode, timeout=None, seconds=None):
         input_lifecycle.check_initial_fields(initial[0])
         status = pressure.terminal_fields(terminal[0])['grpc-status']
         if mode == 'deadline':
-            check_watch_expiry(time.monotonic() - started, seconds)
+            input_lifecycle.check_expiry(time.monotonic() - started, seconds)
             assert output == first and status == '4', (output, terminal)
             assert [v for k, v in terminal[0] if k == 'grpc-message'] == ['deadline%20exceeded'], terminal
         else:
@@ -409,7 +404,7 @@ def verify(executable, unix, transport_mode, backend):
                     # grpcio can synthesize DEADLINE_EXCEEDED at its own five-second timeout.
                     started = time.monotonic()
                     received, call = stream(2, 'deadline')
-                    check_watch_expiry(time.monotonic() - started, 2)
+                    input_lifecycle.check_expiry(time.monotonic() - started, 2)
                     assert received == [messages.Update(sequence=0, text='item')]
                     assert call.code() == grpc.StatusCode.DEADLINE_EXCEEDED
                     assert call.details() == 'deadline exceeded', call.details()
