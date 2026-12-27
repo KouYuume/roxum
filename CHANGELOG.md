@@ -6,7 +6,7 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
-- `roxum-http-client` preserves non-breaking spaces in response field values. Only surrounding spaces and horizontal tabs are removed.
+- `roxum-http-client` preserves non-breaking spaces in response field values, including individual content coding names. Only surrounding spaces and horizontal tabs are removed.
 - `RateCounter` keeps elapsed time consistent with the active window when concurrent updates arrive out of timestamp order.
 
 - Static files ignore malformed byte ranges surrounded by Unicode whitespace and return the full file.

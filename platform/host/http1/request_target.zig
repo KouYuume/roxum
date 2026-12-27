@@ -207,14 +207,7 @@ pub const Tracker = struct {
             self.state = State.absolute_slash;
             return true;
         }
-        if (self.is_http_family_scheme) return false;
-        if (byte == '?') {
-            self.state = State.absolute_query;
-            return true;
-        }
-        if (!syntax.isPchar(byte)) return false;
-        self.state = State.absolute_path;
-        return true;
+        return self.consumeNonSlash(byte);
     }
 
     fn consumeAbsoluteSlash(self: *Tracker, byte: u8) bool {
@@ -223,6 +216,10 @@ pub const Tracker = struct {
             self.authority = authority.Tracker{};
             return true;
         }
+        return self.consumeNonSlash(byte);
+    }
+
+    fn consumeNonSlash(self: *Tracker, byte: u8) bool {
         if (self.is_http_family_scheme) return false;
         if (byte == '?') {
             self.state = State.absolute_query;

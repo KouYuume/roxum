@@ -72,6 +72,8 @@ def verify_duplex(executable, unix):
                                 elif isinstance(event, ResponseReceived):
                                     headers[event.stream_id] = dict(event.headers)
                                 elif isinstance(event, TrailersReceived):
+                                    assert event.stream_id not in trailers
+                                    assert len(dict(event.headers)) == len(event.headers), event.headers
                                     trailers[event.stream_id] = dict(event.headers)
                                 elif isinstance(event, StreamEnded):
                                     ended.add(event.stream_id)
@@ -146,12 +148,14 @@ def verify_duplex(executable, unix):
                             client.acknowledge_received_data(withheld.pop(sid), sid)
                             flush()
                             receive(lambda: sid in ended)
+                            assert headers[sid][':status'] == '200' and sid not in resets
                             if len(payload) > 4:
+                                assert bodies[sid] in (b'x' * 16384, b'x' * 32768)
+                                assert set(trailers[sid]) == {'x-result', 'x-received'}
                                 assert trailers[sid]['x-result'] == 'too-large'
                                 # A prefix may reach the handler before the limit trips.
                                 assert 0 <= int(trailers[sid]['x-received']) <= 4, trailers[sid]
                             else:
-                                assert headers[sid][':status'] == '200' and sid not in resets
                                 assert trailers[sid] == {'x-received': str(len(payload))}
                                 assert bodies[sid] == b'x' * 32768
                         wait_for_permit()

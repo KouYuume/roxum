@@ -1,5 +1,6 @@
 """Independent HTTP/2 encoding/decoding around actual Roc execution."""
 import collections
+from pathlib import Path
 import struct
 import subprocess
 import sys
@@ -7,6 +8,9 @@ import sys
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, StreamEnded, StreamReset
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from roxum_process import check_contract_markers  # noqa: E402
 
 
 def verify(executable, allocator, backend):
@@ -115,8 +119,7 @@ def verify(executable, allocator, backend):
     assert result.stderr.count(b'registered-wait') == 4, result.stderr
     assert result.stderr.count(b'collected-wait') == 4, result.stderr
     assert result.stderr.count(b'poller-wake') >= 2, result.stderr
-    if allocator == 'tracking':
-        assert result.stderr.count(b'roxum-contract-request-ok') == 34, result.stderr
+    check_contract_markers(result.stderr.decode(errors='replace'), 34, tracking=allocator == 'tracking')
     print(f'PASS real Roc HTTP/2 {allocator}/{backend}: model reuse, fragmented input, HEAD, errors, registered waits, poller wakes, effect cancellation and cleanup')
 
 

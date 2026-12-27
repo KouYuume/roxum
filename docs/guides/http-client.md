@@ -103,6 +103,7 @@ This keeps the body consistent with `Content-Range`, `Content-Encoding`, and `Co
 For other responses, including a 200 when the server ignores the range, the client reads all
 `Content-Encoding` lines as one ordered list. For example,
 `Content-Encoding: zstd, gzip` means the client removes gzip first and then Zstandard.
+Only spaces and horizontal tabs are trimmed around each coding name.
 After decoding it removes `Content-Encoding` and `Content-Length`. If any coding is unsupported, such as
 `br`, the client returns the original body and headers without decoding any layer.
 

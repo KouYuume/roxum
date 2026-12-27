@@ -295,7 +295,9 @@ class ReleaseVersion(unittest.TestCase):
                     release_version.release_version(manifest(), pending)
 
     def test_items_without_visible_change_text(self):
-        for item in ("- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
+        for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",
+                     "- [](/guide)\n   ===", "- > [](/guide)\n  > ===",
+                     "- **[](/guide)**\n<div>Outside.</div>", "- **[](/guide)**\n <div>Outside.</div>",
                      "- `\u200b`", "- `` ``", "- [`\u200b`](/guide)", "- ` \n  \u200b`",
                      "- \u034f", "- \u180b", "- `\u180c`", "- &#x180F;", "- \U000e007f",
                      "- \ufe0f", "- &#65039;", "- &#xE0100;", "- `\ufe0f`",
@@ -339,7 +341,9 @@ class ReleaseVersion(unittest.TestCase):
                 self.assertEqual(release_version.release_version(manifest(), pending), "0.2.0")
 
     def test_visible_item_text_counts_in_both_sections(self):
-        for item in ("- **[](/guide)**\n  <div>Inside.</div>", "- **[](/guide)**\n<span>Inside.</span>",
+        for item in ("- [Fix](/guide)\n  --", "- [Fix](/guide)\n  ---", "- [Fix](/guide)\n  ===",
+                     "- [](/guide)\n===", "- [](/guide)\n ===", "- [](/guide)\n --", "- > [](/guide)\n  ===",
+                     "- **[](/guide)**\n  <div>Inside.</div>", "- **[](/guide)**\n<span>Inside.</span>",
                      "- `&#8203;`", "- ``<br>``", "- `\u200bFix`", "- `\u200b``", "- `` `",
                      "- Fix\u034f", "- \u180bFix", "- `&#x180F;`",
                      "- Fix\ufe0f", "- \u2705&#65039;", "- ` ` Fix",

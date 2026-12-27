@@ -32,6 +32,7 @@ RELEASE = re.compile(rf"^{VERSION_CORE}$")
 PRERELEASE = re.compile(rf"^{VERSION_CORE}{PRERELEASE_SUFFIX}$")
 KINDS = ("Breaking changes", "Added", "Fixed")
 LIST_MARKER = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)")
+SETEXT = re.compile(r" {0,3}(?:=+|-+) *")
 THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
@@ -258,6 +259,7 @@ def changelog_lines(lines):
             yield ChangelogLine(line, "")
             continue
         new_block = False
+        lazy_continuation = False
         content = line.expandtabs(4)
         for index, indent in enumerate(containers):
             if indent is None:
@@ -272,6 +274,7 @@ def changelog_lines(lines):
             if (paragraph and content.strip()
                     and not any(pattern.match(content) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))
                     and not THEMATIC_BREAK.fullmatch(content)):
+                lazy_continuation = True
                 break
             # An open block cannot extend beyond its enclosing list item or quote.
             new_block = True
@@ -279,6 +282,11 @@ def changelog_lines(lines):
             fence = ""
             comment = False
             break
+        # An underline closes the preceding paragraph without adding visible text.
+        if paragraph and not new_block and not lazy_continuation and SETEXT.fullmatch(content):
+            paragraph = False
+            yield ChangelogLine(line, "")
+            continue
         starts_item = False
         structural = line
         if not fence and not comment:

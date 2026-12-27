@@ -1,6 +1,20 @@
 ## HTTP/1.1 client messages: checking and writing a request head, and
 ## reading a response from the bytes received so far. No I/O.
 HttpWire := [].{
+	## Only SP and HTAB are optional whitespace around a field value.
+	trim_ows : Str -> Str
+	trim_ows = |value| {
+		bytes = value.to_utf8()
+		var $start = 0
+		var $end = bytes.len()
+		while $start < $end and [Ok(' '), Ok('\t')].contains(bytes.get($start)) {
+			$start = $start + 1
+		}
+		while $end > $start and [Ok(' '), Ok('\t')].contains(bytes.get($end - 1)) {
+			$end = $end - 1
+		}
+		Str.from_utf8_lossy(bytes.sublist({ start: $start, len: $end - $start }))
+	}
 
 	## A response read off the connection. `reusable` says the connection
 	## may carry another request: the response ended where its framing said,
@@ -228,24 +242,9 @@ find_head_end = |buffer, scanned| {
 	Missing($index)
 }
 
-# Only SP and HTAB are optional whitespace around a field value.
-trim_ows : Str -> Str
-trim_ows = |value| {
-	bytes = value.to_utf8()
-	var $start = 0
-	var $end = bytes.len()
-	while $start < $end and [Ok(' '), Ok('\t')].contains(bytes.get($start)) {
-		$start = $start + 1
-	}
-	while $end > $start and [Ok(' '), Ok('\t')].contains(bytes.get($end - 1)) {
-		$end = $end - 1
-	}
-	Str.from_utf8_lossy(bytes.sublist({ start: $start, len: $end - $start }))
-}
-
-expect trim_ows("") == ""
-expect trim_ows(" \t ") == ""
-expect trim_ows(" a\tb ") == "a\tb"
+expect HttpWire.trim_ows("") == ""
+expect HttpWire.trim_ows(" \t ") == ""
+expect HttpWire.trim_ows(" a\tb ") == "a\tb"
 
 parse_head : List(U8) -> Try(HttpWire.Head, [Invalid(Str)])
 parse_head = |bytes| {
@@ -276,7 +275,7 @@ parse_head = |bytes| {
 		}
 		name = Str.from_utf8(before) ?? return Err(Invalid("a header name is not text"))
 		value = Str.from_utf8(after) ?? return Err(Invalid("a header value is not UTF-8"))
-		$headers = $headers.append((name, trim_ows(value)))
+		$headers = $headers.append((name, HttpWire.trim_ows(value)))
 	}
 	headers = $headers
 	keep_alive = version == "HTTP/1.1" and !HttpWire.asks_to_close(headers)

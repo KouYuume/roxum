@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from http_status import read_status  # noqa: E402
-from roxum_process import read_live_log, read_port, ready_workers, stop  # noqa: E402
+from roxum_process import await_contract_markers, read_live_log, read_port, ready_workers, stop  # noqa: E402
 
 JSON = {"content-type": "application/json"}
 
@@ -128,8 +128,11 @@ def first_status(port, path, size):
 def stream_limit(port):
     limit = 70000
     for size, status in ((limit - 1, 200), (limit, 200), (limit + 1, 413)):
-        check(f"stream {size} by length", post(port, "/stream", b"x" * size)[0], status)
-        check(f"stream {size} by chunks", chunked(port, "/stream", b"x" * size)[0], status)
+        for label, send in (("length", post), ("chunks", chunked)):
+            actual, received = send(port, "/stream", b"x" * size)
+            check(f"stream {size} by {label}", actual, status)
+            if status == 200:
+                check(f"stream {size} by {label}: received bytes", body_of(received), str(size).encode())
     # Past every other limit, and held a part at a time.
     size = 8 * 1024 * 1024
     actual, received = post(port, "/stream-unlimited", b"x" * size)
@@ -278,7 +281,10 @@ def main(executable):
         try:
             port = read_port(server)
             workers = ready_workers(server)
-            for step in (json_media_types, whole_limit, read_ahead, stream_limit, paths, ranges, compression):
+            json_media_types(port)
+            # Seven media types and three invalid JSON bodies complete before disconnect cases.
+            await_contract_markers(errors, 7 + 3)
+            for step in (whole_limit, read_ahead, stream_limit, paths, ranges, compression):
                 step(port)
             in_progress(port, errors)
             check("same workers after recovery", ready_workers(server), workers)

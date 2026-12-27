@@ -257,9 +257,10 @@ Extract :: [].{
 
 	## The full request body. The router receives the body before the handler
 	## runs, so this reads what it received; running it again gives the
-	## same bytes. The body's limits and read failures are answered before the
-	## handler runs: 413 over the size limit, 408 on a read timeout, 400 for a
-	## malformed body, and 500 for other read failures.
+	## same bytes. HTTP/1 returns 413 over the effective limit, 408 on timeout,
+	## 400 for a malformed body and 500 for other read failures. HTTP/2 resets
+	## the stream on timeout or server limit overflow. A lower route limit
+	## returns 413 while the body fits the server limit.
 	bytes = Extractor.{ run!: |context| received_body(context.request.body) }
 
 	## The full request body as a string. Fails like `bytes`, and with 400 if the

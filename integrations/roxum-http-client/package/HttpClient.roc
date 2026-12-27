@@ -247,7 +247,7 @@ content_codings = |headers| {
 	for (name, value) in headers {
 		if name.caseless_ascii_equals("content-encoding") {
 			for item in value.split_on(",") {
-				named = item.trim()
+				named = HttpWire.trim_ows(item)
 				if named.caseless_ascii_equals("gzip") or named.caseless_ascii_equals("x-gzip") {
 					$codings = $codings.append(Compression.Coding.Gzip)
 				} else if named.caseless_ascii_equals("zstd") {

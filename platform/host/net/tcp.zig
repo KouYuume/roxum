@@ -293,9 +293,7 @@ pub const PendingAccept = union(enum) {
 /// Makes `accept` on a shared listener return instead of blocking. The flag
 /// belongs to the open file description, so every process sharing the
 /// listener sees it.
-pub fn setListenerNonBlocking(listener: Socket) Error!void {
-    return setNonBlocking(listener);
-}
+pub const setListenerNonBlocking = setNonBlocking;
 
 /// Accepts one connection from a non-blocking listener. Never fails: a
 /// problem with one connection is skipped, and a problem with the listener
