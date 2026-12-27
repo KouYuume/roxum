@@ -76,6 +76,10 @@ BLANK_CODE = rf"(?P<ticks>`+)(?!`){BLANK_CHAR}+(?P=ticks)(?!`)"
 # A backslash makes a hard break only before a newline within the same paragraph.
 INVISIBLE = rf"(?:{EMPTY_TAG}|{BLANK_CODE}|{BLANK_CHAR}|\\\n|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
+# These block wrappers end at a blank line. Markdown inside is literal text.
+HTML_WRAPPER = re.compile(r"^ {0,3}</?(?:div|p|blockquote)(?: |/?>|$)", re.IGNORECASE)
+STANDALONE_TAG = re.compile(rf" {{0,3}}{EMPTY_TAG} *", re.IGNORECASE)
+EMPTY_HTML = re.compile(rf"(?:{EMPTY_TAG}|{BLANK_CHAR}|<!--(?:(?!-->).)*-->)", re.IGNORECASE | re.DOTALL)
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
 REFERENCE_LINK = re.compile(rf"\]{LABEL}")
@@ -83,7 +87,8 @@ ANGLE = re.compile(ANGLE_DESTINATION)
 LINK_END = re.compile(rf"{LINK_SUFFIX}\)")
 TITLE_END = re.compile(rf"{LINK_TITLE}[ \t]*(?:\n|\Z)")
 # A comment inside an otherwise empty HTML wrapper can span list markers.
-COMMENT = re.compile(rf" {{0,3}}(?:{EMPTY_TAG}\s*)*<!--", re.IGNORECASE)
+BLOCK_COMMENT = re.compile(r" {0,3}<!--")
+RAW_COMMENT = re.compile(rf" {{0,3}}(?:{EMPTY_TAG}\s*)*<!--", re.IGNORECASE)
 
 
 class Invalid(Exception):
@@ -193,17 +198,20 @@ def consume_emphasis(content, marker, markers):
     return True
 
 
-def empty_inline_end(content, pos, references, *, in_label=False):
+def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False):
     """Return the end of empty content, or None for visible text or incomplete markup."""
+    invisible = EMPTY_HTML if raw_html else EMPTY_INLINE
     markers = []
     while pos < len(content):
-        if token := EMPTY_INLINE.match(content, pos):
+        if token := invisible.match(content, pos):
             pos = token.end()
         elif entity := ENTITY.match(content, pos):
             # Character references are text and cannot introduce fresh markup.
             if not BLANK_TEXT.fullmatch(html.unescape(entity[0])):
                 return None
             pos = entity.end()
+        elif raw_html:
+            return None
         elif marker := EMPHASIS.match(content, pos):
             if not consume_emphasis(content, marker, markers):
                 return None
@@ -245,6 +253,7 @@ class ChangelogLine(NamedTuple):
     reference: str = ""
     literal: bool = False
     heading: bool = False
+    raw_html: bool = False
 
 
 def changelog_lines(lines):
@@ -252,6 +261,8 @@ def changelog_lines(lines):
     comment = False
     # Each list item requires relative indentation, each quote a fresh > marker.
     containers = []
+    raw_html = False
+    raw_comment = False
     paragraph = False
     reference_end = -1
     for index_in_file, line in enumerate(lines):
@@ -267,11 +278,11 @@ def changelog_lines(lines):
                 if quote:
                     content = content[quote.end():]
                     continue
-            elif not content.strip() or content.startswith(" " * indent):
+            elif not content.strip(" ") or content.startswith(" " * indent):
                 content = content[indent:]
                 continue
             # A paragraph may continue without repeated quote or indentation markers.
-            if (paragraph and content.strip()
+            if (paragraph and content.strip(" ")
                     and not any(pattern.match(content) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))
                     and not THEMATIC_BREAK.fullmatch(content)):
                 lazy_continuation = True
@@ -282,6 +293,9 @@ def changelog_lines(lines):
             fence = ""
             comment = False
             break
+        # Tabs have been expanded. Unicode whitespace does not end an HTML block.
+        if new_block or not content.strip(" "):
+            raw_html = False
         # An underline closes the preceding paragraph without adding visible text.
         if paragraph and not new_block and not lazy_continuation and SETEXT.fullmatch(content):
             paragraph = False
@@ -289,7 +303,7 @@ def changelog_lines(lines):
             continue
         starts_item = False
         structural = line
-        if not fence and not comment:
+        if not fence and not comment and not raw_html:
             while not THEMATIC_BREAK.fullmatch(content):
                 if quote := QUOTE.match(content):
                     new_block = True
@@ -304,11 +318,11 @@ def changelog_lines(lines):
                 starts_item = True
                 # An empty marker has one implied space of list padding.
                 width = item.end()
-                if not content[item.end():].strip():
+                if not content[item.end():].strip(" "):
                     width = len(item[0].rstrip(" ")) + 1
                 containers.append(width)
                 content = content[item.end():]
-        if new_block or starts_item or not content.strip():
+        if new_block or starts_item or not content.strip(" "):
             paragraph = False
         marker = FENCE.match(content)
         in_item = any(indent is not None for indent in containers)
@@ -318,17 +332,28 @@ def changelog_lines(lines):
             literal = bool(fence and in_item and not BLANK_TEXT.fullmatch(content))
             yield ChangelogLine(line, "", literal=literal)
             continue
-        if (in_item and not paragraph and not comment and content.startswith("    ")
+        if (in_item and not paragraph and not comment and not raw_html and content.startswith("    ")
                 and not BLANK_TEXT.fullmatch(content)):
             yield ChangelogLine(line, line, content, literal=True)
             continue
-        if not comment and not paragraph:
+        if raw_html:
+            structural = ""
+        elif (in_item and (not comment or raw_comment)
+              and (HTML_WRAPPER.match(content) or (not paragraph and STANDALONE_TAG.fullmatch(content)))):
+            raw_html = True
+            paragraph = False
+            new_block = True
+        elif not comment and not paragraph:
             if result := definition(lines, index_in_file, content, containers):
                 key, reference_end = result
                 yield ChangelogLine(line, structural, reference=key)
                 continue
-        opening = None if comment else COMMENT.match(content)
+        # Inside a paragraph the inline parser keeps the tags before a comment.
+        comment_start = RAW_COMMENT if raw_html else BLOCK_COMMENT
+        opening = None if comment else comment_start.match(content)
         if comment or opening:
+            if opening:
+                raw_comment = raw_html
             paragraph = False
             # Skip complete tags, including comment delimiters inside quoted attributes.
             while True:
@@ -337,28 +362,32 @@ def changelog_lines(lines):
                 _, end, content = content.partition("-->")
                 comment = not end
                 content = content.lstrip()
-                opening = COMMENT.match(content)
+                opening = comment_start.match(content)
                 if not opening:
                     break
             if not starts_item:
                 structural = ""
-        elif marker and (marker[1][0] == "~" or "`" not in marker[2]):
+        elif not raw_html and marker and (marker[1][0] == "~" or "`" not in marker[2]):
             paragraph = False
             fence = marker[1]
             content = ""
-        elif THEMATIC_BREAK.fullmatch(content):
+        elif not raw_html and THEMATIC_BREAK.fullmatch(content):
             paragraph = False
             yield ChangelogLine(line, "")
             continue
+        # A comment can outlast the raw block that opened it.
+        if raw_html:
+            yield ChangelogLine(line, structural, content, new_block, raw_html=True)
+            continue
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
-        paragraph = bool(content.strip() and not fence and not comment
-                         and not HEADING.match(content) and not content.startswith(("    ", ">")))
+        paragraph = bool(content.strip(" ") and not fence and not comment
+                         and not HEADING.match(content) and (paragraph or not content.startswith(("    ", ">"))))
         if heading := HEADING.match(content):
             if not containers and HEADING.match(structural.expandtabs(4)):
                 structural = structural.expandtabs(4).lstrip(" ")
             # A closing hash run requires a separator. Preserve C# and #123.
             content = re.sub(r"(?:^| )#+ *$", "", content[heading.end():])
-        item_text = content if in_item and content.strip() else ""
+        item_text = content if in_item and content.strip(" ") else ""
         yield ChangelogLine(line, structural, item_text, new_block or starts_item, heading=bool(heading))
 
 
@@ -417,15 +446,16 @@ def has_entries(body):
         if parsed.heading:
             current = []
             if parsed.item:
-                paragraphs.append([parsed.item])
+                paragraphs.append(([parsed.item], False))
             continue
         if not parsed.item or parsed.new_block:
             current = []
         if parsed.item:
             if not current:
-                paragraphs.append(current)
+                paragraphs.append((current, parsed.raw_html))
             current.append(parsed.item)
-    return any(empty_inline_end("\n".join(lines), 0, references) is None for lines in paragraphs)
+    return any(empty_inline_end("\n".join(lines), 0, references, raw_html=raw_html) is None
+               for lines, raw_html in paragraphs)
 
 
 def notes(version, text=None):

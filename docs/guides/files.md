@@ -98,6 +98,7 @@ or become a directory before it can be reopened, the server returns 404. Other r
 Both reopen errors keep any app-supplied validators and include `Vary: Accept-Encoding` because
 the request's accepted encodings determined whether roxum needed to reopen the file.
 
+Only spaces and horizontal tabs around a coding name are ignored. A non-breaking space is part of the name.
 Precompressed file selection and dynamic gzip use all `Accept-Encoding` field lines as one list.
 For example, a request with two field values, `*` and `gzip;q=0`, excludes gzip.
 Both steps preserve existing `Vary` values and add `Accept-Encoding` only if it is absent from all
@@ -120,7 +121,14 @@ writer starts. It excludes responses with a `Content-Encoding` field, images oth
 gRPC, gRPC-Web and server-sent events. The layer matches `image/svg+xml` and `text/event-stream` exactly,
 ignoring case and parameters such as `charset=utf-8`. It excludes `application/grpc`, `application/grpc-web`
 and `application/grpc-web-text`, including message format suffixes such as `+proto`.
-Other media types such as `application/grpcatalog` remain eligible. Each eligible response gets
+Other media types such as `application/grpcatalog` remain eligible.
+
+When matching the media type in `Content-Type`, the layer ignores only spaces and horizontal tabs
+around the name. A trailing non-breaking space (U+00A0) is part of the name. For example, if you use
+`Reply.replace_headers` to set `text/event-stream` or `application/grpc` with a trailing non-breaking
+space, the response remains eligible for compression when the other conditions above are met.
+
+Each eligible response gets
 `Vary: Accept-Encoding`, even when the client declines gzip. The host compresses off the request threads.
 
 For eligible responses, `Compression.layer` uses gzip when available and accepted. Otherwise it sends the

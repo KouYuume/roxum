@@ -11,6 +11,7 @@ app [program] {
 }
 
 import pg.Postgres
+import pf.Tcp
 
 # In init!: one pool per database, kept in the model.
 db = Postgres.pool!(Postgres.Config.{
@@ -19,7 +20,7 @@ db = Postgres.pool!(Postgres.Config.{
 	database: "app",
 	password: Postgres.Password.Secret(password),   # a pf.Secret, from Secret.from_file!
 	tls: Tcp.Tls.On,
-})?
+}).map_err(|_| StartupErr("cannot create database pool"))?
 
 # In a handler:
 User : { id : I64, name : Str, email : Try(Str, [Missing]) }

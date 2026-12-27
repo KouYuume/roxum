@@ -12,14 +12,14 @@ A request runs the stages in this order, whatever order the layers are written i
 
 | Stage | Runs | Callback |
 |---|---|---|
-| `BeforeBody` | before the body is received, with the metadata only | `\|model, head\| Try(head, Reply)` |
+| `BeforeBody` | before Roc reads the body, with [metadata only](#the-body) | `\|model, head\| Try(head, Reply)` |
 | `OnChunk` | on each part of the body as it arrives | a `Middleware.ChunkCheck` |
 | `AfterBody` | with the whole body, before the handler | `\|model, head, body\| Try(body, Reply)` |
 | `AfterHandler` | on the reply on its way out | `\|model, head, reply\| reply` |
 
 `head` is a `RequestHead`: the request without its body. `BeforeBody` returns the head to go on with, possibly
-changed, or a reply to answer at once; the body is then not received, and a client that sent
-`Expect: 100-continue` never sends it. `AfterBody` returns the body to pass on, possibly transformed, or a reply.
+changed, or a reply to answer at once. This lets a client waiting for `100 Continue` skip sending the body.
+`AfterBody` returns the body to pass on, possibly transformed, or a reply.
 A body the host reads ahead may already have arrived when `BeforeBody` runs; see [The body](#the-body).
 
 The callbacks of `BeforeBody`, `AfterBody`, and `AfterHandler` may perform effects. Pass a function annotated as
@@ -89,7 +89,7 @@ On HTTP/1, `BodyLimit.whole` replaces `Server.Limits.maximum_body_bytes` (2 MiB 
 lower it. Exceeding the effective limit returns `413`. On HTTP/2, receiving more than the server limit resets
 the stream. A lower route limit returns `413` while the body still fits the server limit.
 
-Unless the client sent `Expect: 100-continue`, the host first reads a `Content-Length` body of up to 64 KiB, or the first
+On HTTP/1, unless the client sent `Expect: 100-continue`, the host first reads a `Content-Length` body of up to 64 KiB, or the first
 64 KiB of a chunked body, without running Roc code. On such a request, `BeforeBody` runs after those bytes arrived, and
 if they never arrive the answer is `408`, even on a route whose `BeforeBody` would refuse the request. A longer
 `Content-Length` body, or a request with `Expect: 100-continue`, reaches `BeforeBody` when the head is complete, so a
@@ -166,7 +166,7 @@ The types read `Router(Model, Tag, Provided)` and `RouteContext(Provided)`. Name
 turns a route's tag into a check that answers `429`. Make the counter in `init!` and keep it in the model:
 
 ```roc
-per_minute = RateCounter.new!({ window_seconds: 60, max_keys: 100000 })?
+per_minute = RateCounter.new!({ window_seconds: 60, max_keys: 100000 }).map_err(|_| StartupErr("cannot create rate counter"))?
 ```
 
 ```roc
@@ -199,7 +199,7 @@ works like `RateCounter.counts!` and reads the counts without taking a key slot,
 turns a check into `503` for a request over the limit. Make the limiter in `init!` and keep it in the model.
 
 ```roc
-limiter = Concurrency.new!({ max_keys: 100000 })?
+limiter = Concurrency.new!({ max_keys: 100000 }).map_err(|_| StartupErr("cannot create limiter"))?
 ```
 
 ```roc

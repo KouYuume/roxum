@@ -21,7 +21,7 @@ routes =
 		.route(
 			"/lists/{list}/items",
 			MethodRouter.post(Handler.typed(add_item!))
-				# Refuses a non-JSON Content-Type before the body is received.
+				# Refuses a non-JSON Content-Type during `BeforeBody`.
 				.layer(Extract.require_json({})),
 		)
 		.route("/lists/{list}/search", MethodRouter.get(Handler.typed(search!)))
@@ -117,7 +117,7 @@ NewItem := { name : Str }.{
 `Extract.json` requires exactly one `Content-Type: application/json` or `application/*+json` field.
 Type names are case-insensitive and valid parameters (such as `charset=utf-8`) are allowed.
 It rejects other media types with 415; clients must send this header. By then the body has been received.
-`Extract.require_json({})` is a layer with the same check that answers before the body is received, so a client that
+`Extract.require_json({})` is a layer with the same check that answers during `BeforeBody`, so a client that
 sent `Expect: 100-continue` never sends it. `Extract.require_form({})` does the same for a form.
 
 A body that is not valid JSON, does not match the type, or lacks a required field gets `400`. These are one status
@@ -135,8 +135,8 @@ update! : Model, { form : Extract.Multipart({ name : Str, icon : Extract.Upload 
 update! = |model, { form: Extract.Multipart.(form) }| save!(model, form.name, form.icon.bytes)
 ```
 
-It answers `415` without a `multipart/form-data` Content-Type and boundary (`Extract.require_multipart({})` does so before
-the body is received), `400` for a malformed body, `413` past the whole-body limit or 128 fields, and `422` for a body
+It answers `415` without a `multipart/form-data` Content-Type and boundary (`Extract.require_multipart({})` does so
+during `BeforeBody`), `400` for a malformed body, `413` past the whole-body limit or 128 fields, and `422` for a body
 that does not fit the record.
 
 An upload too large to hold goes field by field with `Multipart.streaming`:
@@ -177,9 +177,13 @@ returns 413.
 
 ## Compressed request bodies
 
+`BeforeBody` runs before Roc reads the body. On HTTP/1 without `Expect: 100-continue`, the host can
+[buffer up to 64 KiB](middleware.md#the-body) first. If the client withholds those bytes, the request
+can time out with 408 before a content type or coding check can return 415.
+
 `Compression.decompress_requests(maximum_bytes)` is a layer that decompresses a body sent with `Content-Encoding: gzip` or
 `zstd` before the handler reads it. Past `maximum_bytes` it answers `413`, for an invalid body `400`, and for another
-coding `415` before the body is received. A `Handler.streaming` handler gets the parts as they were sent.
+coding `415` during `BeforeBody`. A `Handler.streaming` handler gets the parts as they were sent.
 
 For Zstandard, a zero-byte request body has no frame and returns `400`. A complete frame that decodes to zero bytes is valid.
 

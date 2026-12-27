@@ -24,10 +24,9 @@ import Reply
 Middleware :: [].{
 	## One stage of work around a handler.
 	##
-	## - `BeforeBody`: runs before the body is received, with the request's
-	##   metadata only. Returns the (possibly changed) metadata to go on, or a
-	##   reply to answer at once; then the body is not received. A client that
-	##   sent `Expect: 100-continue` has not sent the body yet.
+	## - `BeforeBody`: runs on metadata before Roc reads the body. Returns
+	##   updated metadata or an immediate reply. HTTP/1 can buffer up to
+	##   64 KiB before this stage unless the client sends `Expect: 100-continue`.
 	## - `OnChunk`: checks or transforms each part of the body as it arrives.
 	## - `AfterBody`: runs with the whole body, before a handler that reads
 	##   the body whole. Returns the (possibly changed) body, or a reply.

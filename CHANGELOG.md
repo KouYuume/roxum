@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Compression.decompress_requests`, `Compression.layer` and precompressed file selection now ignore only spaces and horizontal tabs around coding names. A non-breaking space next to `gzip` no longer selects gzip. The same whitespace rule applies to media types in `Compression.layer`.
+- `roxum-http-client` preserves trailing non-breaking spaces in redirect queries when following `Location`.
 - `roxum-http-client` preserves non-breaking spaces in response field values, including individual content coding names. Only surrounding spaces and horizontal tabs are removed.
 - `RateCounter` keeps elapsed time consistent with the active window when concurrent updates arrive out of timestamp order.
 

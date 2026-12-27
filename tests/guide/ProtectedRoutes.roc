@@ -17,7 +17,7 @@ tag_reply = |name, value| {
 	[Middleware.Stage.AfterHandler(|_model, _head, reply| Reply.with_headers(reply, [header]))]
 }
 
-## Rejects requests without an `x-api-key` field before the body is received
+## Rejects requests without an `x-api-key` field during `BeforeBody`
 ## and before the handler runs.
 require_key : List(Middleware.Stage(Model, [], {}))
 require_key = [

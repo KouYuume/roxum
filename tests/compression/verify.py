@@ -174,7 +174,22 @@ def check_negotiation(port, send, page_size):
               (expected, "accept-encoding", None, None, "kept",
                f"bytes */{page_size}" if expected == 416 else None, b""))
 
-    for path in ("/json", "/events-x", "/grpcatalog", "/stream", "/file/page.html", "/pre/page.html"):
+    # Only SP and HTAB around the media type preserve the compression exclusion.
+    for prefix, media in (("/events", "text/event-stream"), ("/grpc", "application/grpc")):
+        status, headers, body = send(port, prefix + "-ows", {"accept-encoding": "gzip"})
+        check(f"{media} with field whitespace",
+              (status, headers.get("content-encoding"), headers.get("vary"), body),
+              (200, None, None, TAGGED_BODY))
+        status, headers, body = send(port, prefix + "-nbsp", {"accept-encoding": "gzip"})
+        # http.client decodes field bytes as Latin-1, FileClient as UTF-8.
+        content_type = headers["content-type"].encode("latin1" if send is request else "utf-8")
+        check(f"{media} with a trailing NBSP",
+              (status, content_type, headers.get("content-encoding"), headers.get("vary")),
+              (200, media.encode() + b"\xc2\xa0", "gzip", "accept-encoding"))
+        check(f"{media} gzip payload", gzip.decompress(body), TAGGED_BODY)
+
+    for path in ("/json", "/events-x", "/grpcatalog", "/events-nbsp", "/grpc-nbsp",
+                 "/stream", "/file/page.html", "/pre/page.html"):
         for fields in ({"accept-encoding": "br, identity;q=0"}, {"accept-encoding": "*;q=0"},
                        {"accept-encoding": "gzip;q=0", "Accept-Encoding": "identity;q=0"}):
             status, headers, body = send(port, path, fields)
@@ -199,6 +214,12 @@ def check_negotiation(port, send, page_size):
 
     status, headers, body = send(port, "/json", {"accept-encoding": "*;q=0"}, "HEAD")
     check("HEAD refusal", (status, headers.get("vary"), body), (406, "accept-encoding", b""))
+
+    # Neither dynamic nor precompressed gzip matches a token containing NBSP.
+    for coding in (b"\xc2\xa0gzip", b"gzip\xc2\xa0"):
+        for path in ("/large", "/pre/packed.html"):
+            status, headers, body = send(port, path, {"accept-encoding": coding + b", identity;q=0"})
+            check(f"{path} rejects {coding!r}", (status, headers.get("content-encoding"), body), (406, None, b""))
 
     # An accepted sibling remains available even when dynamic gzip is unavailable.
     status, headers, body = send(port, "/pre/packed.html", {"accept-encoding": "gzip, identity;q=0"})

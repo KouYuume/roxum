@@ -50,7 +50,7 @@ Handler(model, tag, provided) := [
 	## A handler that gets the body in parts as it arrives, holding only one
 	## part at a time, for uploads larger than a body held whole:
 	##
-	## - `begin!` runs before the body is received, with the request's metadata,
+	## - `begin!` runs before the first chunk callback, with the request's metadata,
 	##   and returns the state to start from, or a reply to answer at once.
 	## - `chunk!` gets the state and the next part of the body, and returns the
 	##   next state. The parts' boundaries are arbitrary; `OnChunk` stages have

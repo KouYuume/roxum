@@ -8,7 +8,7 @@ import RequestHead
 ## A multipart/form-data upload too large to hold, field by field as it arrives
 ##. A small form reads simpler with `Extract.Multipart`.
 ##
-## - `begin!` runs before the body is received, and returns the state to start from.
+## - `begin!` runs before the first chunk callback, and returns the state to start from.
 ## - `field!` runs at the start of each field, with its name, `filename`, and
 ##   `content_type`. `filename` is what the client wrote: never use it as a path.
 ## - `chunk!` gets the bytes of the current field in parts, cut anywhere.

@@ -15,7 +15,7 @@ import pf.Tcp
 ##
 ## ```roc
 ## # In init!:
-## client = HttpClient.client!(HttpClient.Config.{})?
+## client = HttpClient.client!(HttpClient.Config.{}).map_err(|_| StartupErr("cannot create HTTP client"))?
 ##
 ## # In a handler:
 ## request = Request.from_method(Method.GET).with_uri("https://tax.example.com/rates/JP")

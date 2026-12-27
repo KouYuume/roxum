@@ -6,7 +6,8 @@ import PathParam
 ## `begin!` of a `Handler.streaming` handler get.
 ##
 ## - `path_params`: the matched route's parameters, as in `RouteContext`.
-##   Empty for a stage of `Router.layer` running before the route is found.
+##   Empty in `Router.before_routing`. On a successful match, stages in
+##   `Router.layer` see the decoded parameters.
 ## - `received_at`: when the platform started handling the request, for
 ##   measuring how long it took.
 ## - `tags`: values for stages to read. roxum gives them no meaning.

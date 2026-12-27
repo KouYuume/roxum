@@ -44,8 +44,8 @@ ContentCoding := [].{
 		var $wildcard_accepted = Bool.False
 		var $wildcard_refused = Bool.False
 		for item in Str.split_on(header, ",") {
-			parts = Str.split_on(Str.trim(item), ";")
-			name = Str.trim(List.first(parts) ?? "").with_ascii_lowercased()
+			parts = Str.split_on(item, ";")
+			name = MediaSyntax.trim_ows((List.first(parts) ?? "").to_utf8()).with_ascii_lowercased()
 			if name == coding or name == "*" {
 				accepted = !List.any(List.drop_first(parts, 1), is_zero_quality)
 				if name == coding {
@@ -65,7 +65,7 @@ ContentCoding := [].{
 ## Whether a parameter is `q=0`, `q=0.0`, or the like: not accepted.
 is_zero_quality : Str -> Bool
 is_zero_quality = |parameter| {
-	compact = Str.replace_each(Str.trim(parameter), " ", "").with_ascii_lowercased()
+	compact = Str.replace_each(MediaSyntax.trim_ows(parameter.to_utf8()), " ", "").with_ascii_lowercased()
 	if Str.starts_with(compact, "q=") {
 		match Str.to_utf8(Str.drop_prefix(compact, "q=")) {
 			['0'] => Bool.True
@@ -107,6 +107,10 @@ expect !ContentCoding.accepts("br; Q=0.000", "br")
 expect ContentCoding.accepts("br;q=0.001", "br")
 expect ContentCoding.accepts("*", "br")
 expect !ContentCoding.accepts("", "gzip")
+expect ContentCoding.accepts(" \tgzip\t ;q=1", "gzip")
+expect !ContentCoding.accepts("\u(A0)gzip", "gzip")
+expect !ContentCoding.accepts("gzip\u(A0);q=1", "gzip")
+expect !ContentCoding.accepts("gzip,\u(A0)identity, *;q=0", "identity")
 
 # Explicit refusal wins over a wildcard, in either field-value order.
 expect !ContentCoding.accepts("gzip;q=0, *;q=1", "gzip")

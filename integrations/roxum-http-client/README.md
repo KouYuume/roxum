@@ -16,7 +16,7 @@ import http.Method
 import http.Request
 
 # In init!: one client, kept in the model.
-client = HttpClient.client!(HttpClient.Config.{})?
+client = HttpClient.client!(HttpClient.Config.{}).map_err(|_| StartupErr("cannot create HTTP client"))?
 
 # In a handler:
 request = Request.from_method(Method.GET).with_uri("https://tax.example.com/rates/JP")
@@ -53,7 +53,7 @@ The app names roc-lang/http by the same URL as this package, so that both use th
   An omitted or empty port selects the scheme's default
 - The client returns `HttpClientInvalidResponse` for status codes outside 100..599 or codes that do not consist
   of exactly three ASCII digits
-- Redirects (301, 302, 303, 307, 308) are followed. Relative locations preserve the query, including colons,
+- Redirects (301, 302, 303, 307, 308) are followed. Relative locations preserve the query, including colons and UTF-8 non-breaking spaces,
   and omit the fragment. 301, 302, and 303 turn a request other than GET or HEAD into a GET
   without a body. The client then removes `Content-Type`, `Content-Encoding`, and `Content-Language` from both regular
   and secret headers. 307 and 308 preserve the method and body. Moving to another origin drops the secret headers

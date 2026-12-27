@@ -15,7 +15,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
 SHORT_BODY = b"x" * (128 * 1024)
 WARNING = "the worker process already writes its maximum number of streams"
@@ -235,7 +235,11 @@ def check_callback_error(executable):
                 response = request(port, "GET", "/short")
                 check_chunks(response, SHORT_BODY)
                 assert ready_workers(server) == workers, "worker restart hid abort failure"
-            assert stop(server) == 0
+            if stop(server) != 0:
+                raise RuntimeError("stream callback fixture failed to stop")
+            # Four bodyless/reuse pairs and three callback-error/recovery pairs.
+            stderr.seek(0)
+            check_contract_markers(stderr.read().decode(errors="replace"), 4 * 2 + 3 * 2)
         finally:
             stop(server)
             server.stdout.close()

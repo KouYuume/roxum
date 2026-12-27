@@ -3,6 +3,7 @@ import HeaderValue
 import HostCompress
 import Http
 import HttpError
+import MediaSyntax
 import Middleware
 import Reply
 
@@ -71,7 +72,7 @@ Compression := [].{
 	## A layer that decompresses a request body sent with `Content-Encoding: gzip`
 	## or `zstd` before the handler reads it. A body with no
 	## `Content-Encoding`, or `identity`, passes through. Answers 415 for another
-	## coding before the body is received, 413 when the body would decompress to
+	## coding during `BeforeBody`, 413 when the body would decompress to
 	## more than `maximum_bytes`, and 400 when it is not valid in its coding. A
 	## `Handler.streaming` handler gets the parts as they were sent.
 	decompress_requests : U64 -> List(Middleware.Stage(model, tag, provided))
@@ -168,7 +169,7 @@ Compression := [].{
 				Ok({ before, after: _ }) => before
 				Err(_) => content_type
 			}
-			media = Str.trim(name).with_ascii_lowercased()
+			media = MediaSyntax.trim_ows(name.to_utf8()).with_ascii_lowercased()
 			image = Str.starts_with(media, "image/") and media != "image/svg+xml"
 			# gRPC and gRPC-Web can have a message format suffix such as +proto.
 			base = match Str.split_first(media, "+") {
@@ -239,7 +240,7 @@ request_coding = |headers|
 	match List.keep_if(headers, |header| header.name == Http.HeaderName.("content-encoding")) {
 		[] => Ok(None)
 		[header] =>
-			match Str.trim(Str.from_utf8_lossy(header.value)).with_ascii_lowercased() {
+			match MediaSyntax.trim_ows(header.value).with_ascii_lowercased() {
 				"identity" => Ok(None)
 				"gzip" | "x-gzip" => Ok(Some(Compression.Coding.Gzip))
 				"zstd" => Ok(Some(Compression.Coding.Zstd))
@@ -248,6 +249,7 @@ request_coding = |headers|
 		_ => Err(Unsupported)
 	}
 
+expect Compression.eligible_type(200, [Http.ResponseHeader.{ name: Http.HeaderName.("content-type"), value: "text/event-stream\u(A0)" }])
 expect Compression.eligible(200, [], 33, 32)
 expect !Compression.eligible(200, [], 32, 32)
 expect !Compression.eligible_type(204, [])

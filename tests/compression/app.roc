@@ -56,6 +56,10 @@ init! = |{}| {
 compressed : Handler(Model, [], {}) -> MethodRouter(Model, [], {})
 compressed = |handler| MethodRouter.get(handler).layer(Compression.layer(Compression.Options.{}))
 
+compressed_media : Str -> MethodRouter(Model, [], {})
+compressed_media = |media|
+	compressed(Handler.static(|{}| Reply.text(tagged_body).replace_headers([header("content-type", media)])))
+
 tagged_body : Str
 tagged_body = repeat("01234567", 16)
 
@@ -135,6 +139,10 @@ routes =
 		.route("/svg", compressed(Handler.static(|{}| Reply.text(json).replace_headers([header("content-type", "image/svg+xml")]))))
 		.route("/svg-extra", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "image/svg+xml-extra"))))
 		.route("/events-x", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "text/event-stream-x"))))
+		.route("/events-ows", compressed_media("text/event-stream \t; charset=utf-8"))
+		.route("/events-nbsp", compressed_media("text/event-stream\u(A0)"))
+		.route("/grpc-ows", compressed_media("application/grpc \t; charset=utf-8"))
+		.route("/grpc-nbsp", compressed_media("application/grpc\u(A0)"))
 		.route("/grpc", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "application/grpc+proto"))))
 		.route("/grpcatalog", compressed(Handler.static(|{}| Reply.bytes(json.to_utf8(), "application/grpcatalog"))))
 		.route("/encoded", compressed(Handler.static(|{}| Reply.text(json).with_headers([header("content-encoding", "br"), strong_tag]))))

@@ -294,6 +294,53 @@ class ReleaseVersion(unittest.TestCase):
                 with self.assertRaisesRegex(Invalid, "still has entries"):
                     release_version.release_version(manifest(), pending)
 
+    def test_html_blocks_keep_literal_markdown_until_a_blank_line(self):
+        link = '[](/guide "Fix timeout")'
+        for wrapper in ("div", "p", "blockquote"):
+            for gap in ("", "\n  ", "\n\n  "):
+                item = f"- <{wrapper}>{gap}{link}\n  </{wrapper}>"
+                with self.subTest(item=item):
+                    visible = gap != "\n\n  "
+                    self.assert_entry_visibility(item, visible)
+        self.assertFalse(release_version.has_entries(f"- <span>{link}</span>"))
+        self.assertFalse(release_version.has_entries("- <div>\n  &nbsp;<!-- draft -->\n  </div>"))
+
+    def test_raw_html_boundaries_in_release_and_pending_notes(self):
+        for item, visible in (
+            ("- <div>\n  \u00a0\n  [](/guide)\n  </div>", True),
+            ("- <div>\n  \t\n  [](/guide)\n  </div>", False),
+            ("- <span>\n  [](/guide)\n  </span>", True),
+            ("- <span>[](/guide)</span>", False),
+            ("- &nbsp;\n  <span>\n  [](/guide)\n  </span>", False),
+            ("- <!--\n  <div>\n  -->\n  [](/guide)", False),
+            ("- <div><!-- draft\n\n  <div>--></div>", False),
+            ("- <div><!-- draft\n\n  <div>-->[](/guide)</div>", True),
+        ):
+            with self.subTest(item=item):
+                self.assert_entry_visibility(item, visible)
+
+    def test_standalone_tag_cannot_interrupt_a_paragraph(self):
+        suffix = "\n  <span>\n  [](/guide)\n  </span>"
+        self.assert_entry_visibility("- \u00a0" + suffix, False)
+        # A block comment ends a paragraph. An inline comment leaves it open.
+        self.assert_entry_visibility("- <!-- draft -->" + suffix, True)
+        for tag in ("<br>", "<span></span>"):
+            with self.subTest(tag=tag):
+                self.assert_entry_visibility(f"- {tag}<!-- draft -->" + suffix, False)
+        # Four spaces can start indented code only outside a paragraph.
+        for indent in (3, 4, 5):
+            with self.subTest(indent=indent):
+                continuation = " " * indent + "[](/ref)"
+                self.assert_entry_visibility("- &nbsp;\n  " + continuation + suffix, False)
+
+    def assert_entry_visibility(self, item, visible):
+        released = RELEASED.replace("- A change.", item)
+        pending = RELEASED.replace("## Unreleased", f"## Unreleased\n\n### Fixed\n\n{item}")
+        valid, invalid = (released, pending) if visible else (pending, released)
+        self.assertEqual(release_version.release_version(manifest(), valid), "0.2.0")
+        with self.assertRaises(Invalid):
+            release_version.release_version(manifest(), invalid)
+
     def test_items_without_visible_change_text(self):
         for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",
                      "- [](/guide)\n   ===", "- > [](/guide)\n  > ===",
