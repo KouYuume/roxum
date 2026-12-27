@@ -244,6 +244,12 @@ class Upstream:
                                  ("Content-Range", f"bytes 0-{len(data)-1}/{len(RANGE_GZIP)}")])
             else:
                 send(400, b"unexpected range request")
+        elif segment in ("nbsp", "nbsp-list"):
+            # BaseHTTPRequestHandler encodes header strings as Latin-1.
+            value = "\u00a0gzip\u00a0" if segment == "nbsp" else "gzip,\u00a0"
+            send(200, b"abc", [("Content-Encoding", value.encode().decode("latin1"))])
+        elif segment == "ows":
+            send(200, gzip.compress(b"abc"), [("Content-Encoding", " \tgzip\t ")])
         elif segment == "gzip-body":
             send(200, gzip.compress(b"compressed hello"), [("Content-Encoding", "gzip")])
         elif segment in MISSING_FRAMES:
@@ -471,6 +477,9 @@ def main(executable, certificates, contract_alloc):
                     ("/inspect/plain/encoded-304", "304  [Content-Encoding=gzip]"),
                     ("/inspect/plain/missing-unknown", "200  [Content-Encoding=br, gzip|Content-Length=0]"),
                     ("/inspect-raw/plain/missing-gzip", "200  [Content-Encoding=gzip|Content-Length=0]"),
+                    ("/inspect/plain/ows", "200 abc []"),
+                    ("/inspect/plain/nbsp", "200 abc [Content-Encoding=\u00a0gzip\u00a0|Content-Length=3]"),
+                    ("/inspect/plain/nbsp-list", "200 abc [Content-Encoding=gzip,\u00a0|Content-Length=3]"),
                     # One ordered list, whether sent as one field line or several.
                     ("/inspect/plain/stack-lines", "200 zstd hello []"),
                     ("/inspect/plain/stack-list", "200 zstd hello []"),

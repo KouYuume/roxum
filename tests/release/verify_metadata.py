@@ -1,6 +1,7 @@
 """Published Protobuf and gRPC entries must describe the actual colocated artifacts."""
 import hashlib
 import json
+import tarfile
 from pathlib import Path
 
 output = Path('zig-out/release')
@@ -9,7 +10,11 @@ protobuf = json.loads((output / 'protobuf.json').read_text())
 assert release['protobuf'] == protobuf
 assert protobuf['version'] == protobuf['generator_version']
 assert protobuf['roc_revision'] == Path('.roc-revision').read_text().strip()
-assert protobuf['roc_release'] == json.loads(Path('libraries/roc-protobuf/compatibility.json').read_text())['roc_release']
+manifest = Path('libraries/roc-protobuf/compatibility.json')
+expected_protobuf = json.loads(manifest.read_text())
+assert {key: protobuf[key] for key in expected_protobuf} == expected_protobuf
+with tarfile.open(output / protobuf['source']['file']) as archive:
+    assert json.load(archive.extractfile(manifest.as_posix())) == expected_protobuf
 for kind in ('wire', 'source'):
     item = protobuf[kind]
     artifact = output / item['file']

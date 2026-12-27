@@ -1,5 +1,6 @@
 """Real outbound TCP readiness and cancellation through HTTP/2 request fibers."""
 import collections
+from pathlib import Path
 import queue
 import socket
 import struct
@@ -11,6 +12,9 @@ import threading
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ConnectionTerminated, DataReceived, ResponseReceived, StreamEnded, StreamReset
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from roxum_process import check_contract_markers  # noqa: E402
 
 
 def verify(executable, allocator, backend):
@@ -136,8 +140,7 @@ def verify(executable, allocator, backend):
     assert log.count(b'socket-ready') >= 2, log
     assert log.count(b'registered-wait') == log.count(b'collected-wait'), log
     assert log.count(b'resumed-request') == log.count(b'collected-wait'), log
-    if allocator == 'tracking':
-        assert log.count(b'roxum-contract-request-ok') == 8, log
+    check_contract_markers(log.decode(errors='replace'), 8, tracking=allocator == 'tracking')
     print(f'PASS real Roc HTTP/2 TCP {allocator}/{backend}: readiness, peer progress, reset/disconnect cleanup, slot reuse')
 
 

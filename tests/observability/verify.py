@@ -43,7 +43,7 @@ import time
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import DrainConnection, children, read_port, stop  # noqa: E402
+from roxum_process import DrainConnection, check_contract_markers, children, read_port, stop  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
@@ -129,13 +129,16 @@ class Server:
             with client.makefile("rb") as response:
                 return response.readline()
 
-    def finish(self, signaled=False):
+    def finish(self, signaled=False, *, completed=None):
         """Stops the server with SIGTERM, or waits for it when the test sent
         one (a second would stop it at once), and returns its access log
         lines, parsed, and the other lines of its stderr."""
         status = self.process.wait(timeout=15) if signaled else stop(self.process, timeout=15)
         self.stderr.seek(0)
-        text = self.stderr.read().decode(errors="replace").splitlines()
+        output = self.stderr.read().decode(errors="replace")
+        if completed is not None:
+            check_contract_markers(output, completed)
+        text = output.splitlines()
         check("exit status", status, 0)
         lines, other = [], []
         for line in text:
@@ -235,7 +238,7 @@ def with_path(executable, directory):
 def without_path(executable, directory):
     with running_server(executable, directory, "json_lines") as server:
         check("route", server.request("GET", "/users/42"), (200, b"user\n"))
-        lines, other = server.finish()
+        lines, other = server.finish(completed=1)
     check("other stderr", other, [])
     check("lines", [summary(line) for line in lines],
           [{"method": "GET", "route": "/users/{id}", "status": 200, "outcome": "handled", "body_bytes": 5,
@@ -273,7 +276,7 @@ def off(executable, directory):
     with running_server(executable, directory, "off") as server:
         check("route", server.request("GET", "/users/42"), (200, b"user\n"))
         check("metrics off listeners", listening_ports(server.process.pid), [server.port])
-        lines, other = server.finish()
+        lines, other = server.finish(completed=1)
     check("lines", lines, [])
     check("other stderr", other, [])
 

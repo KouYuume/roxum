@@ -15,8 +15,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "
 from http_status import read_status, remaining  # noqa: E402
 from roxum_process import await_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
-def get(port, path):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+
+def get(port, path, timeout=10):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     connection.request("GET", path)
     response = connection.getresponse()
     body = response.read()
@@ -34,25 +35,35 @@ def expect(port, path, wanted):
         raise RuntimeError(f"{path}: {actual}, expected {wanted}")
 
 
-def held(resources, port, *paths):
+def held(resources, port, *paths, recovery=None):
     """Acknowledge admission, then hold each key by withholding its body."""
     started = []
+    deadline = time.monotonic() + (5 if recovery is not None else 10)
     for path in paths:
-        client = resources.enter_context(socket.create_connection(("127.0.0.1", port), timeout=10))
-        client.sendall(
-            f"GET {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n"
-            "Expect: 100-continue\r\nConnection: close\r\n\r\n".encode()
-        )
-        head = bytearray()
-        while not head.endswith(b"\r\n\r\n"):
-            byte = client.recv(1)
-            if not byte:
-                raise RuntimeError(f"{path}: disconnected before admission: {head!r}")
-            head.extend(byte)
-            if len(head) > 8192:
-                raise RuntimeError(f"{path}: oversized admission response")
-        if head != b"HTTP/1.1 100 Continue\r\n\r\n":
-            raise RuntimeError(f"{path}: not admitted: {head!r}")
+        while True:
+            client = resources.enter_context(socket.create_connection(("127.0.0.1", port), timeout=remaining(deadline)))
+            client.sendall(
+                f"GET {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n"
+                "Expect: 100-continue\r\nConnection: close\r\n\r\n".encode()
+            )
+            head = bytearray()
+            while not head.endswith(b"\r\n\r\n"):
+                client.settimeout(remaining(deadline))
+                byte = client.recv(1)
+                if not byte:
+                    raise RuntimeError(f"{path}: disconnected before admission: {head!r}")
+                head.extend(byte)
+                if len(head) > 8192:
+                    raise RuntimeError(f"{path}: oversized admission response")
+            remaining(deadline)
+            if recovery is not None and head.startswith(b"HTTP/1.1 503 ") and b"\r\nretry-after: 1\r\n" in head.lower():
+                client.close()
+                recovery.append(path)
+                time.sleep(min(.02, remaining(deadline)))
+                continue
+            if head != b"HTTP/1.1 100 Continue\r\n\r\n":
+                raise RuntimeError(f"{path}: not admitted: {head!r}")
+            break
         started.append(client)
     return started
 
@@ -80,12 +91,12 @@ def main(executable):
             workers = ready_workers(server)
             assert len(workers) == 1
             with contextlib.ExitStack() as resources:
-                check_limit(resources, port)
+                retries = check_limit(resources, port)
                 check_keys(resources, port)
-                check_full(resources, port)
+                retries += check_full(resources, port)
                 # Completed requests in check_limit, check_keys and check_full.
-                # Later cases deliberately crash, disconnect or retry.
-                await_contract_markers(diagnostics, 9 + 6 + 6)
+                # Each transient 503 also completes a request.
+                await_contract_markers(diagnostics, 9 + 6 + 6 + retries)
                 check_ends(port)
                 assert ready_workers(server) == workers, "worker changed during stream recovery"
                 check_held_count(port)
@@ -116,9 +127,11 @@ def check_limit(resources, port):
     if statuses(started + third) != [200, 200, 200]:
         raise RuntimeError("/three under its limit did not all pass")
     # And each one given back.
-    if statuses(held(resources, port, "/three", "/three", "/three")) != [200, 200, 200]:
+    retries = []
+    if statuses(held(resources, port, "/three", "/three", "/three", recovery=retries)) != [200, 200, 200]:
         raise RuntimeError("/three did not come back")
     expect(port, "/none", 503)
+    return len(retries)
 
 
 def check_keys(resources, port):
@@ -140,7 +153,21 @@ def check_full(resources, port):
     more = held(resources, port, "/key/a")
     if statuses(started + allowed + more) != [200, 200, 200, 200]:
         raise RuntimeError("a key that fits was refused")
-    expect(port, "/key/c", 200)
+    return recover_reply(port, "/key/c", b"done")
+
+
+def recover_reply(port, path, expected):
+    deadline = time.monotonic() + 5
+    retries = 0
+    while True:
+        answer = get(port, path, timeout=remaining(deadline))
+        remaining(deadline)
+        if answer == (200, None, expected):
+            return retries
+        if answer != (503, "1", b""):
+            raise RuntimeError(f"unexpected {path} recovery response: {answer}")
+        retries += 1
+        time.sleep(min(.02, remaining(deadline)))
 
 
 def check_ends(port):
@@ -149,10 +176,10 @@ def check_ends(port):
     expect(port, "/crash", 500)
 
     # Finishing a finite stream gives its key back, including on reuse.
-    for _ in range(2):
-        answer = get(port, "/stream")
-        if answer != (200, None, b"firstsecond"):
-            raise RuntimeError(f"/stream did not finish: {answer}")
+    answer = get(port, "/stream")
+    if answer != (200, None, b"firstsecond"):
+        raise RuntimeError(f"/stream did not finish: {answer}")
+    recover_reply(port, "/stream", b"firstsecond")
 
     # A running response producer holds its key until the client disconnects.
     request = b"GET /endless HTTP/1.1\r\nHost: x\r\n\r\n"

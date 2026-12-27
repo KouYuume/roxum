@@ -2,7 +2,7 @@ from itertools import product
 import unittest
 from unittest.mock import patch
 
-from verify import check_ninth_key, wait_for_recovery
+from verify import check_ninth_key, recover_reply, wait_for_recovery
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -10,6 +10,27 @@ OK = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\neight"
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_stream_recovery_only_retries_a_limiter_rejection(self):
+        for reply in ((503, "1", b""), (503, None, b""), (503, "1", b"unexpected"),
+                      (500, None, b""), (200, None, b"first")):
+            with self.subTest(reply=reply), patch("verify.get", side_effect=[reply, (200, None, b"firstsecond")]) as get:
+                if reply == (503, "1", b""):
+                    self.assertEqual(recover_reply(1234, "/stream", b"firstsecond"), 1)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        recover_reply(1234, "/stream", b"firstsecond")
+                    get.assert_called_once()
+
+    def test_stream_recovery_deadline_includes_the_last_byte(self):
+        for elapsed in (4.999, 5, 5.001):
+            with (self.subTest(elapsed=elapsed), patch("verify.time.monotonic", side_effect=[0, 0, elapsed]),
+                  patch("verify.get", return_value=(200, None, b"firstsecond"))):
+                if elapsed < 5:
+                    self.assertEqual(recover_reply(1234, "/stream", b"firstsecond"), 0)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        recover_reply(1234, "/stream", b"firstsecond")
+
     def test_finite_recovery_requires_the_complete_reply(self):
         for data in (OK[:-1], OK + b"x", OK[:-5] + b"wrong", OK.replace(b": 5", b": 4"),
                      BUSY[:-1], BUSY + b"x"):

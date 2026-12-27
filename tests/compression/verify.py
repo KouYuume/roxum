@@ -82,9 +82,11 @@ def check_streams(port):
     if not decoder.eof or text != STREAM_BODY:
         raise RuntimeError(f"stream: decompressed {text!r}")
     check("stream: bytes after gzip", decoder.unused_data, b"")
-    check("stream without gzip", request(port, "/stream")[1].get("content-encoding"), None)
+    status, headers, body = request(port, "/stream")
+    check("stream without gzip", (status, headers.get("content-encoding"), headers.get("vary"), body),
+          (200, None, "accept-encoding", STREAM_BODY))
     status, headers, body = request(port, "/events", GZIP)
-    check("SSE", (status, headers.get("content-encoding"), body.count(b"part ")), (200, None, 3))
+    check("SSE", (status, headers.get("content-encoding"), body), (200, None, STREAM_BODY))
 
 
 def check_variant_fallback(port, request, page, dynamic_gzip):
@@ -474,7 +476,8 @@ def main(executable):
 
         for accept in ("", "gzip;q=0", "br", "identity"):
             status, headers, body = request(port, "/json", {"Accept-Encoding": accept})
-            check(f"Accept-Encoding: {accept}", (headers.get("content-encoding"), body), (None, plain))
+            check(f"Accept-Encoding: {accept}", (status, headers.get("content-encoding"), headers.get("vary"), body),
+                  (200, None, "accept-encoding", plain))
 
         for first, second, encoding in (("*", "gzip;q=0", None), ("br", "gzip", "gzip")):
             status, headers, body = request(port, "/json", {"Accept-Encoding": first, "accept-encoding": second})

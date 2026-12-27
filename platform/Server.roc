@@ -105,15 +105,17 @@ Server :: [].{
 
 		request_memory : Server.MemoryLimit ?? Server.MemoryLimit.Auto,
 
-		## Maximum size of a buffered request body. A larger body receives
-		## `413 Content Too Large` before the handler runs.
+		## Buffered body limit. On HTTP/1, BodyLimit.whole replaces this
+		## default and exceeding the effective limit returns 413. On HTTP/2,
+		## exceeding this cap resets the stream. A lower route limit returns
+		## 413 while the body still fits the server cap.
 		maximum_body_bytes : U64 ?? 2_097_152,
 
 		## A request body read incrementally by `Handler.streaming` or
 		## `Handler.duplex`. `Unlimited` by default: the request's
 		## memory limit still holds.
 		##
-		## A route's `BodyLimit` layers change either for its requests.
+		## Use `BodyLimit.streamed` to override this limit for a route.
 		maximum_streamed_body_bytes : Server.BodyLimit ?? Server.BodyLimit.Unlimited,
 	}.{
 

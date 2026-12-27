@@ -175,8 +175,9 @@ Http :: [].{
 		## The request target exactly as received, including any query.
 		raw_target : List(U8),
 
-		## The path part of the target, before percent-decoding. The host
-		## answers 400 when it contains an empty segment (`//`), `.`, or `..`.
+		## The path part of the target, before percent-decoding. An empty
+		## segment (`//`), `.`, or `..` causes HTTP/1 to return 400 and HTTP/2
+		## to reset the stream.
 		## For an absolute-form target it is the path after the authority, or
 		## `/` when there is none; for an asterisk-form target it is `*`.
 		path : Str,
@@ -234,8 +235,8 @@ Http :: [].{
 	}
 
 	## A response to send. The host validates the whole head before writing
-	## any byte; when validation fails it sends 500 instead and closes the
-	## connection. The host adds a `Date` header when the response has none.
+	## any byte. Validation failure sends 500 and closes the connection on
+	## HTTP/1 or resets the stream on HTTP/2. The host adds a `Date` header when the response has none.
 	Response := {
 		## Must be 200 to 599; 1xx responses are not supported. A 204, 205, or
 		## 304 response must have an empty body.
