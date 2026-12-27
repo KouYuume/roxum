@@ -259,6 +259,7 @@ def changelog_lines(lines):
             yield ChangelogLine(line, "")
             continue
         new_block = False
+        lazy_continuation = False
         content = line.expandtabs(4)
         for index, indent in enumerate(containers):
             if indent is None:
@@ -273,6 +274,7 @@ def changelog_lines(lines):
             if (paragraph and content.strip()
                     and not any(pattern.match(content) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))
                     and not THEMATIC_BREAK.fullmatch(content)):
+                lazy_continuation = True
                 break
             # An open block cannot extend beyond its enclosing list item or quote.
             new_block = True
@@ -281,7 +283,7 @@ def changelog_lines(lines):
             comment = False
             break
         # An underline closes the preceding paragraph without adding visible text.
-        if paragraph and not new_block and SETEXT.fullmatch(content):
+        if paragraph and not new_block and not lazy_continuation and SETEXT.fullmatch(content):
             paragraph = False
             yield ChangelogLine(line, "")
             continue

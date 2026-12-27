@@ -56,13 +56,23 @@ def held(resources, port, *paths, recovery=None):
                 if len(head) > 8192:
                     raise RuntimeError(f"{path}: oversized admission response")
             remaining(deadline)
-            if recovery is not None and head.startswith(b"HTTP/1.1 503 ") and b"\r\nretry-after: 1\r\n" in head.lower():
+            if recovery is not None and head.startswith(b"HTTP/1.1 503 "):
+                fields = head.lower().split(b"\r\n")[1:]
+                retry = [f for f in fields if f.startswith(b"retry-after:")]
+                framing = [f for f in fields if f.startswith((b"content-length:", b"transfer-encoding:"))]
+                if retry != [b"retry-after: 1"] or framing != [b"content-length: 0"]:
+                    raise RuntimeError(f"{path}: unexpected rejection: {head!r}")
+                client.settimeout(remaining(deadline))
+                if client.recv(1):
+                    raise RuntimeError(f"{path}: unexpected rejection body")
                 client.close()
                 recovery.append(path)
                 time.sleep(min(.02, remaining(deadline)))
                 continue
             if head != b"HTTP/1.1 100 Continue\r\n\r\n":
                 raise RuntimeError(f"{path}: not admitted: {head!r}")
+            # The admission budget ends before the handler runs.
+            client.settimeout(10)
             break
         started.append(client)
     return started

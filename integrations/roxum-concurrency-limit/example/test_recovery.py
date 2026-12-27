@@ -1,8 +1,9 @@
+from contextlib import ExitStack
 from itertools import product
 import unittest
 from unittest.mock import patch
 
-from verify import check_ninth_key, recover_reply, wait_for_recovery
+from verify import check_ninth_key, held, recover_reply, wait_for_recovery
 
 
 BUSY = b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"
@@ -10,6 +11,44 @@ OK = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\neight"
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_admission_deadline_ends_before_the_final_response(self):
+        busy = BUSY.replace(b"Content-Length:", b"Retry-After: 1\r\nContent-Length:")
+        for elapsed in (4.999, 5, 5.001):
+            with (self.subTest(elapsed=elapsed), ExitStack() as resources,
+                  patch("verify.time.monotonic", return_value=0) as clock,
+                  patch("verify.time.sleep"), patch("verify.socket.create_connection") as connect):
+                def responses():
+                    clock.return_value = 4
+                    yield from (bytes([byte]) for byte in busy)
+                    yield b""
+                    clock.return_value = elapsed
+                    yield from (bytes([byte]) for byte in b"HTTP/1.1 100 Continue\r\n\r\n")
+
+                client = connect.return_value.__enter__.return_value
+                client.recv.side_effect = responses()
+                retries = []
+                if elapsed < 5:
+                    held(resources, 1234, "/three", recovery=retries)
+                    client.settimeout.assert_called_with(10)
+                else:
+                    with self.assertRaises(TimeoutError):
+                        held(resources, 1234, "/three", recovery=retries)
+                self.assertEqual(retries, ["/three"])
+                self.assertEqual(connect.call_count, 2)
+
+    def test_admission_rejects_inconsistent_busy_replies(self):
+        busy = BUSY.replace(b"Content-Length:", b"Retry-After: 1\r\nContent-Length:")
+        for data in (BUSY, busy + b"x", busy.replace(b": 0", b": 1") + b"x",
+                     busy.replace(b"Retry-After:", b"Retry-After: 2\r\nRetry-After:"),
+                     busy.replace(b"Content-Length:", b"Transfer-Encoding: chunked\r\nContent-Length:")):
+            with (self.subTest(data=data), ExitStack() as resources,
+                  patch("verify.socket.create_connection") as connect):
+                client = connect.return_value.__enter__.return_value
+                client.recv.side_effect = [bytes([byte]) for byte in data] + [b"", b""]
+                with self.assertRaises(RuntimeError):
+                    held(resources, 1234, "/three", recovery=[])
+                connect.assert_called_once()
+
     def test_stream_recovery_only_retries_a_limiter_rejection(self):
         for reply in ((503, "1", b""), (503, None, b""), (503, "1", b"unexpected"),
                       (500, None, b""), (200, None, b"first")):
