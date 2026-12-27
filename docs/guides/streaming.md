@@ -246,6 +246,7 @@ A `multipart/form-data` upload goes field by field with
 
 `BodyLimit.whole(bytes)` and `BodyLimit.streamed(limit)` change the limits for the routes they are layered on, with
 `MethodRouter.layer` for one route or `Router.layer` for all; the layer nearer the handler wins.
+HTTP/1 allows a larger whole body on a route. HTTP/2 keeps the server cap even when the route specifies a larger limit.
 
 ```roc
 Router.new.route(

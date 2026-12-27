@@ -25,7 +25,7 @@ from h2.events import StreamReset
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "files"))
 from http2_files import FileClient  # noqa: E402
-from roxum_process import await_contract_markers, check_contract_markers, read_port, ready_workers, stop  # noqa: E402
+from roxum_process import DrainConnection, await_contract_markers, check_contract_markers, read_port, ready_workers, stop  # noqa: E402
 
 
 def check(label, actual, expected):
@@ -36,7 +36,11 @@ def check(label, actual, expected):
 def request(port, path, headers=None, method="GET"):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
-        connection.request(method, path, headers=headers or {})
+        if headers:
+            connection.request(method, path, headers=headers)
+        else:
+            connection.putrequest(method, path, skip_accept_encoding=True)
+            connection.endheaders()
         response = connection.getresponse()
         if len(response.headers.get_all("etag", [])) > 1:
             raise RuntimeError(f"{method} {path}: repeated ETag")
@@ -58,11 +62,11 @@ def check_streams(port):
     """A written body: each part arrives compressed before the next is
     written; SSE is left as it is."""
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    started = time.monotonic()
     connection.request("GET", "/stream", headers=GZIP)
     response = connection.getresponse()
     check("stream: head", (response.status, response.getheader("content-encoding"), response.getheader("content-length"),
                            response.getheader("vary")), (200, "gzip", None, "accept-encoding"))
-    started = time.monotonic()
     decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
     text = b""
     while b"part 1" not in text:
@@ -75,7 +79,7 @@ def check_streams(port):
     rest = response.read()
     text += decoder.decompress(rest)
     connection.close()
-    if not decoder.eof or text.count(b"part ") != 3:
+    if not decoder.eof or text != STREAM_BODY:
         raise RuntimeError(f"stream: decompressed {text!r}")
     check("stream: bytes after gzip", decoder.unused_data, b"")
     check("stream without gzip", request(port, "/stream")[1].get("content-encoding"), None)
@@ -384,10 +388,9 @@ def check_http2_responses(executable, directory, public, log):
 def check_drained(server, port):
     """A compressed stream that ends on a drain ends its gzip stream, with
     the keep-alive bytes compressed in it."""
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection = DrainConnection("127.0.0.1", port, timeout=10)
     try:
-        connection.request("GET", "/beats", headers=GZIP)
-        response = connection.getresponse()
+        response = connection.stream("/beats", GZIP)
         check("beats: head", response.getheader("content-encoding"), "gzip")
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
         text = b""
@@ -469,7 +472,7 @@ def main(executable):
               (status, headers.get("content-encoding"), headers.get("vary"), body), (200, None, None, plain))
         check("no Vary for an image", request(port, "/image", GZIP)[1].get("vary"), None)
 
-        for accept in ("gzip;q=0", "br", "identity"):
+        for accept in ("", "gzip;q=0", "br", "identity"):
             status, headers, body = request(port, "/json", {"Accept-Encoding": accept})
             check(f"Accept-Encoding: {accept}", (headers.get("content-encoding"), body), (None, plain))
 

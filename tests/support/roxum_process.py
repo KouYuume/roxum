@@ -108,8 +108,8 @@ def check_keep_alive(connection, original, response):
         raise RuntimeError("expected the original keep-alive connection")
 
 
-def check_contract_markers(output, requests):
-    verify_marker_count(lambda: output, requests, wait=False)
+def check_contract_markers(output, requests, *, tracking=None):
+    verify_marker_count(lambda: output, requests, wait=False, tracking=tracking)
 
 
 def await_contract_markers(log, requests):
@@ -117,8 +117,10 @@ def await_contract_markers(log, requests):
     verify_marker_count(lambda: read_live_log(log), requests, wait=True)
 
 
-def verify_marker_count(read_output, requests, *, wait):
-    expected = requests if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1" else 0
+def verify_marker_count(read_output, requests, *, wait, tracking=None):
+    if tracking is None:
+        tracking = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
+    expected = requests if tracking else 0
     deadline = time.monotonic() + 5
     while True:
         output = read_output()

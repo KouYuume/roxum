@@ -18,7 +18,8 @@ import Server
 ## router's.
 BodyLimit := [].{
 	## The limit, in bytes, of a body received whole before the handler runs
-	## (`Server.Limits.maximum_body_bytes`).
+	## (defaults to `Server.Limits.maximum_body_bytes`). HTTP/1 permits raising
+	## or lowering this limit. HTTP/2 retains the server cap.
 	whole : U64 -> List(Middleware.Stage(model, tag, provided))
 	whole = |bytes| [Middleware.Stage.BeforeBody(|_model, head| Ok({ ..head, whole_body_limit: Bytes(bytes) }))]
 

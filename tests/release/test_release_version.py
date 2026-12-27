@@ -262,7 +262,7 @@ class ReleaseVersion(unittest.TestCase):
                      '- <div title="<!-- fake -->"><!--\n  - draft\n  --></div>',
                      "- <div><!-- A --></div><div><!--\n  - draft\n  --></div>",
                      "- <div ><!--\n  - draft\n  --></div>",
-                     "- <p></p>", "- <div><!-- draft --></div>", "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
+                     "- <blockquote></blockquote>", "- <blockquote><!-- draft --></blockquote>", "- <p></p>", "- <div><!-- draft --></div>", "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
                      '- <data value="1">&nbsp;</data>',
                      '- <a href="/guide"></a>', "- <b><!-- TODO --></b>", "- <i></i>", "- <em></em>", "- <strong>&nbsp;</strong>",
                      "- ## ##", "- ## &#32; ###", "- ## <!-- draft --> ##",
@@ -276,7 +276,7 @@ class ReleaseVersion(unittest.TestCase):
                 self.assertTrue(release_version.has_entries(item + " Fix"))
         for item in ("- &amp;", "- &#33;", "- &lt;br&gt;", "- <span>Fix</span>", "- <b>Fix</b>", "- <em>Fix</em>", '- <a href="/">Fix</a>', "- #123",
                      "- ## C#", "- ## #123", "- ## # Fix ###", '- <span class="note">Fix</span>',
-                     "- <span broken=>", "- <spanish>", "- <p>Fix</p>", "- <div>Fix</div>", "- <wbr broken=>", "- <label>Fix</label>",
+                     "- <span broken=>", "- <spanish>", "- <blockquote>Fix</blockquote>", "- <p>Fix</p>", "- <div>Fix</div>", "- <wbr broken=>", "- <label>Fix</label>",
                      "- <font>Fix</font>", '- <data value="1">Fix</data>'):
             with self.subTest(item=item):
                 self.assertEqual(release_version.release_version(manifest(), RELEASED.replace("- A change.", item)), "0.2.0")

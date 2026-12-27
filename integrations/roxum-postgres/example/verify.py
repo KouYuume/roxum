@@ -19,7 +19,7 @@ import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
 import postgres_server  # noqa: E402
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 
 WRONG_PASSWORD = "wrong-password-0d2a"
 
@@ -143,17 +143,18 @@ def main(executable, server_port, certificates, contract_alloc):
                     time.sleep(0.05)
                 requests += 1
             finally:
-                stop(server)
+                status = stop(server)
+            if status != 0:
+                raise RuntimeError(f"server shutdown returned {status}")
             stderr.seek(0)
             log = stderr.read().decode(errors="replace")
         for secret in (postgres_server.APP_PASSWORD, postgres_server.CLEAR_PASSWORD, WRONG_PASSWORD, "secret-value"):
             if secret in log:
                 raise RuntimeError("a secret or a value appeared in the server's output")
-        other = [line for line in log.splitlines() if "roxum-contract-request-ok" not in line]
+        other = [line for line in log.splitlines() if line != "roxum-contract-request-ok"]
         if other:
             raise RuntimeError("unexpected stderr:\n" + "\n".join(other[:20]))
-        if contract_alloc and log.count("roxum-contract-request-ok") != requests:
-            raise RuntimeError(f"expected {requests} contract markers, found {log.count('roxum-contract-request-ok')}")
+        check_contract_markers(log, requests, tracking=contract_alloc)
         print(f"20 waiting requests in {elapsed:.3f} s; quick requests median {statistics.median(probes) * 1000:.1f} ms")
 
 

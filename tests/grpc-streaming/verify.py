@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'zig-out/grpc-streaming'))
 import streaming_pb2 as messages
 import streaming_pb2_grpc as services
 sys.path.insert(0, str(ROOT / 'tests/support'))
-from roxum_process import stop
+from roxum_process import await_contract_markers, read_live_log, stop
 sys.path.insert(0, str(ROOT / "tests/grpc-unary"))
 from transport import listener, scheme
 import input_lifecycle
@@ -357,13 +357,15 @@ def verify(executable, unix, transport_mode, backend):
                 process, transport = stack.enter_context(listener(executable, directory, errors, unix, transport_mode, backend))
                 with transport.channel() as channel:
                     grpc.channel_ready_future(channel).result(timeout=10)
+                    stub = services.UpdatesStub(channel)
+                    assert stub.Echo(messages.Request(count=42), timeout=5).sequence == 42
+                    await_contract_markers(errors, 1)
                     if transport_mode == 'cleartext' and not unix:
                         verify_decoder_exhaustion(channel)
                     verify_duplex(channel)
                     if transport_mode != 'proxy':
                         verify_duplex_pressure(channel, transport)
                     verify_upload(channel, transport)
-                    stub = services.UpdatesStub(channel)
                     def stream(count, mode='', metadata=()):
                         call = stub.Watch(messages.Request(count=count, mode=mode), timeout=5, metadata=metadata)
                         received = []
@@ -422,8 +424,7 @@ def verify(executable, unix, transport_mode, backend):
                 diagnostic = errors.read()
                 assert 'panic' not in diagnostic.lower(), diagnostic
             except BaseException:
-                errors.seek(0)
-                print(errors.read(), file=sys.stderr)
+                print(read_live_log(errors), file=sys.stderr)
                 raise
     print('PASS generated client/server streaming: messages, metadata, terminal errors, limits, expiry and Unary coexistence ' + transport_mode + ' ' + ('Unix' if unix else 'TCP'))
 

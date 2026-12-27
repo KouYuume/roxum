@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
 
 USER = {"x-user": "alice"}
 
@@ -38,7 +38,6 @@ CASES = [
 
 
 def main():
-    contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = read_port(server)
@@ -60,8 +59,7 @@ def main():
         if server.wait(timeout=10) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
-        if contract_alloc and stderr.count("roxum-contract-request-ok") != len(CASES):
-            raise RuntimeError(f"allocator markers for {len(CASES)} requests: {stderr!r}")
+        check_contract_markers(stderr, len(CASES))
     finally:
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)

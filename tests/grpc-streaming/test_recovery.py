@@ -25,6 +25,24 @@ class Clock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_recovery_requires_a_fresh_idle_sample_before_deadline(self):
+        for elapsed in (4.999, 5, 5.001):
+            with self.subTest(elapsed=elapsed), patch.object(pressure, 'time', Clock()) as clock, \
+                    patch.object(pressure.socket, 'socket'), patch.object(pressure.http.client, 'HTTPResponse') as response:
+                sample = response.return_value.__enter__.return_value
+                sample.status = 200
+
+                def idle():
+                    clock.now = elapsed
+                    return b'roxum_requests_in_progress{worker="0"} 0\n'
+
+                sample.read.side_effect = idle
+                if elapsed < 5:
+                    pressure.wait_for_requests('metrics', active=False)
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'request gauge'):
+                        pressure.wait_for_requests('metrics', active=False)
+
     def test_watch_expiry_requires_the_effective_deadline(self):
         for seconds in (1, 2):
             for elapsed in (seconds - .001, seconds, seconds + .001, seconds + .999):
@@ -129,6 +147,15 @@ class RecoveryTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, 'duplex input'):
                         verify.wait_for_observation(observe, 0)
 
+    def test_stream_numbers_repeat_across_connections_but_request_ids_do_not(self):
+        ids = []
+        for _ in range(2):
+            peer = pressure.Peer(Mock())
+            with patch.object(peer.h2, 'send_headers', wraps=peer.h2.send_headers) as send:
+                self.assertEqual(peer.begin('Echo', 42), 1)
+                ids.append(dict(send.call_args.args[1])['x-request-id'])
+        self.assertNotEqual(*ids)
+
     def test_reset_identifies_active_rpc_during_echo(self):
         for sid in (1, 3):
             with self.subTest(reset=sid):
@@ -142,6 +169,7 @@ class RecoveryTests(unittest.TestCase):
                     peer._echo(pressure.time.monotonic() + 5)
                 text = str(failure.exception)
                 self.assertIn(f"stream_id:{sid}", text)
+                self.assertIn(f"pressure-{peer.connection_id}-{sid},", text)
                 self.assertIn("1, 'Watch'", text)
                 self.assertIn("3, 'Echo'", text)
                 self.assertIn("(':status', '200')", text)

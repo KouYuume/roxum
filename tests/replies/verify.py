@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
 
 # (path, status, body or None, {header: value})
 CASES = [
@@ -76,7 +76,6 @@ def check_reply(port, path, status, body, headers):
 
 
 def main():
-    contract_alloc = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         port = read_port(server)
@@ -96,8 +95,7 @@ def main():
         # The rejected stream reply fails the handler before its writer runs.
         # The crash cleanup path does not emit a normal completion marker.
         expected_completions = len(CASES) + 2 - 1
-        if contract_alloc and stderr.count("roxum-contract-request-ok") != expected_completions:
-            raise RuntimeError(f"allocator markers for {expected_completions} completed requests: {stderr!r}")
+        check_contract_markers(stderr, expected_completions)
     finally:
         if server.poll() is None:
             os.killpg(server.pid, signal.SIGKILL)

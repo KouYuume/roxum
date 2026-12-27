@@ -18,12 +18,73 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, TrailersReceived, ResponseReceived, StreamEnded, StreamReset, ConnectionTerminated
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'support'))
-from roxum_process import read_port, stop, STOP_TIMEOUT_SECONDS
+from roxum_process import await_contract_markers, read_port, stop, STOP_TIMEOUT_SECONDS
 from startup import read_address
 from permit import recovered
 from incremental import verify_incremental
 from half_close import verify_half_close
 from duplex import verify_duplex, verify_http1
+
+
+def verify_whole_limits(executable):
+    # /metadata-limit sets four bytes. Only HTTP/1 can raise the server limit.
+    for server_limit in (3, 4, 5):
+        for http1 in (True, False):
+            with tempfile.TemporaryDirectory(dir='/tmp') as directory, tempfile.TemporaryFile() as errors:
+                config = pathlib.Path(directory) / 'config'
+                config.mkdir()
+                (config / 'local.toml').write_text(
+                    f'http1 = {str(http1).lower()}\nbody_bytes = {server_limit}\n')
+                process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
+                                           stderr=errors, text=True, start_new_session=True)
+                try:
+                    port = read_port(process)
+                    for size in range(2, 7):
+                        body = b'x' * size
+                        expected = 200 if size <= 4 else 413
+                        if http1:
+                            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                            try:
+                                conn.request('POST', '/metadata-limit', body)
+                                with conn.getresponse() as response:
+                                    assert response.status == expected, (server_limit, size, response.status)
+                                    data = response.read()
+                                    if expected == 200:
+                                        assert data == b'42|wrong-version|' + body, (server_limit, size, data)
+                            finally:
+                                conn.close()
+                        else:
+                            with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
+                                client = H2Connection()
+                                client.initiate_connection()
+                                client.send_headers(1, [(':method', 'POST'), (':scheme', 'http'),
+                                                        (':authority', 'localhost'), (':path', '/metadata-limit'),
+                                                        ('content-length', str(size))])
+                                client.send_data(1, body, end_stream=True)
+                                sock.sendall(client.data_to_send())
+                                status = None
+                                data = bytearray()
+                                terminal = None
+                                while terminal is None:
+                                    wire = sock.recv(65536)
+                                    assert wire
+                                    for event in client.receive_data(wire):
+                                        if isinstance(event, ResponseReceived):
+                                            status = int(dict(event.headers)[b':status'])
+                                        if isinstance(event, DataReceived):
+                                            data.extend(event.data)
+                                        if isinstance(event, (StreamEnded, StreamReset)):
+                                            terminal = event
+                                if size > server_limit:
+                                    assert status is None and isinstance(terminal, StreamReset) and terminal.error_code == 8
+                                else:
+                                    assert status == expected and isinstance(terminal, StreamEnded), (size, status, terminal)
+                                    if expected == 200:
+                                        assert data == b'42|h2|' + body, (server_limit, size, data)
+                    assert stop(process) == 0
+                finally:
+                    stop(process)
+                    process.stdout.close()
 
 
 def verify_startup_timeout():
@@ -112,6 +173,7 @@ def verify(executable, unix, debug=False):
                     receive([1])
                     assert bodies[1] == b'42|h2|fragment-end'
                     assert bodies[3] == b'42|h2|peer'
+                    await_contract_markers(errors, 2)
                     # Repeat past the per-connection stream-slot capacity.
                     for stream in range(5, 45, 2):
                         request(stream, body=str(stream).encode())
@@ -1349,6 +1411,7 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
 if __name__ == '__main__':
     executable = str(pathlib.Path(sys.argv[1]).resolve())
     verify_startup_timeout()
+    verify_whole_limits(executable)
     verify_http1(executable)
     verify_duplex(executable, False)
     verify_duplex(executable, True)
