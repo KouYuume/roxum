@@ -68,6 +68,7 @@ routes =
 		.route("/manual/chapter%2F", MethodRouter.get(Handler.stateful(manual)))
 		.route("/manual/chapter%2F/", MethodRouter.get(Handler.stateful(manual)))
 		.route("/files/{*path}", MethodRouter.get(Handler.stateful(serve)))
+		.route("/dated/{*path}", MethodRouter.get(Handler.stateful(serve_dated)))
 		.route("/typed/{*path}", MethodRouter.get(Handler.stateful(serve_typed)))
 		.route("/quick", MethodRouter.get(Handler.static(|{}| Reply.text("quick"))))
 		.route("/serve/{*path}", MethodRouter.get(Files.serve(|model| model.public)))
@@ -78,6 +79,18 @@ manual = |model, _context| Ok(Reply.file(model.public, "sub"))
 
 serve : Model, RouteContext({}) -> Try(Reply, Reply)
 serve = |model, context| Ok(Reply.file(model.public, path_of(context)))
+
+serve_dated : Model, RouteContext({}) -> Try(Reply, Reply)
+serve_dated = |model, context| {
+	path = path_of(context)
+	value : HeaderValue
+	value = if path == "a.txt" {
+		"Tue, 14 Nov 2023 22:13:19 GMT"
+	} else {
+		"\t Tue, 14 Nov 2023 22:13:19 GMT \t"
+	}
+	Ok(Reply.file(model.public, path).with_headers([ResponseHeader.{ name: HeaderName.("Date"), value }]))
+}
 
 ## The app controls the content type, but the selected file supplies both validators.
 serve_typed : Model, RouteContext({}) -> Try(Reply, Reply)

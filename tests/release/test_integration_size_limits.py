@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -15,6 +16,12 @@ from protobuf_distribution import release_helpers as packager
 
 
 class IntegrationSizeLimits(unittest.TestCase):
+    def test_verify_with_only_selected_compiler(self):
+        # The release build selects Roc explicitly. No system tar or zstd is required.
+        with tempfile.TemporaryDirectory() as empty_path, patch.dict(
+                os.environ, {"ROC_BIN": packager.roc_compiler(), "PATH": empty_path}):
+            runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
+
     def test_archive_identity(self):
         # Keep hashes, URLs and sizes self-consistent while changing the mapping.
         original = Path.read_text

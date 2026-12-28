@@ -24,6 +24,8 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
 from roxum_process import await_contract_markers, resident_kib, children, read_port, ready_workers, stop  # noqa: E402
 
+APP_DATE = 1_699_999_999
+DATE_OFFSETS = (("before", -1), ("at", 0), ("after", 1))
 BIG_BYTES = 32 * 1024 * 1024
 
 
@@ -61,6 +63,12 @@ def prepare(directory):
     (public / "empty").mkdir()
     (public / "a.txt").write_text("hello")
     os.utime(public / "a.txt", (1_700_000_000, 1_700_000_000))
+    # One second before, at and after the Date supplied by /dated.
+    for label, offset in DATE_OFFSETS:
+        file = public / f"{label}.txt"
+        file.write_bytes(b"date")
+        modified = APP_DATE + offset
+        os.utime(file, (modified, modified))
     for size in TRANSFER_SIZES:
         (public / f"boundary-{size}.bin").write_bytes(bytes(index % 251 for index in range(size)))
     (public / "sub" / "b.css").write_text("body{}")
@@ -128,7 +136,7 @@ def request(port, path, headers=None, method="GET"):
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
-        for name in ("etag", "last-modified"):
+        for name in ("date", "etag", "last-modified"):
             values = response.headers.get_all(name, [])
             if len(values) > 1:
                 raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
@@ -227,6 +235,24 @@ def check_http_features(port, request=request):
     check("precompressed root falls back to the original index",
           (status, headers.get("vary"), headers.get("content-encoding"), body),
           (200, "accept-encoding", None, b"<p>index</p>"))
+
+    date = formatdate(APP_DATE, usegmt=True)
+    status, headers, body = request(port, "/dated/a.txt")
+    check("earlier application Date caps Last-Modified",
+          (status, headers.get("date"), headers.get("last-modified"), body), (200, date, date, b"hello"))
+    for label, offset in DATE_OFFSETS:
+        path = f"/dated/{label}.txt"
+        status, headers, body = request(port, path)
+        modified = formatdate(APP_DATE + min(offset, 0), usegmt=True)
+        check(f"padded Date at offset {offset}",
+              (status, headers.get("date"), headers.get("last-modified"), body), (200, date, modified, b"date"))
+        # Conditional requests still compare against the file's actual timestamp.
+        status, headers, body = request(port, path, {"If-Modified-Since": date})
+        check(f"revalidation at offset {offset}",
+              (status, headers.get("date"), headers.get("last-modified"), body),
+              (304 if offset <= 0 else 200, date, modified, b"" if offset <= 0 else b"date"))
+    status, headers, body = request(port, "/dated/missing.txt")
+    check("padded Date on a missing file", (status, headers.get("date"), body), (404, date, b""))
 
     # The same file must send and evaluate the same validators despite app headers.
     _, original, _ = request(port, "/files/a.txt")

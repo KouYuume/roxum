@@ -19,7 +19,8 @@ FileReply := [].{
 	## HTTP/1 can gzip a whole file dynamically. Both protocols can
 	## serve a precompressed file.
 	send! : Http.Request, Http.Response, { root : FileRoot, path : Str }, Try({ above_bytes : U64 }, [NotCompressible]), Str => Http.Response
-	send! = |request, response, target, compression, route| {
+	send! = |request, original, target, compression, route| {
+		response = { ..original, headers: List.map(original.headers, trim_date) }
 		root = target.root
 		path = relative(target.path)
 		answer = match HostFiles.open!(FileRoot.handle(root), path) {
@@ -464,12 +465,23 @@ with_header = |headers, name, text|
 		Err(CrlfInjection) => headers
 	}
 
+# Use the same field value for the validator cap and the wire. HTTP/2
+# rejects field values with leading or trailing spaces or tabs.
+trim_date : Http.ResponseHeader -> Http.ResponseHeader
+trim_date = |field| {
+	if !Http.HeaderName.inner(field.name).caseless_ascii_equals("date") {
+		return field
+	}
+	value = HeaderValue.from_str(MediaSyntax.trim_ows(HeaderValue.inner(field.value).to_utf8())) ?? field.value
+	{ ..field, value }
+}
+
 # An explicit Date may have been sampled before the file was opened.
 modification_date = |modified, now, headers| {
 	var $limit = now
 	for header in headers {
 		if Http.HeaderName.inner(header.name).caseless_ascii_equals("date") {
-			date = canonical_date(MediaSyntax.trim_ows(HeaderValue.inner(header.value).to_utf8()), now)
+			date = canonical_date(HeaderValue.inner(header.value), now)
 			sent = FileReply.parse_http_date(date) ?? now
 			if sent < $limit { $limit = sent }
 		}
@@ -487,7 +499,7 @@ expect {
 
 expect {
 	headers = [Http.ResponseHeader.{ name: Http.HeaderName.("date"), value: "\t Thu, 01 Jan 1970 00:00:01 GMT \t" }]
-	modification_date(2, 3, headers) == FileReply.http_date(1)
+	modification_date(2, 3, List.map(headers, trim_date)) == FileReply.http_date(1)
 }
 
 # RFC 9110 §5.6.7. Keep validation of the calendar and weekday in one place.
