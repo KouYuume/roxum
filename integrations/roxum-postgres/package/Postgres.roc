@@ -228,15 +228,22 @@ sql_keyword = |bytes| {
 		} else { break }
 	}
 	word = bytes.drop_first($pos)
-	end = word.find_first_index(|b| !(b >= 'a' and b <= 'z') and !(b >= 'A' and b <= 'Z')) ?? word.len()
+	end = word.find_first_index(|b| !identifier_byte(b)) ?? word.len()
 	(Str.from_utf8_lossy(word.take_first(end)).with_ascii_lowercased(), word.drop_first(end))
 }
+
+identifier_byte : U8 -> Bool
+identifier_byte = |b|
+	(b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_' or b == '$' or b >= 128
 
 ends_transaction = |sql| match sql_keyword(sql.to_utf8()) {
 	("commit", _) | ("end", _) | ("rollback", _) | ("abort", _) => Bool.True
 	("prepare", rest) => {
-		(keyword, _) = sql_keyword(rest)
-		keyword == "transaction"
+		(keyword, tail) = sql_keyword(rest)
+		if keyword != "transaction" { return Bool.False }
+		# A prepared statement named transaction takes AS or a parameter list.
+		(next, remaining) = sql_keyword(tail)
+		!(next == "as" or (next.is_empty() and remaining.first() == Ok('(')))
 	}
 	_ => Bool.False
 }
@@ -248,6 +255,10 @@ statement! = |session, sql, params| {
 
 expect ends_transaction(" ; -- comment\n /* outer /* nested */ */ RoLLBACK;")
 expect ends_transaction("PREPARE /* two phase */ TRANSACTION 'x'") and !ends_transaction("PREPARE query AS SELECT 1")
+expect ends_transaction("PREPARE TRANSACTION /* id */ E'x'") and ends_transaction("PREPARE TRANSACTION $$x$$")
+expect !ends_transaction("PREPARE transaction_1 AS SELECT 1") and !ends_transaction("PREPARE transaction2 AS SELECT 2")
+expect !ends_transaction("PREPARE transaction$1 AS SELECT 1") and !ends_transaction("PREPARE transactioné AS SELECT 1")
+expect !ends_transaction("PREPARE transaction /* name */ AS SELECT 1") and !ends_transaction("PREPARE transaction(int) AS SELECT $1")
 expect ends_transaction("END WORK") and ends_transaction("abort") and ends_transaction("COMMIT AND CHAIN")
 expect !ends_transaction("SELECT 'rollback'") and !ends_transaction("UPDATE t SET n = 1")
 
