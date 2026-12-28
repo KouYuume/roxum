@@ -49,14 +49,23 @@ An empty result returns an empty list without checking the column names.
   `PostgresQueryFailed({ code, message, constraint })`, where `code` is the SQLSTATE (`23505` for a unique
   violation)
 
+Both hex and escape output for PostgreSQL `bytea` decode to `List(U8)`.
+
 Each returned row must have unique column names, including NULL columns.
 Use distinct SQL aliases for joins. Decoding a finite value as F32 fails if
 rounding would produce infinity. Explicit infinities remain valid.
 
 ## Transactions
 
+Use the callback result to end a managed transaction. On a `Tx`, `query!` and
+`execute!` reject COMMIT, END, ROLLBACK (including ROLLBACK TO), ABORT and
+PREPARE TRANSACTION with `PostgresTransactionControl` before sending SQL.
+Use a nested callback for a savepoint. Propagate client errors with `?` to roll back.
+For example, if INSERT ... RETURNING succeeds but decoding fails, ignoring
+the decode error and returning Ok commits the insert.
+
 Set the isolation level on the outer transaction. A nested `transaction!` inherits it.
-A nested `transaction_with!` with a different level returns `PostgresIsolationMismatch`
+A nested `transaction_with!` checks both the original and current database levels. A mismatch returns `PostgresIsolationMismatch`
 before running the callback. A failed callback rolls back to the savepoint and releases it.
 If either cleanup statement fails, its error takes precedence over the callback error.
 If a nested callback ignores a SQL error and returns Ok, roxum rolls back to
@@ -79,7 +88,7 @@ order = Postgres.transaction!(model.db, |tx| {
 - Using a transaction after its function returned is `PostgresTransactionEnded`
 - `transaction_with!` takes `Postgres.TxOptions.{ isolation: Postgres.Isolation.Serializable }`. A serialization
   failure (`40001`) is returned, not retried; the caller decides whether to run the transaction again
-- An error inside a transaction that the function swallows instead of returning leaves PostgreSQL's transaction
+- A server SQL error that the function swallows instead of returning leaves PostgreSQL's transaction
   failed: every later statement in it fails (`25P02`) until the function returns. If its callback returns `Ok`,
   PostgreSQL rolls back instead of committing, and `transaction!` returns `PostgresTransactionRolledBack`
 - A nested transaction's `Tx` expires when its callback returns, even while its outer transaction is still active

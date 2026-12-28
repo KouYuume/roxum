@@ -6,6 +6,9 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-postgres rejects transaction-ending statements on a managed Tx and checks the active isolation level before an explicit nested transaction. Both hex and escape bytea output are supported.
+- HTTP/2 responses supply a missing Date. Files cap future Last-Modified values at the response time and accept obsolete HTTP dates for If-Modified-Since.
+
 - roxum-grpc ignores only spaces and horizontal tabs around the request media type and the `te: trailers` token. A non-breaking space around the media type yields HTTP 415. Around `trailers`, it causes `GrpcWire.request_metadata` to return `Err(InvalidHeaders)`.
 - TOML integer settings round directly to F32, which can change the result for large integers near a rounding midpoint.
 - `roxum-postgres` rejects duplicate column names in returned rows, including NULLs. Use distinct aliases.

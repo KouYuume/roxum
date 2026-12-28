@@ -102,7 +102,7 @@ and call `deinit` exactly once after either submission success or failure.
 The adapter accepts final statuses 200 through 599. It shares the existing HTTP/1
 policy that application Content-Length, Transfer-Encoding, and Connection fields
 are errors, and also rejects HTTP/2 connection-specific fields, pseudo-fields,
-invalid syntax, and values with leading or trailing whitespace. The host adds
+invalid syntax, and values with leading or trailing whitespace. The host supplies a missing Date in a separate fixed protocol slot (65 bytes of field accounting beyond the caller budget). The host adds
 Content-Length except on 204, 304, and responses with trailers. HTTP/2 frames
 delimit those bodies; omitting the length also prevents intermediaries from
 ending an empty response before forwarding its trailers. HEAD retains the representation length with

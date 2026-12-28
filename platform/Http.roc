@@ -158,7 +158,7 @@ Http :: [].{
 	}
 
 	## The body of a response. The host writes `Content-Length`, except on
-	## 204 and 304 responses, and does not send the body of a response to a
+	## 204, 304 and HTTP/2 responses with trailers. It does not send the body of a response to a
 	## `HEAD` request. A body written as it goes is `Reply.stream`.
 	ResponseBody := [
 		Empty,

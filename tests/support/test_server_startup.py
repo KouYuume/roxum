@@ -64,6 +64,16 @@ class Debug(StartupFailure, unittest.TestCase):
     def arguments(self, directory):
         return "unused", []
 
+    def test_shutdown_failure(self):
+        self.port = 12345
+        with patch.object(self.verify, "ready_workers", return_value=[1]):
+            server = self.verify.Server(*self.args)
+        self.process.terminate()
+        self.process.wait(timeout=5)
+        with self.assertRaisesRegex(RuntimeError, "server shutdown returned"):
+            server.stop()
+        self.assertTrue(self.stderr.closed)
+
     def test_no_workers(self):
         self.port = 12345
         self.assert_startup_failure(RuntimeError, "no worker")

@@ -52,12 +52,14 @@ Either way:
   `.git/config`, is served like any other. Keeping such files out of the root is your responsibility
 - Once roxum selects a file, it ignores any `ETag` and `Last-Modified` set with `Reply.with_headers` or
   `Reply.replace_headers`. The selected file (including a precompressed variant) supplies the `ETag` and,
-  for file dates in years 1900 through 9999, `Last-Modified`. Responses to failed compression negotiation
+  for file dates in years 1900 through 9999, `Last-Modified`. Future modification times are capped at the response time.
+  Responses to failed compression negotiation
   (406) and unsatisfiable ranges (416) omit both validators.
   Prefer `If-None-Match` for revalidation. A match returns 304. The field accepts a standalone `*` or a list of quoted entity tags
   across one or more field lines. A comma inside a quoted tag is part of the tag. The weak ETag includes
   the size, modification and status change times at filesystem precision, and precompressed coding.
   Same-size updates can still share a tag if the filesystem reports identical timestamps.
+  All three HTTP date formats are accepted, including RFC 850 and asctime.
   Without `If-None-Match`, a single valid `If-Modified-Since` returns 304 if the file was last modified
   at or before that instant. A fractional modification time is later than the whole second shown in
   `Last-Modified`, so sending that date alone can return 200 even for an unchanged file

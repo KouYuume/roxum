@@ -5,6 +5,7 @@ import HeaderValue
 import HostFiles
 import HostStream
 import Http
+import Time
 
 ## Sends the file of a `Reply.file`, after the middleware. The host
 ## only opens files, tells their size and time, and sends a range of one;
@@ -120,9 +121,7 @@ FileReply := [].{
 		Ok("${weekday_name(days)}, ${two(day)} ${month_name} ${year.to_str()} ${two(of_day // 3600)}:${two((of_day % 3600) // 60)}:${two(of_day % 60)} GMT")
 	}
 
-	## Seconds since the Unix epoch of an HTTP date in IMF-fixdate, the form
-	## clients send back. Other forms are `Err(Invalid)`, and the header is
-	## then ignored.
+	## Parse the canonical form after normalizing obsolete HTTP dates.
 	parse_http_date : Str -> Try(I64, [Invalid])
 	parse_http_date = |text| {
 		if List.len(Str.to_utf8(text)) != 29 { return Err(Invalid) }
@@ -291,7 +290,8 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		}
 	}
 	tag = FileReply.etag(chosen, coding)
-	last_modified = FileReply.http_date(chosen.modified_seconds)
+	now = Time.Timestamp.to_unix_milliseconds(Time.now!({})) // 1000
+	last_modified = FileReply.http_date(if chosen.modified_seconds > now { now } else { chosen.modified_seconds })
 	# Revalidation uses the selected file's metadata, including for precompressed files.
 	kept = List.drop_if(
 		response.headers,
@@ -342,7 +342,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	method_has_body = request.method == Http.Method.GET or request.method == Http.Method.HEAD
 	conditions = {
 		if_none_match: if_none_match_value(request),
-		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing),
+		if_modified_since: single_header_value(request, "if-modified-since").map_err(|_| Missing).map_ok(|date| canonical_date(date, now)),
 	}
 	if response.status == 200 and method_has_body and FileReply.not_modified(conditions, tag, chosen.modified_seconds, chosen.modified_nanoseconds) {
 		return { ..response, status: 304, headers: with_vary(headers), body: Http.ResponseBody.Empty }
@@ -462,6 +462,43 @@ with_header = |headers, name, text|
 		Ok(value) => List.append(headers, Http.ResponseHeader.{ name: Http.HeaderName.(name), value })
 		Err(CrlfInjection) => headers
 	}
+
+# RFC 9110 §5.6.7. Keep validation of the calendar and weekday in one place.
+canonical_date : Str, I64 -> Str
+canonical_date = |text, now| match text.split_on(" ") {
+	[w, m, "", d, t, y] if d.to_utf8().len() == 1 and w.to_utf8().len() == 3 => "${w}, 0${d} ${m} ${y} ${t} GMT"
+	[w, m, d, t, y] if d.to_utf8().len() == 2 and w.to_utf8().len() == 3 => "${w}, ${d} ${m} ${y} ${t} GMT"
+	[w, date, t, "GMT"] => {
+		names = ["Sunday,", "Monday,", "Tuesday,", "Wednesday,", "Thursday,", "Friday,", "Saturday,"]
+		if !names.contains(w) { return text }
+		short = Str.from_utf8_lossy(w.to_utf8().take_first(3))
+		(d, m, yy) = match date.split_on("-") {
+			[day, month, year] => (day, month, date_number(year, 2) ?? return text)
+			_ => return text
+		}
+		today = civil_from_days(now // 86400)
+		limit = today.year + 50
+		candidate = limit // 100 * 100 + yy
+		month = (month_names.find_first_index(|name| name == m) ?? return text).to_i64_wrap() + 1
+		day = date_number(d, 2) ?? return text
+		later = month > today.month or (month == today.month and (day > today.day or (day == today.day and later_time(t, now))))
+		year = if candidate > limit or (candidate == limit and later) { candidate - 100 } else { candidate }
+		"${short}, ${d} ${m} ${year.to_str()} ${t} GMT"
+	}
+	_ => text
+}
+
+later_time = |time, now| match time.split_on(":") {
+	[h, m, s] => (date_number(h, 2) ?? 0) * 3600 + (date_number(m, 2) ?? 0) * 60 + (date_number(s, 2) ?? 0) > now % 86400
+	_ => Bool.False
+}
+
+# Exactly fifty years ahead is still in the future century.
+expect canonical_date("Thursday, 01-Jan-20 00:00:01 GMT", 0) == "Thu, 01 Jan 1920 00:00:01 GMT"
+expect canonical_date("Wednesday, 01-Jan-20 00:00:00 GMT", 0) == "Wed, 01 Jan 2020 00:00:00 GMT"
+expect canonical_date("Tuesday, 31-Dec-19 23:59:59 GMT", 0) == "Tue, 31 Dec 2019 23:59:59 GMT"
+expect canonical_date("Sunday, 06-Nov-94 08:49:37 GMT", 1700000000) == "Sun, 06 Nov 1994 08:49:37 GMT"
+expect canonical_date("Sun Nov  6 08:49:37 1994", 1700000000) == "Sun, 06 Nov 1994 08:49:37 GMT"
 
 first_http_second : I64
 first_http_second = -2_208_988_800

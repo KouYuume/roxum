@@ -282,7 +282,7 @@ class ReleaseVersion(unittest.TestCase):
                      '- <div title="<!-- fake -->"><!--\n  - draft\n  --></div>',
                      "- <div><!-- A --></div><div><!--\n  - draft\n  --></div>",
                      "- <div ><!--\n  - draft\n  --></div>",
-                     "- <blockquote></blockquote>", "- <blockquote><!-- draft --></blockquote>", "- <p></p>", "- <div><!-- draft --></div>", "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
+                     "- <section><!-- draft --></section>", "- <ul></ul>", "- <blockquote></blockquote>", "- <blockquote><!-- draft --></blockquote>", "- <p></p>", "- <div><!-- draft --></div>", "- <wbr>", "- <WBR />", "- <label></label>", "- <font><!-- draft --></font>",
                      '- <data value="1">&nbsp;</data>',
                      '- <a href="/guide"></a>', "- <b><!-- TODO --></b>", "- <i></i>", "- <em></em>", "- <strong>&nbsp;</strong>",
                      "- ## ##", "- ## &#32; ###", "- ## <!-- draft --> ##",

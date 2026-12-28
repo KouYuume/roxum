@@ -119,6 +119,11 @@ Postgres := [].{
 		begin! = |Postgres.Tx.({ session, scope, isolation }), Postgres.TxOptions.({ isolation: requested }), run!| {
 			if !Tcp.scope_active!(scope) { return Err(PostgresTransactionEnded) }
 			if requested != isolation { return Err(PostgresIsolationMismatch) }
+			# SQL can change the level after BEGIN. SHOW does not acquire a data snapshot.
+			actual = exchange!(session, PgProtocol.simple_query("SHOW transaction_isolation"), Bool.False)?
+			if actual.rows != [[PgProtocol.Text.Value(isolation_sql(isolation).with_ascii_lowercased().to_utf8())]] {
+				return Err(PostgresIsolationMismatch)
+			}
 			savepoint!(session, isolation, run!)
 		}
 	}
@@ -170,8 +175,8 @@ Postgres := [].{
 	query! = |db, sql, params|
 		db.use!(
 			|session| {
-				result = exchange!(session, PgProtocol.extended_query(sql, params.map(encode)), session.depth == 0)?
-				PgRows.decode(PgRows.rows(result.columns, result.rows))
+				result = statement!(session, sql, params)?
+				PgRows.decode(PgRows.typed_rows(result.columns, result.rows))
 			},
 		)
 
@@ -180,7 +185,7 @@ Postgres := [].{
 	execute! = |db, sql, params|
 		db.use!(
 			|session| {
-				result = exchange!(session, PgProtocol.extended_query(sql, params.map(encode)), session.depth == 0)?
+				result = statement!(session, sql, params)?
 				Ok(result.affected)
 			},
 		)
@@ -197,6 +202,54 @@ Postgres := [].{
 }
 
 ## ---- statements ---------------------------------------------------------
+
+# Extended query accepts one statement. Skip PostgreSQL whitespace, line
+# comments and nested block comments before inspecting its leading keyword.
+sql_keyword = |bytes| {
+	var $pos = 0.U64
+	var $depth = 0.U64
+	while $pos < bytes.len() {
+		current = bytes.get($pos) ?? 0
+		next = bytes.get($pos + 1) ?? 0
+		if current == '/' and next == '*' {
+			$depth = $depth + 1
+			$pos = $pos + 2
+		} else if $depth > 0 {
+			if current == '*' and next == '/' {
+				$depth = $depth - 1
+				$pos = $pos + 2
+			} else { $pos = $pos + 1 }
+		} else if current == '-' and next == '-' {
+			while $pos < bytes.len() and bytes.get($pos) != Ok('\n') and bytes.get($pos) != Ok('\r') {
+				$pos = $pos + 1
+			}
+		} else if current == ';' or current == ' ' or (current >= 9 and current <= 13) {
+			$pos = $pos + 1
+		} else { break }
+	}
+	word = bytes.drop_first($pos)
+	end = word.find_first_index(|b| !(b >= 'a' and b <= 'z') and !(b >= 'A' and b <= 'Z')) ?? word.len()
+	(Str.from_utf8_lossy(word.take_first(end)).with_ascii_lowercased(), word.drop_first(end))
+}
+
+ends_transaction = |sql| match sql_keyword(sql.to_utf8()) {
+	("commit", _) | ("end", _) | ("rollback", _) | ("abort", _) => Bool.True
+	("prepare", rest) => {
+		(keyword, _) = sql_keyword(rest)
+		keyword == "transaction"
+	}
+	_ => Bool.False
+}
+
+statement! = |session, sql, params| {
+	if session.depth != 0 and ends_transaction(sql) { return Err(PostgresTransactionControl) }
+	exchange!(session, PgProtocol.extended_query(sql, params.map(encode)), session.depth == 0)
+}
+
+expect ends_transaction(" ; -- comment\n /* outer /* nested */ */ RoLLBACK;")
+expect ends_transaction("PREPARE /* two phase */ TRANSACTION 'x'") and !ends_transaction("PREPARE query AS SELECT 1")
+expect ends_transaction("END WORK") and ends_transaction("abort") and ends_transaction("COMMIT AND CHAIN")
+expect !ends_transaction("SELECT 'rollback'") and !ends_transaction("UPDATE t SET n = 1")
 
 encode : Postgres.Param -> PgProtocol.Text
 encode = |param|
@@ -255,7 +308,7 @@ exchange! = |untimed, bytes, expect_idle| {
 		$buffer = rest
 		match kind {
 			'T' => {
-				$columns = PgProtocol.row_description(body).map(|column| column.name)
+				$columns = PgProtocol.row_description(body)
 			}
 			'D' => {
 				$rows = $rows.append(PgProtocol.data_row(body))
@@ -292,12 +345,14 @@ exchange! = |untimed, bytes, expect_idle| {
 	}
 }
 
+isolation_sql = |level| match level {
+	ReadCommitted => "READ COMMITTED"
+	RepeatableRead => "REPEATABLE READ"
+	Serializable => "SERIALIZABLE"
+}
+
 transact! = |session, options, run!| {
-	isolation = match options.isolation {
-		ReadCommitted => "READ COMMITTED"
-		RepeatableRead => "REPEATABLE READ"
-		Serializable => "SERIALIZABLE"
-	}
+	isolation = isolation_sql(options.isolation)
 	_ = exchange!(session, PgProtocol.simple_query("BEGIN ISOLATION LEVEL ${isolation}"), Bool.False)?
 	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: 1 }, scope, isolation: options.isolation })))
 	match result {

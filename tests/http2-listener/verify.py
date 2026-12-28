@@ -150,6 +150,8 @@ def verify(executable, unix, debug=False):
                                 if isinstance(event, ResponseReceived):
                                     headers[event.stream_id] = dict(event.headers)
                                     raw_headers[event.stream_id] = event.headers
+                                    dates = [v for k, v in event.headers if k == 'date']
+                                    assert len(dates) == 1 and dates[0].endswith(' GMT'), event.headers
                                 elif isinstance(event, DataReceived):
                                     bodies[event.stream_id] += event.data
                                     client.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
@@ -185,6 +187,7 @@ def verify(executable, unix, debug=False):
                     request(51, body=b'head', method='HEAD')
                     receive([45, 49, 51], [47])
                     assert headers[45][':status'] == '422'
+                    assert headers[45]['date'] == 'Sun, 06 Nov 1994 08:49:37 GMT'
                     assert bodies[45] == b'rejected by Roc'
                     assert 47 not in headers and not bodies[47]
                     assert headers[49][':status'] == '404'

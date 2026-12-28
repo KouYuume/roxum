@@ -101,14 +101,23 @@ changed = Postgres.execute!(model.db, "UPDATE users SET email = $1 WHERE id = $2
 
 Each `query!` and `execute!` borrows a connection for that one statement and returns it.
 
+Both hex and escape output for PostgreSQL `bytea` decode to `List(U8)`.
+
 Each returned row must have unique column names, including NULL columns.
 Use distinct SQL aliases for joins. Decoding a finite value as F32 fails if
 rounding would produce infinity. Explicit infinities remain valid.
 
 ## Transactions
 
+Use the callback result to end a managed transaction. On a `Tx`, `query!` and
+`execute!` reject COMMIT, END, ROLLBACK (including ROLLBACK TO), ABORT and
+PREPARE TRANSACTION with `PostgresTransactionControl` before sending SQL.
+Use a nested callback for a savepoint. Propagate client errors with `?` to roll back.
+For example, if INSERT ... RETURNING succeeds but decoding fails, ignoring
+the decode error and returning Ok commits the insert.
+
 Set the isolation level on the outer transaction. A nested `transaction!` inherits it.
-A nested `transaction_with!` with a different level returns `PostgresIsolationMismatch`
+A nested `transaction_with!` checks both the original and current database levels. A mismatch returns `PostgresIsolationMismatch`
 before running the callback. A failed callback rolls back to the savepoint and releases it.
 If either cleanup statement fails, its error takes precedence over the callback error.
 If a nested callback ignores a SQL error and returns Ok, roxum rolls back to
@@ -133,7 +142,7 @@ order = Postgres.transaction!(model.db, |tx| {
 - `Postgres.transaction_with!(db, Postgres.TxOptions.{ isolation: Postgres.Isolation.Serializable }, ...)` sets the
   isolation level. A serialization failure (SQLSTATE `40001`) is returned, not retried: run the transaction again
   only when it has no effects outside the database
-- An error that the function swallows instead of returning leaves PostgreSQL's transaction failed; every later
+- A server SQL error that the function swallows instead of returning leaves PostgreSQL's transaction failed; every later
   statement in it fails (`25P02`) until the function returns
 - A transaction holds its connection and its locks for as long as its function runs. Do not call slow outside
   services inside one

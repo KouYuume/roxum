@@ -7,7 +7,6 @@ import http.client
 import os
 import platform
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -16,7 +15,7 @@ import urllib.parse
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_live_log, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, read_live_log, read_port, ready_workers  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 CONTRACT_ALLOC = os.environ.get("ROXUM_CONTRACT_ALLOC") == "1"
@@ -34,7 +33,7 @@ class Server:
                 start_new_session=True,
             )
             resources.callback(self.process.stdout.close)
-            resources.callback(self._stop_process)
+            resources.enter_context(expect_clean_shutdown(self.process))
             self.port = read_port(self.process)
             ready_workers(self.process)
             self._resources = resources.pop_all()
@@ -73,15 +72,6 @@ class Server:
 
     def stop(self):
         self._resources.close()
-
-    def _stop_process(self):
-        if self.process.poll() is None:
-            os.killpg(self.process.pid, signal.SIGTERM)
-            try:
-                self.process.wait(timeout=6)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
-                self.process.wait(timeout=6)
 
 
 def check_default(executable):

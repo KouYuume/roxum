@@ -400,6 +400,14 @@ def check_same_second_update(port, public):
 
 def check_historical_validators(port, public):
     file = public / "historical.txt"
+    file.write_bytes(b"date")
+    future = int(time.time()) + 86400
+    os.utime(file, (future, future))
+    _, fields, _ = request(port, "/files/historical.txt")
+    check("future mtime", fields["last-modified"], fields["date"])
+    os.utime(file, (784111777, 784111777))
+    for date in ("Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"):
+        check(date, request(port, "/files/historical.txt", {"If-Modified-Since": date})[0], 304)
     tag = None
     previous_date = None
     for modified, content in ((-2, b"a"), (-1, b"b"), (0, b"c"), (1, b"d")):
