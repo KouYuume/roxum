@@ -18,7 +18,7 @@ Commit your changes, then run the full checks on the clean tree:
 ROC_SRC=<roc checkout> python3 tools/check.py
 ```
 
-When every check passes, `tools/check.py` records the tree in `zig-out/check-passed.json`. The pre-push hook refuses commits whose tree differs from the recorded one. Markdown changes are exempt except for `CHANGELOG.md`, which supplies the release notes, and `libraries/roc-protobuf/DISTRIBUTION.md`, which ships in the Protobuf source archive. Rewording or rebasing a commit does not require a new run if the tree stays the same.
+When every check passes, `tools/check.py` records the tree in `zig-out/check-passed.json`. The pre-push hook refuses commits whose tree differs from the recorded one. Markdown changes are exempt unless a check uses the document. This includes checks of the release notes in `CHANGELOG.md` and the packaged `libraries/roc-protobuf/DISTRIBUTION.md`. The [initializer checks](../tests/guide/check_initializers.py) also require verification for changes to the middleware guide and the rate-limit, concurrency-limit, HTTP client and PostgreSQL integration READMEs. Rewording or rebasing a commit does not require a new run if the tree stays the same.
 
 Do not bypass the hook with `git push --no-verify` or by overriding `core.hooksPath`.
 

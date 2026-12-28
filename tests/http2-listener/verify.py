@@ -894,6 +894,7 @@ def verify_stream_output(executable, unix):
                     client.initiate_connection()
                     client.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 5})
                     bodies, headers, ended, reset = collections.defaultdict(bytes), {}, set(), set()
+                    x_fields = {}
                     terminal_fields = {}
                     def flush():
                         sock.sendall(client.data_to_send())
@@ -946,6 +947,7 @@ def verify_stream_output(executable, unix):
                                 assert not isinstance(event, ConnectionTerminated), event
                                 sid = logical_ids.get(getattr(event, "stream_id", 0))
                                 if isinstance(event, ResponseReceived):
+                                    x_fields[sid] = [v for k, v in event.headers if k == 'x']
                                     headers[sid] = dict(event.headers)
                                 elif isinstance(event, DataReceived):
                                     bodies[sid] += event.data
@@ -1083,6 +1085,23 @@ def verify_stream_output(executable, unix):
                             released = True
                             break
                     assert released, 'cancelled completion retained its permit'
+
+                    # No synthetic length for unknown-size writers. :status costs 42
+                    # and a one-byte field name costs another 33 before its value.
+                    for unit, cap, values in [('count', 64, (63, 64, 65)),
+                                              ('bytes', 16384, (16337, 16338, 16383, 16384, 16385))]:
+                        for value in values:
+                            sid = 20000 + value
+                            request(sid, f'/stream-{unit}-{value}')
+                            until(lambda: sid in ended or sid in reset)
+                            if value <= cap:
+                                assert sid in ended and bodies[sid] == b'ok', (unit, value)
+                                assert headers[sid][':status'] == '200'
+                                expected = ['a'] * value if unit == 'count' else ['a' * (value - 75)]
+                                assert x_fields[sid] == expected, (unit, value)
+                                assert 'content-length' not in headers[sid]
+                            else:
+                                assert sid in reset and sid not in headers
 
                 assert stop(process) == 0
                 errors.seek(0)

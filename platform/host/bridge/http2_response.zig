@@ -5,7 +5,7 @@ const Header = @import("../http_field.zig").Header;
 const framing = @import("../http1/response_framing.zig");
 const syntax = @import("../http1/syntax.zig");
 
-pub const Limits = struct { header_bytes: usize, body_bytes: usize };
+pub const Limits = struct { header_bytes: usize, body_bytes: usize, synthesize_length: bool = true };
 pub const Error = framing.Error || error{ InvalidStatus, InvalidHeaders, LimitExceeded, OutOfMemory };
 
 pub const OwnedResponse = struct {
@@ -55,7 +55,7 @@ pub const OwnedResponse = struct {
         if (body.len > limits.body_bytes) return error.LimitExceeded;
         // HTTP/2 framing delimits the body. Omit Content-Length when trailers
         // follow so intermediaries do not finish an empty response at its head.
-        const add_length = final_fields.len == 0 and response.status != 204 and response.status != 304;
+        const add_length = limits.synthesize_length and final_fields.len == 0 and response.status != 204 and response.status != 304;
         const fields = response.headers.items();
         // Match the engine's finite response field cap, including synthetic fields.
         if (fields.len > 64 - @as(usize, @intFromBool(add_length))) return error.LimitExceeded;

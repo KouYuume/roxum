@@ -103,8 +103,13 @@ TomlDecode := [Default].{
 
 	parse_f32 : TomlDecode, TomlDecode.State -> Try({ value : F32, rest : TomlDecode.State }, [TomlDecode(Str), MissingRequiredField(Str)])
 	parse_f32 = |format, state| {
+		path = top_path(state)
 		parsed = TomlDecode.parse_f64(format, state)?
-		Ok({ value: parsed.value.to_f32_wrap(), rest: parsed.rest })
+		value = parsed.value.to_f32_wrap()
+		if (value == F32.infinity or value == -F32.infinity) and parsed.value != F64.infinity and parsed.value != -F64.infinity {
+			return Err(failure(path, "number outside F32 range"))
+		}
+		Ok({ value, rest: parsed.rest })
 	}
 
 	parse_list_start : TomlDecode, TomlDecode.State -> Try([Counted({ len : U64, rest : TomlDecode.State }), Uncounted(TomlDecode.State)], [TomlDecode(Str), MissingRequiredField(Str)])
@@ -462,3 +467,27 @@ expect {
 }
 
 expect TomlDecode.decode(TomlValue.Table([("mode", String("read_write"))])) == Ok({ mode: ReadWrite })
+
+# Both sampled magnitudes just below overflow round to the same F32.
+expect {
+	largest = F32.from_bits(0x7f7fffff)
+	List.all([
+		(3.4028234e38.F64, largest),
+		(3.4028235e38.F64, largest),
+		(-3.4028235e38.F64, -largest),
+		(F64.infinity, F32.infinity),
+		(-F64.infinity, -F32.infinity),
+	], |(input, expected)| {
+		result : Try({ n : F32 }, _)
+		result = TomlDecode.decode(TomlValue.Table([("n", Float(input))]))
+		result == Ok({ n: expected })
+	})
+}
+
+expect {
+	List.all([3.4028236e38.F64, -3.4028236e38.F64], |input| {
+		result : Try({ n : F32 }, _)
+		result = TomlDecode.decode(TomlValue.Table([("n", Float(input))]))
+		result == Err(TomlDecode("n: number outside F32 range"))
+	})
+}

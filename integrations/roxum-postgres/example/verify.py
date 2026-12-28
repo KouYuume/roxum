@@ -71,6 +71,8 @@ def main(executable, server_port, certificates, contract_alloc):
                 get = lambda path: request(port, "GET", path)  # noqa: E731
                 post = lambda path: request(port, "POST", path)  # noqa: E731
 
+                check("transaction options without users", get("/transaction-options"), (200, "serializable/serializable"))
+                requests += 1
                 check("create", post("/users/ada"), (201, "created 1"))
                 check("duplicate", post("/users/ada"), (409, "conflict"))
                 check("create bob", post("/users/bob"), (201, "created 3"))
@@ -78,17 +80,26 @@ def main(executable, server_port, certificates, contract_alloc):
                 check("list", get("/users"), (200, "1 ada a@x\n3 bob -"))
                 requests += 5
 
+                # Invalid amounts and missing accounts leave both balances unchanged.
+                for transfer, status in (("ada/bob/no", 400), ("ada/bob/-1", 400), ("ada/bob/0", 400),
+                                         ("ada/absent/1", 404), ("absent/bob/1", 404)):
+                    check(transfer, post("/transfer/" + transfer)[0], status)
+                    check("unchanged", get("/balances"), (200, "100,100"))
+                    requests += 2
+
                 # 100 each: a refused transfer must leave both balances alone.
                 check("transfer", post("/transfer/ada/bob/30"), (200, "moved"))
                 check("refused", post("/transfer/ada/bob/500"), (409, "insufficient"))
                 check("rest", post("/transfer/ada/bob/70"), (200, "moved"))
                 check("empty", post("/transfer/ada/bob/1"), (409, "insufficient"))
-                requests += 4
+                check("both balances", get("/balances"), (200, "0,200"))
+                requests += 5
 
-                check("transaction options", get("/transaction-options"), (200, "serializable/serializable"))
-                requests += 1
                 check("savepoint", post("/savepoint/carol/dave"), (200, "inner rolled back"))
                 check("after savepoint", get("/users"), (200, "1 ada a@x\n3 bob -\n4 carol -"))
+                check("create ignored", post("/users/ignored"), (201, "created 6"))
+                check("transaction options with ignored", get("/transaction-options"), (200, "serializable/serializable"))
+                requests += 2
                 check("escaped", get("/escaped-transaction"), (200, "PostgresTransactionEnded"))
                 requests += 3
 

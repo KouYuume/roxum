@@ -87,6 +87,7 @@ routes =
 		.route("/users/{name}", MethodRouter.post(Handler.effectful(create_user!)))
 		.route("/users/{name}/email/{email}", MethodRouter.post(Handler.effectful(set_email!)))
 		.route("/transfer/{from}/{to}/{amount}", MethodRouter.post(Handler.effectful(transfer!)))
+		.route("/balances", MethodRouter.get(Handler.effectful(balances!)))
 		.route("/transaction-options", MethodRouter.get(Handler.effectful(transaction_options!)))
 		.route("/savepoint/{outer}/{inner}", MethodRouter.post(Handler.effectful(savepoint!)))
 		.route("/escaped-transaction", MethodRouter.get(Handler.effectful(escaped_transaction!)))
@@ -122,27 +123,34 @@ set_email! = |model, context| {
 	Ok(Reply.text("changed ${changed.to_str()}\n"))
 }
 
-## Moves `amount` from one balance to another; a balance below zero rolls
-## the transaction back.
+balances! : Model, RouteContext({}) => Try(Reply, Reply)
+balances! = |model, _context| {
+	rows : List({ balance : I64 })
+	rows = Postgres.query!(model.db, "SELECT balance FROM users ORDER BY id", []).map_err(failure)?
+	Ok(Reply.text(Str.join_with(rows.map(|row| row.balance.to_str()), ",")))
+}
+
 transfer! : Model, RouteContext({}) => Try(Reply, Reply)
 transfer! = |model, context| {
 	amount = I64.from_str(param(context, "amount")) ?? 0
+	if amount <= 0 { return Err(Reply.status(400)) }
 	moved = Postgres.transaction!(
 		model.db,
 		|tx| {
-			_ = Postgres.execute!(tx, "UPDATE users SET balance = balance - $1 WHERE name = $2", [Postgres.Param.Int(amount), Postgres.Param.Text(param(context, "from"))])?
-			_ = Postgres.execute!(tx, "UPDATE users SET balance = balance + $1 WHERE name = $2", [Postgres.Param.Int(amount), Postgres.Param.Text(param(context, "to"))])?
-			balances : List({ balance : I64 })
-			balances = Postgres.query!(tx, "SELECT balance FROM users WHERE name = $1", [Postgres.Param.Text(param(context, "from"))])?
-			if (balances.first() ?? { balance: 0 }).balance < 0 {
-				Err(InsufficientBalance)
-			} else {
-				Ok({})
+			debit : List({ balance : I64 })
+			debit = Postgres.query!(tx, "UPDATE users SET balance = balance - $1 WHERE name = $2 RETURNING balance", [Postgres.Param.Int(amount), Postgres.Param.Text(param(context, "from"))])?
+			match debit {
+				[row] => if row.balance < 0 { return Err(InsufficientBalance) }
+				_ => return Err(UserMissing)
 			}
+			credited = Postgres.execute!(tx, "UPDATE users SET balance = balance + $1 WHERE name = $2", [Postgres.Param.Int(amount), Postgres.Param.Text(param(context, "to"))])?
+			if credited != 1 { return Err(UserMissing) }
+			Ok({})
 		},
 	)
 	match moved {
 		Ok({}) => Ok(Reply.text("moved\n"))
+		Err(UserMissing) => Err(Reply.status(404))
 		Err(InsufficientBalance) => Ok(Reply.text("insufficient\n").with_status(409))
 		Err(other) => Err(failure(other))
 	}
@@ -393,6 +401,20 @@ transaction_options! = |model, _context| {
 				_ => return Err(UnexpectedResult)
 			}
 		}
+		_ = Postgres.execute!(tx, "CREATE TEMP TABLE rollback_probe (n integer) ON COMMIT DROP", [])?
+		ignored = Postgres.transaction!(tx, |inner| {
+			inserted = Postgres.execute!(inner, "INSERT INTO rollback_probe VALUES (1)", [])?
+			if inserted != 1 { return Err(UnexpectedResult) }
+			_ = Postgres.execute!(inner, "SELECT 1 / 0", [])
+			Ok({})
+		})
+		match ignored {
+			Err(PostgresTransactionRolledBack) => {}
+			_ => return Err(UnexpectedResult)
+		}
+		remaining : List({ total : I64 })
+		remaining = Postgres.query!(tx, "SELECT count(*) AS total FROM rollback_probe", [])?
+		if remaining != [{ total: 0 }] { return Err(UnexpectedResult) }
 		# Remove the current savepoint before returning Err. ROLLBACK TO must
 		# fail unless a previous callback leaked a savepoint with the same name.
 		cleanup = Postgres.transaction!(tx, |inner| {

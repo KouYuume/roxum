@@ -4,13 +4,38 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_contract_marker, resident_kib
+from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_clean_shutdown, expect_contract_marker, resident_kib
 
 
 MARKER = b"roxum-contract-request-ok\n"
 
 
 class CompletionTests(unittest.TestCase):
+    @patch("roxum_process.stop")
+    def test_shutdown_requires_success_and_preserves_response_errors(self, stop):
+        stop.return_value = 0
+        with expect_clean_shutdown(None):
+            pass
+        for status in (-1, 1, 17):
+            stop.return_value = status
+            with self.assertRaisesRegex(RuntimeError, f"shutdown returned {status}"):
+                with expect_clean_shutdown(None):
+                    pass
+        with self.assertRaisesRegex(ValueError, "bad response"):
+            with expect_clean_shutdown(None):
+                raise ValueError("bad response")
+        self.assertEqual(stop.call_count, 5)
+
+    @patch("roxum_process.stop", side_effect=RuntimeError("timeout"))
+    def test_shutdown_timeout_preserves_response_failure(self, stop):
+        with self.assertRaisesRegex(ValueError, "bad response") as failure:
+            with expect_clean_shutdown(None):
+                raise ValueError("bad response")
+        self.assertIs(failure.exception.__cause__, stop.side_effect)
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            with expect_clean_shutdown(None):
+                pass
+
     def test_connection_identity_and_close(self):
         original = object()
         for sock, close in ((original, False), (None, True), (object(), False), (original, True)):

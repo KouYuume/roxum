@@ -49,12 +49,19 @@ An empty result returns an empty list without checking the column names.
   `PostgresQueryFailed({ code, message, constraint })`, where `code` is the SQLSTATE (`23505` for a unique
   violation)
 
+Each returned row must have unique column names, including NULL columns.
+Use distinct SQL aliases for joins. Decoding a finite value as F32 fails if
+rounding would produce infinity. Explicit infinities remain valid.
+
 ## Transactions
 
 Set the isolation level on the outer transaction. A nested `transaction!` inherits it.
 A nested `transaction_with!` with a different level returns `PostgresIsolationMismatch`
 before running the callback. A failed callback rolls back to the savepoint and releases it.
 If either cleanup statement fails, its error takes precedence over the callback error.
+If a nested callback ignores a SQL error and returns Ok, roxum rolls back to
+the savepoint and releases it. The inner call returns `PostgresTransactionRolledBack`.
+The outer transaction can continue after successful cleanup.
 
 ```roc
 order = Postgres.transaction!(model.db, |tx| {

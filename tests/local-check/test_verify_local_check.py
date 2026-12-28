@@ -35,6 +35,11 @@ class RunnerTests(unittest.TestCase):
 
 
 class PackageInputs(unittest.TestCase):
+    def test_checked_initializer_sources(self):
+        self.assertIn("docs/guides/middleware.md", CHECKED_MARKDOWN)
+        for name in ("rate-limit", "concurrency-limit", "http-client", "postgres"):
+            self.assertIn(f"integrations/roxum-{name}/README.md", CHECKED_MARKDOWN)
+
     def test_integration_package_excludes_markdown(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "main.roc"

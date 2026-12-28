@@ -4,6 +4,7 @@ A server prints its port on stdout once every worker is ready. Reading that
 line, and stopping the server afterwards, must not hang a test run when the
 server fails: a test should report the failure and leave no process behind.
 """
+from contextlib import contextmanager
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import http.client
 import os
@@ -166,6 +167,22 @@ def stop(process, timeout=STOP_TIMEOUT_SECONDS):
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=timeout)
         raise RuntimeError(f"server did not stop within {timeout} s of SIGTERM")
+
+
+@contextmanager
+def expect_clean_shutdown(server):
+    """Always stop the server. Report a bad exit only after successful checks."""
+    try:
+        yield
+    except BaseException as failure:
+        try:
+            stop(server)
+        except Exception as cleanup:
+            raise failure from cleanup
+        raise
+    status = stop(server)
+    if status != 0:
+        raise RuntimeError(f"server shutdown returned {status}")
 
 
 def resident_kib(pid):

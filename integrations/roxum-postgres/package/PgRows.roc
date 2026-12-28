@@ -13,6 +13,7 @@ PgRows := [Default].{
 		Text(List(U8)),
 		Byte(U8),
 		SqlNull,
+		DuplicateColumn(Str),
 	]
 
 	Frame : [
@@ -25,7 +26,15 @@ PgRows := [Default].{
 
 	## The rows of a result, from its column names and text values.
 	rows : List(Str), List(List(PgProtocol.Text)) -> PgRows.Node
-	rows = |columns, values|
+	rows = |columns, values| {
+		# All rows share the same column description. Empty results need no decoding.
+		if !values.is_empty() {
+			var $seen = []
+			for name in columns {
+				if $seen.contains(name) { return PgRows.Node.DuplicateColumn(name) }
+				$seen = $seen.append(name)
+			}
+		}
 		Array(
 			values.map(
 				|row| {
@@ -46,12 +55,17 @@ PgRows := [Default].{
 				},
 			),
 		)
+	}
 
 	decode : PgRows.Node -> Try(a, [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
 		where [
 			a.parser_for : PgRows -> (PgRows.State -> Try({ value : a, rest : PgRows.State }, [PostgresDecodeFailed(Str), MissingRequiredField(Str)])),
 		]
 	decode = |node| {
+		match node {
+			DuplicateColumn(name) => return Err(failure("row 1, column ${name}", "duplicate column name"))
+			_ => {}
+		}
 		Shape : a
 		parse_shape = Shape.parser_for(PgRows.Default)
 		parsed = parse_shape(PgRows.State.{ stack: [Value({ path: "", node })] })?
@@ -134,9 +148,27 @@ PgRows := [Default].{
 	parse_f64 = |_, state| take_number(state, float_from_str)
 
 	parse_f32 : PgRows, PgRows.State -> Try({ value : F32, rest : PgRows.State }, [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
-	parse_f32 = |format, state| {
-		parsed = PgRows.parse_f64(format, state)?
-		Ok({ value: parsed.value.to_f32_wrap(), rest: parsed.rest })
+	parse_f32 = |_, state| {
+		(next, rest) = take_value(state)?
+		text = match next.node {
+			Text(bytes) => Str.from_utf8(bytes) ?? ""
+			_ => return Err(failure(next.path, "expected a number"))
+		}
+		value = match text {
+			"Infinity" => F32.infinity
+			"-Infinity" => -F32.infinity
+			"NaN" => F32.nan
+			_ =>
+				match F32.from_str(text) {
+					Ok(parsed) => parsed
+					# Use F64 only to distinguish overflow from invalid input.
+					Err(_) => {
+						if F64.from_str(text).is_ok() { return Err(failure(next.path, "number outside F32 range")) }
+						return Err(failure(next.path, "expected a number that fits the type"))
+					}
+				}
+		}
+		Ok({ value, rest })
 	}
 
 	## The rows, or the bytes of a `bytea` column (`\x` and hex digits) as
@@ -444,4 +476,47 @@ expect {
 	result : Try(List({ email : Try(Str, [Missing]) }), [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
 	result = PgRows.decode(PgRows.rows(["emali"], [[Null]]))
 	result == Err(PostgresDecodeFailed("row 1, column emali: the type has no field for this column"))
+}
+
+expect {
+	List.all([[text("1"), text("2")], [text("1"), Null], [Null, text("2")], [Null, Null]], |row| {
+		result : Try(List({ id : Try(I64, [Missing]) }), _)
+		result = PgRows.decode(PgRows.rows(["id", "id"], [row]))
+		result == Err(PostgresDecodeFailed("row 1, column id: duplicate column name"))
+	})
+}
+
+# At 2^128 - 2^103 the result rounds to infinity. Parsing via F64
+# would also round the preceding integer to that midpoint.
+expect {
+	largest = F32.from_bits(0x7f7fffff)
+	List.all([
+		("3.4028234e38", largest),
+		("3.4028235e38", largest),
+		("-3.4028235e38", -largest),
+		("340282356779733661637539395458142568447", largest),
+		("-340282356779733661637539395458142568447", -largest),
+		("1.0000000596046447753906251", F32.from_bits(0x3f800001)),
+		("Infinity", F32.infinity),
+		("-Infinity", -F32.infinity),
+	], |(input, expected)| {
+		result : Try(List({ n : F32 }), _)
+		result = PgRows.decode(PgRows.rows(["n"], [[text(input)]]))
+		result == Ok([{ n: expected }])
+	})
+}
+
+expect {
+	List.all([
+		"3.4028236e38",
+		"-3.4028236e38",
+		"340282356779733661637539395458142568448",
+		"-340282356779733661637539395458142568448",
+		"340282356779733661637539395458142568449",
+		"-340282356779733661637539395458142568449",
+	], |input| {
+		result : Try(List({ n : F32 }), _)
+		result = PgRows.decode(PgRows.rows(["n"], [[text(input)]]))
+		result == Err(PostgresDecodeFailed("row 1, column n: number outside F32 range"))
+	})
 }
