@@ -187,13 +187,22 @@ def cleanup_failure(failed):
     def peer(listener):
         with startup(listener) as connection:
             connection.sendall(auth(0) + message(b"Z", b"I"))
+            name = None
             for command in (b"BEGIN", b"SAVEPOINT", b"ROLLBACK TO", b"RELEASE", b"ROLLBACK"):
                 if command == b"RELEASE" and failed == b"ROLLBACK TO":
                     continue
                 assert exact(connection, 1) == b"Q"
                 length = struct.unpack("!I", exact(connection, 4))[0]
                 sql = exact(connection, length - 4).rstrip(b"\0")
-                assert sql == command or sql.startswith(command + b" "), sql
+                if command == b"BEGIN":
+                    assert sql == b"BEGIN ISOLATION LEVEL READ COMMITTED", sql
+                elif command == b"SAVEPOINT":
+                    name = sql.removeprefix(b"SAVEPOINT ")
+                    assert name and name != sql and len(name.split()) == 1, sql
+                elif command == b"ROLLBACK":
+                    assert sql == b"ROLLBACK", sql
+                else:
+                    assert sql == command + b" SAVEPOINT " + name, sql
                 if command == failed:
                     reply = message(b"E", b"C3B001\0Mmissing savepoint\0\0") + message(b"Z", b"E")
                 else:

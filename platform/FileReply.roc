@@ -5,6 +5,7 @@ import HeaderValue
 import HostFiles
 import HostStream
 import Http
+import MediaSyntax
 import Time
 
 ## Sends the file of a `Reply.file`, after the middleware. The host
@@ -468,7 +469,7 @@ modification_date = |modified, now, headers| {
 	var $limit = now
 	for header in headers {
 		if Http.HeaderName.inner(header.name).caseless_ascii_equals("date") {
-			date = canonical_date(HeaderValue.inner(header.value), now)
+			date = canonical_date(MediaSyntax.trim_ows(HeaderValue.inner(header.value).to_utf8()), now)
 			sent = FileReply.parse_http_date(date) ?? now
 			if sent < $limit { $limit = sent }
 		}
@@ -482,6 +483,11 @@ expect {
 		and modification_date(1, 3, headers) == FileReply.http_date(1)
 		and modification_date(2, 3, headers) == FileReply.http_date(1)
 		and modification_date(2, 3, []) == FileReply.http_date(2)
+}
+
+expect {
+	headers = [Http.ResponseHeader.{ name: Http.HeaderName.("date"), value: "\t Thu, 01 Jan 1970 00:00:01 GMT \t" }]
+	modification_date(2, 3, headers) == FileReply.http_date(1)
 }
 
 # RFC 9110 §5.6.7. Keep validation of the calendar and weekday in one place.

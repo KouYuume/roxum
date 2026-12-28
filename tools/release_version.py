@@ -46,7 +46,7 @@ BLOCK_NAMES = (
 )
 BLOCK_TAG = rf"/?{BLOCK_NAMES}(?: |/?>|$)"
 RAW_TAG = r"(?:pre|script|style|textarea)"
-RAW_START = re.compile(rf"^ {{0,3}}<({RAW_TAG})(?: |>|$)", re.IGNORECASE)
+RAW_START = re.compile(rf"^ {{0,3}}<({RAW_TAG})(?:[ \n]|>|$)", re.IGNORECASE)
 HTML_BLOCK = re.compile(
     rf"^ {{0,3}}<(?:[!?]|{BLOCK_TAG}|{RAW_TAG}(?: |>|$))",
     re.IGNORECASE,
@@ -100,7 +100,8 @@ LINK_END = re.compile(rf"{LINK_SUFFIX}\)")
 TITLE_END = re.compile(rf"{LINK_TITLE}[ \t]*(?:\n|\Z)")
 # A comment inside an otherwise empty HTML wrapper can span list markers.
 BLOCK_COMMENT = re.compile(r" {0,3}<!--")
-RAW_COMMENT = re.compile(rf" {{0,3}}(?:{EMPTY_TAG}\s*)*<!--", re.IGNORECASE)
+# Leave raw openings for the block scanner even when a comment follows.
+RAW_COMMENT = re.compile(rf" {{0,3}}(?:(?!<{RAW_TAG}[\s>]){EMPTY_TAG}\s*)*<!--", re.IGNORECASE)
 
 
 class Invalid(Exception):
@@ -274,9 +275,61 @@ class ChangelogLine(NamedTuple):
     raw_html: bool = False
 
 
+TAG_START = re.compile(r"<!--|</?([a-z][a-z0-9:-]*)(?=[\s/>]|$)", re.IGNORECASE)
+TAG_END = re.compile(r"""(?:[^<>"']|"[^"]*"|'[^']*')*(>|(?=<))""")
+
+
+def scan_html(content, blocks):
+    """Update open blocks and return any unfinished tag for the next line."""
+    pos = 0
+    while pos < len(content):
+        tag = blocks[-1] if blocks else ""
+        if tag == "!--":
+            end = content.find("-->", pos)
+            if end < 0:
+                break
+            blocks.pop()
+            pos = end + 3
+            continue
+        # Unlike script, style and textarea, pre can contain markup and comments.
+        if tag and tag != "pre":
+            closing = re.search(rf"</{tag}\s*(>|\Z)", content[pos:], re.IGNORECASE)
+            if not closing:
+                break
+            if not closing[1]:
+                return f"</{tag} "
+            pos += closing.end()
+            blocks.pop()
+            continue
+        opening = TAG_START.search(content, pos)
+        if not opening:
+            break
+        if opening[0] == "<!--":
+            blocks.append("!--")
+            pos = opening.end()
+            continue
+        # Consume the entire tag, including quoted attributes containing '<' or '>'.
+        end = TAG_END.match(content, opening.end())
+        if not end:
+            return content[opening.start():] + "\n"
+        if not end[1]:
+            # A new unquoted '<' ends a fragment in a preformatted example.
+            pos = end.end()
+            continue
+        name = opening[1].lower()
+        if opening[0].startswith("</"):
+            if tag == name:
+                blocks.pop()
+        elif re.fullmatch(RAW_TAG, name):
+            blocks.append(name)
+        pos = end.end()
+    return ""
+
+
 def changelog_lines(lines):
     fence = ""
-    raw_end = ""
+    blocks = []
+    pending_tag = ""
     comment = False
     # Each list item requires relative indentation, each quote a fresh > marker.
     containers = []
@@ -310,12 +363,15 @@ def changelog_lines(lines):
             new_block = True
             del containers[index:]
             fence = ""
-            raw_end = ""
+            blocks.clear()
+            pending_tag = ""
             comment = False
             break
         # Tabs have been expanded. Unicode whitespace does not end an HTML block.
-        if new_block or not content.strip(" "):
+        if new_block or (raw_html and not content.strip(" ")):
             raw_html = False
+            if not blocks and not RAW_START.match(pending_tag):
+                pending_tag = ""
         # An underline closes the preceding paragraph without adding visible text.
         if paragraph and not new_block and not lazy_continuation and SETEXT.fullmatch(content):
             paragraph = False
@@ -323,7 +379,7 @@ def changelog_lines(lines):
             continue
         starts_item = False
         structural = line
-        if not raw_end and not fence and not comment and not raw_html:
+        if not blocks and not pending_tag and not fence and not comment and not raw_html:
             while not THEMATIC_BREAK.fullmatch(content):
                 if quote := QUOTE.match(content):
                     new_block = True
@@ -347,13 +403,12 @@ def changelog_lines(lines):
         marker = FENCE.match(content)
         in_item = any(indent is not None for indent in containers)
         # Raw text blocks extend across blank lines through their closing tag.
-        if not raw_end and not fence and not comment:
-            if opening_tag := RAW_START.match(content):
-                raw_end = f"</{opening_tag[1].lower()}>"
-                paragraph = False
-        if raw_end:
-            if raw_end in content.lower():
-                raw_end = ""
+        if blocks or (not fence and not comment and not raw_html and (pending_tag or RAW_START.match(content))):
+            paragraph = False
+            pending_tag = scan_html(pending_tag + content, blocks)
+            # Only an unfinished raw opening can extend a standalone block.
+            if pending_tag and not blocks and not raw_html and not RAW_START.match(pending_tag):
+                pending_tag = ""
             # An empty item ends a paragraph in has_entries. Keep blank lines
             # inside this block so comments and elements remain contiguous.
             item_text = (content or " ") if in_item else ""
@@ -416,6 +471,7 @@ def changelog_lines(lines):
             continue
         # A comment can outlast the raw block that opened it.
         if raw_html:
+            pending_tag = scan_html(pending_tag + content, blocks)
             yield ChangelogLine(line, structural, content if in_item else "", new_block, raw_html=True)
             continue
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
