@@ -44,8 +44,10 @@ BLOCK_TAG = (
     r"hr|html|iframe|legend|li|link|main|menu(?:item)?|nav|noframes|ol|optgroup|option|p|param|search|section|"
     r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
 )
+RAW_TAG = r"(?:pre|script|style|textarea)"
+RAW_START = re.compile(rf"^ {{0,3}}<({RAW_TAG})(?: |>|$)", re.IGNORECASE)
 HTML_BLOCK = re.compile(
-    rf"^ {{0,3}}<(?:[!?]|{BLOCK_TAG}|(?:pre|script|style|textarea)(?: |>|$))",
+    rf"^ {{0,3}}<(?:[!?]|{BLOCK_TAG}|{RAW_TAG}(?: |>|$))",
     re.IGNORECASE,
 )
 QUOTE = re.compile(r"^ {0,3}> ?")
@@ -61,7 +63,7 @@ ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]+
 ATTRIBUTE_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+)"""
 ATTRIBUTE = rf"\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*{ATTRIBUTE_VALUE})?"
 PAIRED_TAG = (
-    r"(?:p|div|blockquote|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
+    r"(?:p|div|pre|textarea|blockquote|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
     r"bdi|bdo|ruby|rt|rp|rb|rtc|label|data|font|big|strike|tt|acronym|nobr)"
 )
 EMPTY_TAG = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>)"
@@ -82,6 +84,12 @@ EMPHASIS = re.compile(r"\*+|_+")
 # These block wrappers end at a blank line. Markdown inside is literal text.
 HTML_WRAPPER = re.compile(rf"^ {{0,3}}<{BLOCK_TAG}", re.IGNORECASE)
 STANDALONE_TAG = re.compile(rf" {{0,3}}{EMPTY_TAG} *", re.IGNORECASE)
+# Script and style contents are hidden. Textarea contents are literal text
+# except for character references, so nested markup there is visible.
+RAW_ELEMENT = re.compile(
+    rf"<(script|style|textarea)(?:{ATTRIBUTE})*\s*>(.*?)(?:</\1\s*>|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
 EMPTY_HTML = re.compile(rf"(?:{EMPTY_TAG}|{BLANK_CHAR}|<!--(?:(?!-->).)*-->)", re.IGNORECASE | re.DOTALL)
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
 LINK_OPEN = re.compile(r"\]\(\s*")
@@ -206,7 +214,13 @@ def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False
     invisible = EMPTY_HTML if raw_html else EMPTY_INLINE
     markers = []
     while pos < len(content):
-        if token := invisible.match(content, pos):
+        if element := RAW_ELEMENT.match(content, pos):
+            if element[1].lower() == "textarea":
+                text = ENTITY.sub(lambda match: html.unescape(match[0]), element[2])
+                if not BLANK_TEXT.fullmatch(text):
+                    return None
+            pos = element.end()
+        elif token := invisible.match(content, pos):
             pos = token.end()
         elif entity := ENTITY.match(content, pos):
             # Character references are text and cannot introduce fresh markup.
@@ -261,6 +275,7 @@ class ChangelogLine(NamedTuple):
 
 def changelog_lines(lines):
     fence = ""
+    raw_end = ""
     comment = False
     # Each list item requires relative indentation, each quote a fresh > marker.
     containers = []
@@ -294,6 +309,7 @@ def changelog_lines(lines):
             new_block = True
             del containers[index:]
             fence = ""
+            raw_end = ""
             comment = False
             break
         # Tabs have been expanded. Unicode whitespace does not end an HTML block.
@@ -306,7 +322,7 @@ def changelog_lines(lines):
             continue
         starts_item = False
         structural = line
-        if not fence and not comment and not raw_html:
+        if not raw_end and not fence and not comment and not raw_html:
             while not THEMATIC_BREAK.fullmatch(content):
                 if quote := QUOTE.match(content):
                     new_block = True
@@ -329,6 +345,20 @@ def changelog_lines(lines):
             paragraph = False
         marker = FENCE.match(content)
         in_item = any(indent is not None for indent in containers)
+        # Raw text blocks extend across blank lines through their closing tag.
+        if not raw_end and not fence and not comment and not raw_html:
+            if opening_tag := RAW_START.match(content):
+                raw_end = f"</{opening_tag[1].lower()}>"
+                paragraph = False
+        if raw_end:
+            if raw_end in content.lower():
+                raw_end = ""
+            # An empty item ends a paragraph in has_entries. Keep blank lines
+            # inside this block so comments and elements remain contiguous.
+            item_text = (content or " ") if in_item else ""
+            yield ChangelogLine(line, structural if starts_item else "", item_text,
+                                new_block or starts_item, raw_html=True)
+            continue
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
                 fence = ""

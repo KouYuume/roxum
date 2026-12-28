@@ -70,5 +70,9 @@ describe = |settings| {
 		"log=${level} json=${if settings.log.json { "true" } else { "false" }}",
 		"timeout=${timeout}",
 	]
-	"${Str.join_with(lines, "\n")}\n"
+	lines_with_weight = match settings.weight {
+		Ok(weight) => lines.append("weight_bits=${weight.to_bits().to_str()}")
+		Err(Missing) => lines
+	}
+	"${Str.join_with(lines_with_weight, "\n")}\n"
 }

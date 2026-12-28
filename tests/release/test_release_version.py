@@ -40,6 +40,20 @@ class Sections(unittest.TestCase):
             with self.subTest(wrapper=wrapper), self.assertRaises(Invalid):
                 release_version.release_version(manifest(), text)
 
+    def test_empty_preformatted_item_has_no_change_text(self):
+        self.assertFalse(release_version.has_entries("- <pre>\n  </pre>"))
+        self.assertTrue(release_version.has_entries("- <pre>\n  Changed\n  </pre>"))
+
+    def test_raw_text_examples_are_not_release_structure(self):
+        for tag in ("pre", "textarea", "script", "style"):
+            for marker in ("## 0.2.0", "- A change."):
+                for gap in ("", "\n"):
+                    block = f'<{tag.upper()} class="sample">\n{gap}{marker}\n</{tag}>'
+                    with self.subTest(tag=tag, marker=marker, gap=gap), self.assertRaises(Invalid):
+                        release_version.release_version(manifest(), RELEASED.replace(marker, block))
+                    text = RELEASED.replace("## 0.2.0", block + "\n## 0.2.0")
+                    self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+
     def test_indented_release_heading_separates_older_entries(self):
         for spaces in range(4):
             text = RELEASED.replace("- A change.", "").replace("## 0.1.0", " " * spaces + "## 0.1.0")
@@ -357,6 +371,27 @@ class ReleaseVersion(unittest.TestCase):
         self.assertEqual(release_version.release_version(manifest(), valid), "0.2.0")
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(), invalid)
+
+    def test_raw_text_visibility_across_blank_lines(self):
+        for gap in ("", "\n", "\n\n"):
+            for tag, body in (("pre", "<!-- draft\n" + gap + "  hidden -->"),
+                              ("script", "example()"), ("style", "p { color: red }"),
+                              ("textarea", "&nbsp;")):
+                for content in ("", body):
+                    item = f'- <{tag} title="a>b">\n{gap}  {content}\n  </{tag.upper()}>'
+                    with self.subTest(item=item):
+                        self.assert_entry_visibility(item, False)
+                        self.assert_entry_visibility(item + " Fix", True)
+        self.assert_entry_visibility("- <textarea><b></b></textarea>", True)
+        self.assert_entry_visibility("- <pre><b></b></pre>", False)
+
+    def test_whitespace_before_raw_element_closing_angle(self):
+        for tag, body in (("textarea", " "), ("script", "hidden"), ("style", "hidden")):
+            for gap in ("", " ", "\t"):
+                item = f"- <{tag}>{body}</{tag}{gap}>"
+                with self.subTest(item=item):
+                    self.assert_entry_visibility(item, False)
+                    self.assert_entry_visibility(item + " Fix", True)
 
     def test_items_without_visible_change_text(self):
         for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",

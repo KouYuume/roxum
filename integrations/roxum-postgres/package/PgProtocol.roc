@@ -147,9 +147,8 @@ PgProtocol := [].{
 
 	## The number of rows a CommandComplete tag reports, such as 3 for
 	## `UPDATE 3` or 1 for `INSERT 0 1`; 0 for tags without one.
-	affected_rows : List(U8) -> U64
-	affected_rows = |body| {
-		tag = command_tag(body)
+	affected_rows : Str -> U64
+	affected_rows = |tag| {
 		match tag.split_on(" ").last() {
 			Ok(last) => U64.from_str(last) ?? 0
 			Err(_) => 0
@@ -214,9 +213,9 @@ expect PgProtocol.next_message(['Z', 0, 0, 0, 5]) == NeedMore
 expect PgProtocol.next_message(['Z', 0, 0, 0, 3, 0]) == Malformed
 expect PgProtocol.error_field(['S', 'E', 0, 'C', '2', '3', '5', '0', '5', 0, 'M', 'h', 'i', 0, 0], 'C') == "23505"
 expect PgProtocol.data_row([0, 2, 0, 0, 0, 1, '7', 255, 255, 255, 255]) == [Value(['7']), Null]
-expect PgProtocol.affected_rows("INSERT 0 3".to_utf8().append(0)) == 3
-expect PgProtocol.affected_rows("UPDATE 12".to_utf8().append(0)) == 12
-expect PgProtocol.affected_rows("BEGIN".to_utf8().append(0)) == 0
+expect PgProtocol.affected_rows(PgProtocol.command_tag("INSERT 0 3".to_utf8().append(0))) == 3
+expect PgProtocol.affected_rows(PgProtocol.command_tag("UPDATE 12".to_utf8().append(0))) == 12
+expect PgProtocol.affected_rows(PgProtocol.command_tag("BEGIN".to_utf8().append(0))) == 0
 expect PgProtocol.sasl_mechanisms([0, 0, 0, 10, 'A', 0, 'B', 'C', 0, 0]) == ["A", "BC"]
 
 # RowDescription with one column `id` of type int8 (OID 20).

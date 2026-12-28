@@ -2,7 +2,6 @@
 """Build and exercise the layered sample through real HTTP requests."""
 
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -17,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests" / "support"))
 sys.path.insert(0, str(ROOT / "tests" / "layered-app" / "fixture"))
 import postgres_server  # noqa: E402
 from tax_service import TaxService  # noqa: E402
-from roxum_process import children, read_port as read_server_port  # noqa: E402
+from roxum_process import children, expect_clean_shutdown, read_port as read_server_port  # noqa: E402
 
 # The quantity contract accepts 1..10: 0/1/2 and 9/10/11 cover both
 # boundaries and their nearest values; "nope" covers failed integer parsing.
@@ -125,61 +124,47 @@ def verify_crud(executable, directory, opt):
         ("GET", f"/products/{sku}", None, (404, "product not found\n", None)),
     ]
     server = start(executable, directory, LOCAL)
-    try:
+    with server.stderr_file, server.stdout, expect_clean_shutdown(server):
         port = read_port(server, opt)
         for method, path, body, (status, expected_body, location) in cases:
             actual = send(port, method, path, body)
             expected = (status, actual[1] if expected_body is None else expected_body, location)
             assert actual == expected, (opt, method, path, body, actual)
-    finally:
-        stop(server)
     print(f"{opt}: {len(cases)} CRUD cases: PASS")
 
 
-def stop(server):
-    """Stops the server and returns its stderr."""
-    if server.poll() is None:
-        os.killpg(server.pid, signal.SIGTERM)
-    try:
-        server.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        # Do not let a stuck shutdown hide the original failure or leave
-        # the server running.
-        os.killpg(server.pid, signal.SIGKILL)
-        server.wait()
+def read_logs(server):
     server.stderr_file.seek(0)
-    logs = server.stderr_file.read().decode(errors="replace")
-    server.stderr_file.close()
-    return logs
+    return server.stderr_file.read().decode(errors="replace")
 
 
 def verify_tax_rate(executable, directory, opt):
     """Each quote asks the tax service, so a new rate applies at once."""
     server = start(executable, directory, LOCAL)
-    try:
+    with server.stderr_file, server.stdout, expect_clean_shutdown(server):
         port = read_port(server, opt)
         TAX.rate_percent = 20
-        actual = request(port, "/products/tea/quote/1")
-        expected = (200, "Green tea: subtotal 450, tax 90, total 540 cents\n")
-        assert actual == expected, (opt, actual)
-    finally:
-        TAX.rate_percent = 10
-        stop(server)
+        try:
+            actual = request(port, "/products/tea/quote/1")
+            expected = (200, "Green tea: subtotal 450, tax 90, total 540 cents\n")
+            assert actual == expected, (opt, actual)
+        finally:
+            TAX.rate_percent = 10
 
 
 def verify_tax_unavailable(executable, directory):
     """With the tax service gone, quotes get 503 and the log says what
     failed, never the token; product pages still work."""
     process = start(executable, directory, LOCAL)
-    try:
-        port = read_port(process, "tax unavailable")
-        TAX.stop()
-        actual = request(port, "/products/tea/quote/1")
-        assert actual == (503, "service unavailable\n"), actual
-        actual = request(port, "/products/tea")
-        assert actual == (200, "tea: Green tea (450 cents)\n"), actual
-    finally:
-        logs = stop(process)
+    with process.stderr_file, process.stdout:
+        with expect_clean_shutdown(process):
+            port = read_port(process, "tax unavailable")
+            TAX.stop()
+            actual = request(port, "/products/tea/quote/1")
+            assert actual == (503, "service unavailable\n"), actual
+            actual = request(port, "/products/tea")
+            assert actual == (200, "tea: Green tea (450 cents)\n"), actual
+        logs = read_logs(process)
     assert "tax: the tax-rate request failed" in logs, logs
     assert TAX_TOKEN not in logs
     print("tax service unavailable: 503: PASS")
@@ -189,15 +174,15 @@ def verify_unavailable(executable, directory, server):
     """With the database gone after startup, requests get 503 and the log
     says which query failed, without SQL or values."""
     process = start(executable, directory, LOCAL)
-    try:
-        port = read_port(process, "unavailable")
-        server.stop()
-        actual = request(port, "/products/tea")
-        assert actual == (503, "service unavailable\n"), actual
-        actual = request(port, "/products/tea/quote/1")
-        assert actual == (503, "service unavailable\n"), actual
-    finally:
-        logs = stop(process)
+    with process.stderr_file, process.stdout:
+        with expect_clean_shutdown(process):
+            port = read_port(process, "unavailable")
+            server.stop()
+            actual = request(port, "/products/tea")
+            assert actual == (503, "service unavailable\n"), actual
+            actual = request(port, "/products/tea/quote/1")
+            assert actual == (503, "service unavailable\n"), actual
+        logs = read_logs(process)
     assert "products: the product view query failed" in logs, logs
     assert "products: the product query failed" in logs, logs
     assert postgres_server.APP_PASSWORD not in logs
@@ -206,15 +191,15 @@ def verify_unavailable(executable, directory, server):
 
 def verify(executable, directory, opt):
     server = start(executable, directory, LOCAL)
-    try:
-        port = read_port(server, opt)
-        workers = children(server.pid)
-        assert len(workers) == 1, (opt, workers)
-        for path, expected_status, expected_body in CASES:
-            actual = request(port, path)
-            assert actual == (expected_status, expected_body), (opt, path, actual)
-    finally:
-        logs = stop(server)
+    with server.stderr_file, server.stdout:
+        with expect_clean_shutdown(server):
+            port = read_port(server, opt)
+            workers = children(server.pid)
+            assert len(workers) == 1, (opt, workers)
+            for path, expected_status, expected_body in CASES:
+                actual = request(port, path)
+                assert actual == (expected_status, expected_body), (opt, path, actual)
+        logs = read_logs(server)
 
     events = [line for line in logs.splitlines() if "product.quoted" in line]
     assert len(events) == 4, (opt, events)

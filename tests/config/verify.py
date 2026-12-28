@@ -126,6 +126,16 @@ def main(executable, aligned_model):
             "timeout=30",
         ]))
 
+        # Adjacent F32 values at 2**53 are 2**30 apart. The tie rounds to
+        # the even significand, but one integer beyond it must round up
+        # in magnitude even though conversion through F64 loses that step.
+        midpoint = 2**53 + 2**29
+        for sign, sign_bit in ((1, 0), (-1, 0x80000000)):
+            for offset, bits in ((-1, 0x5A000000), (0, 0x5A000000), (1, 0x5A000001)):
+                weight = sign * (midpoint + offset)
+                local.write_text(f"weight = {weight}\n")
+                serve(executable, directory, f"{BASE}\nweight_bits={sign_bit | bits}")
+
         for weight in ("3.4028234e38", "3.4028235e38", "inf", "-inf"):
             local.write_text(f"weight = {weight}\n")
             subprocess.run([executable, "--check-init"], cwd=directory, check=True, timeout=10)

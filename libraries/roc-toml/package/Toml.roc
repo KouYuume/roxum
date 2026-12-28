@@ -176,3 +176,19 @@ expect {
 	result = Toml.decode_str("lists = [[], [1], [], [2], []]\nsecond = 80")
 	result == Ok({ lists: [[], [1], [], [2], []], second: 80 })
 }
+
+# The first integer above the midpoint 2^53 + 2^29 rounds back to the
+# midpoint via F64. Integer settings must round only once.
+expect {
+	lower = F32.from_bits(0x5a000000)
+	upper = F32.from_bits(0x5a000001)
+	List.all([(9007199791611903.I64, lower), (9007199791611904, lower), (9007199791611905, upper)], |(n, expected)| {
+		for sign in [1.I64, -1.I64] {
+			number = sign * n
+			result : Try({ weight : F32 }, _)
+			result = Toml.decode_str("weight = ${number.to_str()}")
+			if result != Ok({ weight: if sign == 1 { expected } else { -expected } }) { return Bool.False }
+		}
+		Bool.True
+	})
+}

@@ -119,9 +119,10 @@ def verify(executable, unix):
                     check(frame[:-1],'3')
                     check(frame+b'\0'*5,'3')
                     check(frame+b'x','3')
-                    for media in ('application/grpc', 'Application/Grpc+Proto; charset=utf-8'):
+                    for media in ('application/grpc', 'Application/Grpc+Proto; charset=utf-8', 'application/grpc ; p=x', 'application/grpc\t; p=x'):
                         check(frame,content_type=media)
-                    for media in (None, 'application/json', 'application/grpc-web', 'application/grpc+json'):
+                    for media in (None, 'application/json', 'application/grpc-web', 'application/grpc+json',
+                                  'application/grpc\u00a0', 'application/grpc+proto\u00a0; charset=utf-8'):
                         headers, _, _ = exchange(frame,content_type=media)
                         assert dict(headers)[':status'] == '415', headers
                     check(frame,'3',omit_te=True)

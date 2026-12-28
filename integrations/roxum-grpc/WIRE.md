@@ -47,10 +47,18 @@ or CPU quotas.
 
 ## Request and response helpers
 `GrpcWire.request_metadata(version, method, headers, limits)` checks HTTP/2,
-POST, a single supported content type, and `te: trailers`. Media types are
-case-insensitive; `application/grpc` and `application/grpc+proto` are accepted,
-with optional media parameters. JSON and gRPC-Web are not supported. Absent
-encoding or `identity` is accepted. HTTP `Content-Encoding` values are compared
+POST, a single supported content type, and `te: trailers`. The media type and
+the `trailers` token are ASCII case-insensitive. The helper ignores only spaces
+and horizontal tabs around either value. It accepts `application/grpc` and
+`application/grpc+proto` with optional media parameters. JSON and gRPC-Web
+are unsupported.
+
+A non-breaking space before or after the media type produces `ContentType`
+(HTTP 415). Around `trailers` it produces `InvalidHeaders`, which
+`GrpcWire.reject_request` maps to gRPC `INVALID_ARGUMENT` (3). The HTTP/2
+transport may reject malformed `te` values before this helper runs.
+
+Absent encoding or `identity` is accepted. HTTP `Content-Encoding` values are compared
 without regard to ASCII case. Message and HTTP body compression are rejected.
 Duplicate or empty singleton protocol fields are rejected.
 
