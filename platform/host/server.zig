@@ -847,8 +847,7 @@ fn RequestFiber(comptime Environment: type) type {
             protocol.expire(net.monotonicNanoseconds() catch return false);
             if (protocol.failed or protocol.closed) return false;
             const id = protocol.streams.leases.runningStream(ticket) orelse return false;
-            // Reuse response-field validation and normalization, without retaining
-            // a Roc body or its synthetic finite Content-Length across a wait.
+            // Charge only transmitted fields. Sized writers supply their real length below.
             var head = response.*;
             head.body = std.mem.zeroes(bridge.HttpResponseBody);
             head.body.tag = bridge.HttpResponseBodyTag.Empty;
@@ -856,6 +855,7 @@ fn RequestFiber(comptime Environment: type) type {
             var owned = @import("bridge/http2_response.zig").OwnedResponse.init(head, &self.roc_host, protocol.budget.allocator(), self.http2_semantics, .{
                 .header_bytes = protocol.owner.engine.limits.header_bytes,
                 .body_bytes = 0,
+                .synthesize_length = false,
             }) catch return false;
             defer owned.deinit();
             const bodyless = self.http2_semantics == bridge.ResponseRequestSemantics.head or response.status == 204 or response.status == 205 or response.status == 304;
@@ -868,12 +868,8 @@ fn RequestFiber(comptime Environment: type) type {
                 } else self.http2_stream_counted = true;
             }
             var fields: [64]@import("http2/engine.zig").Header = undefined;
-            var field_count: usize = 0;
-            for (owned.headers) |field| {
-                if (std.mem.eql(u8, field.name, "content-length")) continue;
-                fields[field_count] = field;
-                field_count += 1;
-            }
+            var field_count = owned.headers.len;
+            @memcpy(fields[0..field_count], owned.headers);
             var length_buffer: [20]u8 = undefined;
             if (content_length) |length| {
                 if (status != 204 and status != 304) {

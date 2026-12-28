@@ -327,13 +327,21 @@ savepoint! = |session, isolation, run!| {
 	name = "roxum_savepoint_${session.depth.to_str()}"
 	_ = exchange!(session, PgProtocol.simple_query("SAVEPOINT ${name}"), Bool.False)?
 	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: session.depth + 1 }, scope, isolation })))
-	# ROLLBACK TO keeps the named savepoint alive. Release it on both
-	# paths and propagate cleanup failures before returning the callback result.
-	if result.is_err() {
-		_ = exchange!(session, PgProtocol.simple_query("ROLLBACK TO SAVEPOINT ${name}"), Bool.False)?
+	# An ignored SQL error leaves the subtransaction aborted. RELEASE
+	# reports 25P02 before closing it, so the savepoint is still available.
+	failed = match result {
+		Ok(value) =>
+			match exchange!(session, PgProtocol.simple_query("RELEASE SAVEPOINT ${name}"), Bool.False) {
+				Ok(_) => return Ok(value)
+				Err(PostgresQueryFailed({ code: "25P02", .. })) => PostgresTransactionRolledBack
+				Err(problem) => return Err(problem)
+			}
+		Err(problem) => problem
 	}
+	# ROLLBACK TO keeps the named savepoint alive.
+	_ = exchange!(session, PgProtocol.simple_query("ROLLBACK TO SAVEPOINT ${name}"), Bool.False)?
 	_ = exchange!(session, PgProtocol.simple_query("RELEASE SAVEPOINT ${name}"), Bool.False)?
-	result
+	Err(failed)
 }
 
 ## ---- reading and writing ------------------------------------------------

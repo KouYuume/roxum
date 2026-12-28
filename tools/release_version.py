@@ -338,7 +338,7 @@ def changelog_lines(lines):
             continue
         if raw_html:
             structural = ""
-        elif (in_item and (not comment or raw_comment)
+        elif ((not comment or raw_comment)
               and (HTML_WRAPPER.match(content) or (not paragraph and STANDALONE_TAG.fullmatch(content)))):
             raw_html = True
             paragraph = False
@@ -382,7 +382,7 @@ def changelog_lines(lines):
             continue
         # A comment can outlast the raw block that opened it.
         if raw_html:
-            yield ChangelogLine(line, structural, content, new_block, raw_html=True)
+            yield ChangelogLine(line, structural, content if in_item else "", new_block, raw_html=True)
             continue
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
         paragraph = bool(content.strip(" ") and not fence and not comment

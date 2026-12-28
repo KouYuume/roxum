@@ -16,7 +16,7 @@ release (docs/contributing.md).
                                              or replace the pre-push hook
 
 A commit passes when its tree is the recorded tree, or differs from it only in
-Markdown files that are not release or package inputs.
+Markdown files that are not inputs to checks.
 """
 import json
 import re
@@ -27,7 +27,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RECORD = ROOT / "zig-out" / "check-passed.json"
-CHECKED_MARKDOWN = {"CHANGELOG.md", "libraries/roc-protobuf/DISTRIBUTION.md"}
+CHECKED_MARKDOWN = {
+    "CHANGELOG.md", "libraries/roc-protobuf/DISTRIBUTION.md",
+    # tests/guide/check_initializers.py compiles examples from these documents.
+    "docs/guides/middleware.md",
+    "integrations/roxum-rate-limit/README.md",
+    "integrations/roxum-concurrency-limit/README.md",
+    "integrations/roxum-http-client/README.md",
+    "integrations/roxum-postgres/README.md",
+}
 HOOKS_PATH = ".githooks"
 ZERO = re.compile(r"^0+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")

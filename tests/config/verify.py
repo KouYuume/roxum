@@ -126,7 +126,13 @@ def main(executable, aligned_model):
             "timeout=30",
         ]))
 
+        for weight in ("3.4028234e38", "3.4028235e38", "inf", "-inf"):
+            local.write_text(f"weight = {weight}\n")
+            subprocess.run([executable, "--check-init"], cwd=directory, check=True, timeout=10)
+
         failures = [
+            ("positive F32 overflow", "weight = 3.4028236e38", "config: weight: number outside F32 range"),
+            ("negative F32 overflow", "weight = -3.4028236e38", "config: weight: number outside F32 range"),
             ("unknown key", f'[database]\nhots = "{SENSITIVE}"\n', "config: database.hots: unknown key"),
             ("wrong type", f'[database]\nport = "{SENSITIVE}"\n', "config: database.port: expected an integer, found a string"),
             ("out of range", "[database]\nport = 70000\n", "config: database.port: the integer does not fit in U16"),

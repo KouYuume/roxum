@@ -7,7 +7,7 @@ import pathlib
 import socket
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import expect_clean_shutdown, read_port, stop  # noqa: E402
 
 CASES = {
     "routing": [
@@ -100,7 +100,7 @@ def main():
         text=True,
         start_new_session=True,
     )
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         if example == "extractors":
             check_json_media_type(port)
@@ -117,10 +117,6 @@ def main():
             for name, value in expected_headers.items():
                 if response.getheader(name) != value:
                     raise RuntimeError(f"{example} {method} {route}: {name} is {response.getheader(name)!r}")
-    finally:
-        # SIGKILL follows if SIGTERM is ignored, so a stuck server does not
-        # hide the failure above or outlive the test.
-        stop(server)
 
 
 if __name__ == "__main__":

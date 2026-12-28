@@ -6,6 +6,10 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `roxum-postgres` rejects duplicate column names in returned rows, including NULLs. Use distinct aliases.
+- `roxum-postgres` rolls back a nested callback that ignores a SQL error and returns Ok. After successful cleanup the inner call returns `PostgresTransactionRolledBack` and the outer transaction can continue.
+- TOML configuration and `roxum-postgres` reject finite numbers that round to infinity in F32 fields.
+
 - `roxum-postgres` returns `PostgresIsolationMismatch` for a nested `transaction_with!` requesting a different isolation level. Use `transaction!` to inherit the outer level.
 - `roxum-postgres` rejects unknown columns even when their value is NULL in a returned row.
 - Multipart readers reject whitespace around parameter equals signs and trim only spaces and horizontal tabs around media types. A trailing non-breaking space on the request media type yields 415.
@@ -89,6 +93,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
 
 ### Fixed
+
+- HTTP/2 streaming responses can use all 64 regular fields and the full 16 KiB field section when no Content-Length is sent.
 
 - `roxum-postgres` releases savepoints after rolling back failed callbacks and propagates cleanup errors.
 - `Config.load!` and `Config.check_base` accept TOML numbers such as `1.2e-3` and report a complete diagnostic for signed non-decimal integers.

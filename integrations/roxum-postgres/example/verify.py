@@ -78,12 +78,20 @@ def main(executable, server_port, certificates, contract_alloc):
                 check("list", get("/users"), (200, "1 ada a@x\n3 bob -"))
                 requests += 5
 
+                # Invalid amounts and missing accounts leave both balances unchanged.
+                for transfer, status in (("ada/bob/no", 400), ("ada/bob/-1", 400), ("ada/bob/0", 400),
+                                         ("ada/absent/1", 404), ("absent/bob/1", 404)):
+                    check(transfer, post("/transfer/" + transfer)[0], status)
+                    check("unchanged", get("/balances"), (200, "100,100"))
+                    requests += 2
+
                 # 100 each: a refused transfer must leave both balances alone.
                 check("transfer", post("/transfer/ada/bob/30"), (200, "moved"))
                 check("refused", post("/transfer/ada/bob/500"), (409, "insufficient"))
                 check("rest", post("/transfer/ada/bob/70"), (200, "moved"))
                 check("empty", post("/transfer/ada/bob/1"), (409, "insufficient"))
-                requests += 4
+                check("both balances", get("/balances"), (200, "0,200"))
+                requests += 5
 
                 check("transaction options", get("/transaction-options"), (200, "serializable/serializable"))
                 requests += 1

@@ -1,8 +1,7 @@
 # 0.6 hardening review status
 
-The [December 25 review](#follow-up-on-december-25-2026) records the latest
-full checks for each target and the changes that still need verification
-together on the release candidate.
+The [December 28 review](#follow-up-on-december-28-2026) records the remaining
+verification required on a single candidate tree.
 
 ## Baseline on December 4, 2026
 
@@ -1097,3 +1096,27 @@ Removing the unused host re-export preserved the host test inventory.
 The focused compression, chunked decoding and host tests passed on arm64mac.
 
 These focused results do not replace full checks of the same candidate tree.
+
+## Follow-up on December 28, 2026
+
+The macOS release checks passed 680 jobs on the tree of `279929a3`.
+The last confirmed arm64musl run passed 679 jobs on `ea8e0b88`.
+The [x64musl run](https://github.com/KouYuume/roxum/actions/runs/51751104313)
+covered `25827c52`. All three runs predate the following changes.
+
+- Unknown-length HTTP/2 writers were charged for a discarded Content-Length.
+  The listener tests cover the 64-field and 16 KiB limits and the former
+  47-byte shortfall.
+- The PostgreSQL example checks balances after rejected transfers. A nested
+  callback that ignores a SQL failure rolls back to its savepoint before
+  returning an error. Duplicate result names and finite-to-infinite F32
+  conversions have decoder tests.
+- The local verification rules cover the documented initializer sources.
+  Release checks distinguish HTML text from release headings, and the guide
+  and packaged HTTP applications must exit successfully after serving.
+- The host keeps test-only imports private and shares the trailer borrowing
+  logic between response completion and expiry registration.
+
+Record full results for the same candidate across all three targets before
+closing the review. The intermittent Echo failure discussed above did not
+recur in ten Unix proxy trials on `279929a3` with tracking and the interpreter.

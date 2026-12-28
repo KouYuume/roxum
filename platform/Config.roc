@@ -22,6 +22,8 @@ import File
 ## replaces the base value. The override file must exist, even if empty, so a
 ## deployment that forgot it does not start with the base settings.
 ##
+## A finite number that rounds to infinity in an F32 field is rejected.
+## Explicit TOML infinities are accepted.
 ## Unknown keys and type errors report the key path. Missing required
 ## fields report only the field name. Diagnostics omit values. A key may be left out of both files when its
 ## field is `Try(T, [Missing])`.

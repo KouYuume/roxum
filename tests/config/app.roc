@@ -14,6 +14,7 @@ import pf.Server
 Settings : {
 	name : Str,
 	ratio : F64,
+	weight : Try(F32, [Missing]),
 	listen : { port : U16, path : Try(Str, [Missing]) },
 	database : { host : Str, port : U16, replicas : List(Str) },
 	log : { level : [Info, Debug], json : Bool },

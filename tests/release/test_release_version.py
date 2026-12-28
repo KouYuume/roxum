@@ -34,6 +34,12 @@ RELEASED = """# Changelog
 
 
 class Sections(unittest.TestCase):
+    def test_top_level_html_cannot_start_a_release(self):
+        for wrapper in ("div", "p"):
+            text = RELEASED.replace("## 0.2.0", f"<{wrapper}>\n## 0.2.0\n</{wrapper}>")
+            with self.subTest(wrapper=wrapper), self.assertRaises(Invalid):
+                release_version.release_version(manifest(), text)
+
     def test_indented_release_heading_separates_older_entries(self):
         for spaces in range(4):
             text = RELEASED.replace("- A change.", "").replace("## 0.1.0", " " * spaces + "## 0.1.0")

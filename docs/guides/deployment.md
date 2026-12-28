@@ -94,6 +94,9 @@ runs on the same machine, listen on `127.0.0.1` so the server is not reachable d
 
 ## Settings
 
+When decoding TOML into an F32 field, a finite number that rounds to infinity
+fails startup. Explicit `inf` and `-inf` remain valid.
+
 Settings that differ between environments go in TOML files, not in arguments or environment variables. The executable accepts
 `--debug` and [`--check-init`](routing.md#testing-route-responses).
 
