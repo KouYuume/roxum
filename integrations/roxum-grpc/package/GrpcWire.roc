@@ -163,3 +163,21 @@ expect {
 	}
 	$ok
 }
+
+# HTTP/2 clients can reject malformed TE before it reaches request_metadata.
+expect {
+	with_te = |value| {
+		headers = [
+			RequestHeader.{ name: HeaderName.("content-type"), value: "application/grpc".to_utf8() },
+			RequestHeader.{ name: HeaderName.("te"), value },
+		]
+		GrpcWire.request_metadata(Version.Http20, Method.POST, headers, GrpcMetadata.defaults)
+	}
+	nbsp = [0xC2, 0xA0]
+	token = "trailers".to_utf8()
+	space_ok = with_te(" trailers ".to_utf8()) == Ok([])
+	tab_ok = with_te("\tTrailers\t".to_utf8()) == Ok([])
+	leading = with_te(nbsp.concat(token))
+	trailing = with_te(token.concat(nbsp))
+	space_ok and tab_ok and leading == Err(InvalidHeaders) and trailing == Err(InvalidHeaders)
+}
