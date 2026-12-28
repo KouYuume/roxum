@@ -24,7 +24,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import read_port, ready_workers, stop  # noqa: E402
+from roxum_process import expect_clean_shutdown, read_port, ready_workers  # noqa: E402
 
 
 def get(port):
@@ -53,15 +53,13 @@ def serves_with(executable, directory, local, local_text, expected, quiet=False)
     local.write_text(local_text)
     with tempfile.TemporaryFile() as output, reporting(local_text, output):
         server = start(executable, directory, output)
-        try:
+        with server.stdout, expect_clean_shutdown(server):
             port = read_port(server)
             workers = ready_workers(server)
             if len(workers) != expected:
                 raise RuntimeError(f"{local_text!r}: expected {expected} processes, found {len(workers)}")
             if get(port) != "ok":
                 raise RuntimeError("unexpected response")
-        finally:
-            stop(server)
         if quiet:
             output.seek(0)
             log = output.read().decode(errors="replace")
@@ -84,7 +82,7 @@ def restart_keeps_count(executable, directory, local):
     local.write_text("processes = 3\n")
     with tempfile.TemporaryFile() as output, reporting("processes = 3\n", output):
         server = start(executable, directory, output)
-        try:
+        with server.stdout, expect_clean_shutdown(server):
             port = read_port(server)
             workers = ready_workers(server)
             if len(workers) != 3:
@@ -105,8 +103,6 @@ def restart_keeps_count(executable, directory, local):
                 raise RuntimeError(f"no warning or a changed worker count after the restart:\n{log}")
             if get(port) != "ok":
                 raise RuntimeError("unexpected response after the restart")
-        finally:
-            stop(server)
 
 
 def supervisor_killed(executable, directory, local):

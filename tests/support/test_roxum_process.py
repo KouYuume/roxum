@@ -36,6 +36,16 @@ class CompletionTests(unittest.TestCase):
             with expect_clean_shutdown(None):
                 pass
 
+    @patch("roxum_process.os.killpg")
+    def test_forced_shutdown_after_success_is_a_failure(self, kill):
+        process = SimpleNamespace(pid=123, poll=lambda: None)
+        with patch.object(process, "wait", create=True,
+                          side_effect=[subprocess.TimeoutExpired("server", 10), -9]):
+            with self.assertRaisesRegex(RuntimeError, "did not stop"):
+                with expect_clean_shutdown(process):
+                    pass
+        self.assertEqual(kill.call_count, 2)
+
     def test_connection_identity_and_close(self):
         original = object()
         for sock, close in ((original, False), (None, True), (object(), False), (original, True)):

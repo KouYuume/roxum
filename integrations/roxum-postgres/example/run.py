@@ -31,7 +31,7 @@ def main(allocator, executable, protocol_executable):
             verify.main(executable, server.port, certificates, allocator == "tracking")
         finally:
             server.stop()
-    protocol.main(pathlib.Path(protocol_executable))
+    protocol.main(pathlib.Path(protocol_executable), allocator == "tracking")
     print(f"roxum-postgres {allocator}: PASS", flush=True)
 
 

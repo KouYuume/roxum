@@ -20,7 +20,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import read_port, stop  # noqa: E402
+from roxum_process import check_contract_markers, expect_clean_shutdown, read_port  # noqa: E402
 
 
 def message(kind, body=b""):
@@ -54,7 +54,7 @@ def query(connection):
             return
 
 
-def run_case(executable, label, peer, expected, password=False):
+def run_case(executable, label, peer, expected, *, tracking, password=False):
     with socket.create_server(("127.0.0.1", 0)) as listener, tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as stderr:
         listener.settimeout(5)
         errors = []
@@ -73,7 +73,7 @@ def run_case(executable, label, peer, expected, password=False):
         app = subprocess.Popen([str(executable)], cwd=directory, stdout=subprocess.PIPE,
                                stderr=stderr, text=True, start_new_session=True,
                                env={**os.environ, "ROXUM_TEST_PASSWORD": "fixture-password"})
-        try:
+        with app.stdout, expect_clean_shutdown(app):
             port = read_port(app)
             for wanted in expected:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=6) as response:
@@ -85,8 +85,8 @@ def run_case(executable, label, peer, expected, password=False):
                 raise AssertionError(f"{label}: peer did not finish")
             if errors:
                 raise AssertionError(f"{label}: {errors[0]}") from errors[0]
-        finally:
-            stop(app)
+        stderr.seek(0)
+        check_contract_markers(stderr.read().decode(errors="replace"), len(expected), tracking=tracking)
 
 
 def failed_login(payload):
@@ -183,7 +183,7 @@ def scram_reply(mode):
     return peer
 
 
-def main(executable):
+def main(executable, tracking):
     # Distinct login failure paths that do not rely on peer closure:
     # unsupported method, absent password, absent supported SASL mechanism,
     # and a mismatching server signature.
@@ -193,18 +193,18 @@ def main(executable):
         ("unsupported SASL", struct.pack("!I", 10) + b"OTHER\0\0"),
         ("signature mismatch", struct.pack("!I", 12) + b"v=wrong"),
     ]:
-        run_case(executable, label, failed_login(payload), ["login-failed"] * 2)
+        run_case(executable, label, failed_login(payload), ["login-failed"] * 2, tracking=tracking)
     # Authentication state classes: successful SCRAM, missing mandatory steps,
     # invalid proof, and repeated / out-of-order steps. Trust is covered below.
     for mode in ("valid", "early-ready", "early-ok", "missing-final", "missing-ok",
                  "bad-signature", "duplicate-start", "duplicate-continue", "duplicate-final"):
         run_case(executable, mode, scram_reply(mode),
-                 ["ok" if mode == "valid" else "login-failed"], password=True)
+                 ["ok" if mode == "valid" else "login-failed"], tracking=tracking, password=True)
     # Every individual read is ready within 1,100 ms; only the total budget
     # distinguishes the slow complete messages, fragments, and notices.
     for mode in ("within", "messages", "fragment", "notice"):
-        run_case(executable, mode, timed_reply(mode), ["ok" if mode == "within" else "timed-out"])
+        run_case(executable, mode, timed_reply(mode), ["ok" if mode == "within" else "timed-out"], tracking=tracking)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], os.environ.get("ROXUM_CONTRACT_ALLOC") == "1")

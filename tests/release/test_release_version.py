@@ -40,6 +40,20 @@ class Sections(unittest.TestCase):
             with self.subTest(wrapper=wrapper), self.assertRaises(Invalid):
                 release_version.release_version(manifest(), text)
 
+    def test_empty_preformatted_item_has_no_change_text(self):
+        self.assertFalse(release_version.has_entries("- <pre>\n  </pre>"))
+        self.assertTrue(release_version.has_entries("- <pre>\n  Changed\n  </pre>"))
+
+    def test_raw_text_examples_are_not_release_structure(self):
+        for tag in ("pre", "textarea", "script", "style"):
+            for marker in ("## 0.2.0", "- A change."):
+                for gap in ("", "\n"):
+                    block = f'<{tag.upper()} class="sample">\n{gap}{marker}\n</{tag}>'
+                    with self.subTest(tag=tag, marker=marker, gap=gap), self.assertRaises(Invalid):
+                        release_version.release_version(manifest(), RELEASED.replace(marker, block))
+                    text = RELEASED.replace("## 0.2.0", block + "\n## 0.2.0")
+                    self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+
     def test_indented_release_heading_separates_older_entries(self):
         for spaces in range(4):
             text = RELEASED.replace("- A change.", "").replace("## 0.1.0", " " * spaces + "## 0.1.0")
