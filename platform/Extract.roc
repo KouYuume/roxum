@@ -376,7 +376,7 @@ Extract :: [].{
 	## What `multipart` reads, for `Extract.Multipart`.
 	multipart_value : RouteContext(provided) -> Try(a, Reply) where [a.MultipartBody.Parseable([Invalid, TooLarge, BadValue, MissingRequiredField(Str), ..errs])]
 	multipart_value = |context| {
-		boundary = match multipart_boundary(context.request.headers) {
+		boundary = match MultipartBody.request_boundary(context.request.headers) {
 			Ok(found) => found
 			Err(NotMultipart) => return Err(Reply.error(HttpError.{ status: 415, message: "expected a multipart/form-data Content-Type" }))
 		}
@@ -394,7 +394,7 @@ Extract :: [].{
 	require_multipart = |{}| [
 		Middleware.Stage.BeforeBody(
 			|_model, head|
-				match multipart_boundary(head.headers) {
+				match MultipartBody.request_boundary(head.headers) {
 					Ok(_) => Ok(head)
 					Err(NotMultipart) => Err(Reply.error(HttpError.{ status: 415, message: "expected a multipart/form-data Content-Type" }))
 				},
@@ -473,22 +473,8 @@ headers_to_str = |header_list| {
 	Ok($raw)
 }
 
-# Content-Type is a singleton, including when field names differ only in case.
-single_content_type : List(Http.RequestHeader) -> [One(List(U8)), MissingOrRepeated]
-single_content_type = |headers|
-	match List.keep_if(headers, |field| Http.HeaderName.inner(field.name).caseless_ascii_equals("content-type")) {
-		[field] => One(field.value)
-		_ => MissingOrRepeated
-	}
-
-multipart_boundary = |headers|
-	match single_content_type(headers) {
-		One(value) => MultipartBody.boundary(value)
-		MissingOrRepeated => Err(NotMultipart)
-	}
-
 form_content_type = |headers|
-	match single_content_type(headers) {
+	match MediaSyntax.single_content_type(headers) {
 		One(value) => form_media_type(value)
 		MissingOrRepeated => Bool.False
 	}
@@ -517,7 +503,7 @@ expect !form_media_type("multipart/form-data".to_utf8())
 expect !form_media_type("application/x-www-form-urlencoded; charset=".to_utf8())
 
 json_content_type = |headers|
-	match single_content_type(headers) {
+	match MediaSyntax.single_content_type(headers) {
 		One(value) => json_media_type(value)
 		MissingOrRepeated => Bool.False
 	}
@@ -527,9 +513,9 @@ expect {
 	other = Http.RequestHeader.{ name: Http.HeaderName.("accept"), value }
 	field = Http.RequestHeader.{ name: Http.HeaderName.("Content-Type"), value }
 	repeated = Http.RequestHeader.{ name: Http.HeaderName.("content-type"), value }
-	single_content_type([other]) == MissingOrRepeated
-		and single_content_type([other, field]) == One(value)
-		and single_content_type([field, other, repeated]) == MissingOrRepeated
+	MediaSyntax.single_content_type([other]) == MissingOrRepeated
+		and MediaSyntax.single_content_type([other, field]) == One(value)
+		and MediaSyntax.single_content_type([field, other, repeated]) == MissingOrRepeated
 }
 
 json_media_type = |bytes|

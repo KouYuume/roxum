@@ -236,8 +236,8 @@ identifier_byte : U8 -> Bool
 identifier_byte = |b|
 	(b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_' or b == '$' or b >= 128
 
-ends_transaction = |sql| match sql_keyword(sql.to_utf8()) {
-	("commit", _) | ("end", _) | ("rollback", _) | ("abort", _) => Bool.True
+managed_control = |sql| match sql_keyword(sql.to_utf8()) {
+	("commit", _) | ("end", _) | ("rollback", _) | ("abort", _) | ("savepoint", _) | ("release", _) => Bool.True
 	("prepare", rest) => {
 		(keyword, tail) = sql_keyword(rest)
 		if keyword != "transaction" { return Bool.False }
@@ -249,18 +249,20 @@ ends_transaction = |sql| match sql_keyword(sql.to_utf8()) {
 }
 
 statement! = |session, sql, params| {
-	if session.depth != 0 and ends_transaction(sql) { return Err(PostgresTransactionControl) }
+	if session.depth != 0 and managed_control(sql) { return Err(PostgresTransactionControl) }
 	exchange!(session, PgProtocol.extended_query(sql, params.map(encode)), session.depth == 0)
 }
 
-expect ends_transaction(" ; -- comment\n /* outer /* nested */ */ RoLLBACK;")
-expect ends_transaction("PREPARE /* two phase */ TRANSACTION 'x'") and !ends_transaction("PREPARE query AS SELECT 1")
-expect ends_transaction("PREPARE TRANSACTION /* id */ E'x'") and ends_transaction("PREPARE TRANSACTION $$x$$")
-expect !ends_transaction("PREPARE transaction_1 AS SELECT 1") and !ends_transaction("PREPARE transaction2 AS SELECT 2")
-expect !ends_transaction("PREPARE transaction$1 AS SELECT 1") and !ends_transaction("PREPARE transactioné AS SELECT 1")
-expect !ends_transaction("PREPARE transaction /* name */ AS SELECT 1") and !ends_transaction("PREPARE transaction(int) AS SELECT $1")
-expect ends_transaction("END WORK") and ends_transaction("abort") and ends_transaction("COMMIT AND CHAIN")
-expect !ends_transaction("SELECT 'rollback'") and !ends_transaction("UPDATE t SET n = 1")
+expect managed_control(" ; -- comment\n /* outer /* nested */ */ RoLLBACK;")
+expect managed_control("PREPARE /* two phase */ TRANSACTION 'x'") and !managed_control("PREPARE query AS SELECT 1")
+expect managed_control("PREPARE TRANSACTION /* id */ E'x'") and managed_control("PREPARE TRANSACTION $$x$$")
+expect !managed_control("PREPARE transaction_1 AS SELECT 1") and !managed_control("PREPARE transaction2 AS SELECT 2")
+expect !managed_control("PREPARE transaction$1 AS SELECT 1") and !managed_control("PREPARE transactioné AS SELECT 1")
+expect !managed_control("PREPARE transaction /* name */ AS SELECT 1") and !managed_control("PREPARE transaction(int) AS SELECT $1")
+expect managed_control("END WORK") and managed_control("abort") and managed_control("COMMIT AND CHAIN")
+expect managed_control("SAVEPOINT application") and managed_control("/* control */ ReLeAsE application")
+expect managed_control("RELEASE SAVEPOINT application") and !managed_control("SELECT savepoint_name FROM audit")
+expect !managed_control("SELECT 'rollback'") and !managed_control("UPDATE t SET n = 1")
 
 encode : Postgres.Param -> PgProtocol.Text
 encode = |param|

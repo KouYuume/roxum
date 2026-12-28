@@ -385,6 +385,13 @@ class ReleaseVersion(unittest.TestCase):
         self.assert_entry_visibility("- <textarea><b></b></textarea>", True)
         self.assert_entry_visibility("- <pre><b></b></pre>", False)
 
+    def test_hidden_raw_text_in_html_wrapper(self):
+        for tag in ("style", "script"):
+            for gap in ("", "  \n", "  \n  \n"):
+                item = f"- <div>\n  <{tag}>\n{gap}  hidden\n  </{tag}>\n  </div>"
+                self.assert_entry_visibility(item, False)
+                self.assert_entry_visibility(item + " Fix", True)
+
     def test_whitespace_before_raw_element_closing_angle(self):
         for tag, body in (("textarea", " "), ("script", "hidden"), ("style", "hidden")):
             for gap in ("", " ", "\t"):

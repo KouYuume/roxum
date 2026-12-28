@@ -38,6 +38,13 @@ init! = |{}| {
 
 routes : Router(Model, [], {})
 routes = Router.new
+	.route("/cleanup", MethodRouter.get(Handler.effectful(|model, _context| {
+		result = Postgres.transaction!(model.db, |outer| Postgres.transaction!(outer, |_inner| Err(Refused)))
+		match result {
+			Err(PostgresQueryFailed({ code, .. })) => Ok(Reply.text(code))
+			_ => Ok(Reply.text("unexpected cleanup result"))
+		}
+	})))
 	.route(
 		"/",
 		MethodRouter.get(

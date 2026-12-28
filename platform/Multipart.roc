@@ -1,6 +1,5 @@
 import Handler
 import HttpError
-import Http
 import MultipartBody
 import Reply
 import RequestHead
@@ -33,7 +32,7 @@ Multipart :: [].{
 	streaming : Multipart.Callbacks(model, state, tag, provided) -> Handler.Streaming(model, { parser : MultipartBody.Parser, inner : state }, tag, provided)
 	streaming = |callbacks| Handler.Streaming.{
 		begin!: |model, head|
-			match boundary_of(head.headers) {
+			match MultipartBody.request_boundary(head.headers) {
 				Err(NotMultipart) => Err(Reply.error(HttpError.{ status: 415, message: "expected a multipart/form-data Content-Type" }))
 				Ok(boundary) => {
 					inner = (callbacks.begin!)(model, head)?
@@ -74,12 +73,6 @@ reject! = |abort!, inner, reply| {
 	abort!(inner, Handler.StreamEnd.Rejected)
 	Err(reply)
 }
-
-boundary_of = |headers|
-	match List.keep_if(headers, |field| field.name == Http.HeaderName.("content-type")) {
-		[field] => MultipartBody.boundary(field.value)
-		_ => Err(NotMultipart)
-	}
 
 failure_reply = |failure|
 	match failure {

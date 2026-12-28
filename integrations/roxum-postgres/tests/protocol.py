@@ -54,7 +54,7 @@ def query(connection):
             return
 
 
-def run_case(executable, label, peer, expected, *, tracking, password=False):
+def run_case(executable, label, peer, expected, *, tracking, password=False, path="/"):
     with socket.create_server(("127.0.0.1", 0)) as listener, tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as stderr:
         listener.settimeout(5)
         errors = []
@@ -76,7 +76,7 @@ def run_case(executable, label, peer, expected, *, tracking, password=False):
         with app.stdout, expect_clean_shutdown(app):
             port = read_port(app)
             for wanted in expected:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=6) as response:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=6) as response:
                     actual = response.read().decode()
                 if actual != wanted:
                     raise AssertionError(f"{label}: expected {wanted!r}, got {actual!r}")
@@ -183,7 +183,29 @@ def scram_reply(mode):
     return peer
 
 
+def cleanup_failure(failed):
+    def peer(listener):
+        with startup(listener) as connection:
+            connection.sendall(auth(0) + message(b"Z", b"I"))
+            for command in (b"BEGIN", b"SAVEPOINT", b"ROLLBACK TO", b"RELEASE", b"ROLLBACK"):
+                if command == b"RELEASE" and failed == b"ROLLBACK TO":
+                    continue
+                assert exact(connection, 1) == b"Q"
+                length = struct.unpack("!I", exact(connection, 4))[0]
+                sql = exact(connection, length - 4).rstrip(b"\0")
+                assert sql == command or sql.startswith(command + b" "), sql
+                if command == failed:
+                    reply = message(b"E", b"C3B001\0Mmissing savepoint\0\0") + message(b"Z", b"E")
+                else:
+                    reply = message(b"C", command + b"\0") + message(b"Z", b"I" if command == b"ROLLBACK" else b"T")
+                connection.sendall(reply)
+    return peer
+
+
 def main(executable, tracking):
+    for failed in (b"ROLLBACK TO", b"RELEASE"):
+        run_case(executable, failed, cleanup_failure(failed), ["3B001"], tracking=tracking, path="/cleanup")
+
     # Distinct login failure paths that do not rely on peer closure:
     # unsupported method, absent password, absent supported SASL mechanism,
     # and a mismatching server signature.

@@ -3,9 +3,11 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -13,6 +15,26 @@ from protobuf_distribution import release_helpers as packager
 
 
 class IntegrationSizeLimits(unittest.TestCase):
+    def test_archive_identity(self):
+        # Keep hashes, URLs and sizes self-consistent while changing the mapping.
+        original = Path.read_text
+        metadata = packager.OUTPUT / "release.json"
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate):
+                release = json.loads(metadata.read_text())
+                entries = {item["name"]: item for item in release["integrations"]}
+                left, right = entries["roxum-cors"], entries["roxum-cookie"]
+                for key in ("file", "url", "sha256", "unpacked_bytes"):
+                    left[key], right[key] = right[key], right[key] if duplicate else left[key]
+
+                def read(path, *args, **kwargs):
+                    if path.resolve() == metadata:
+                        return json.dumps(release)
+                    return original(path, *args, **kwargs)
+
+                with patch.object(Path, "read_text", read), self.assertRaises(AssertionError):
+                    runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
+
     def test_release_bundle_limits(self):
         release = json.loads((packager.OUTPUT / "release.json").read_text())
         contract = json.loads((ROOT / "integrations/compatibility.json").read_text())

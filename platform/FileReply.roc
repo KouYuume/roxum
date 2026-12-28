@@ -291,7 +291,7 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 	}
 	tag = FileReply.etag(chosen, coding)
 	now = Time.Timestamp.to_unix_milliseconds(Time.now!({})) // 1000
-	last_modified = FileReply.http_date(if chosen.modified_seconds > now { now } else { chosen.modified_seconds })
+	last_modified = modification_date(chosen.modified_seconds, now, response.headers)
 	# Revalidation uses the selected file's metadata, including for precompressed files.
 	kept = List.drop_if(
 		response.headers,
@@ -462,6 +462,27 @@ with_header = |headers, name, text|
 		Ok(value) => List.append(headers, Http.ResponseHeader.{ name: Http.HeaderName.(name), value })
 		Err(CrlfInjection) => headers
 	}
+
+# An explicit Date may have been sampled before the file was opened.
+modification_date = |modified, now, headers| {
+	var $limit = now
+	for header in headers {
+		if Http.HeaderName.inner(header.name).caseless_ascii_equals("date") {
+			date = canonical_date(HeaderValue.inner(header.value), now)
+			sent = FileReply.parse_http_date(date) ?? now
+			if sent < $limit { $limit = sent }
+		}
+	}
+	FileReply.http_date(if modified > $limit { $limit } else { modified })
+}
+
+expect {
+	headers = [Http.ResponseHeader.{ name: Http.HeaderName.("Date"), value: "Thu, 01 Jan 1970 00:00:01 GMT" }]
+	modification_date(0, 3, headers) == FileReply.http_date(0)
+		and modification_date(1, 3, headers) == FileReply.http_date(1)
+		and modification_date(2, 3, headers) == FileReply.http_date(1)
+		and modification_date(2, 3, []) == FileReply.http_date(2)
+}
 
 # RFC 9110 §5.6.7. Keep validation of the calendar and weekday in one place.
 canonical_date : Str, I64 -> Str

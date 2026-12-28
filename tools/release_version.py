@@ -347,7 +347,7 @@ def changelog_lines(lines):
         marker = FENCE.match(content)
         in_item = any(indent is not None for indent in containers)
         # Raw text blocks extend across blank lines through their closing tag.
-        if not raw_end and not fence and not comment and not raw_html:
+        if not raw_end and not fence and not comment:
             if opening_tag := RAW_START.match(content):
                 raw_end = f"</{opening_tag[1].lower()}>"
                 paragraph = False

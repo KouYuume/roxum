@@ -33,7 +33,7 @@ zig build test-m9p3
 
 Also run the affected integration E2E tests; refreshing hashes is not compatibility validation. The manifest gate rejects stale digests, unsupported core versions, mismatched platform roots, oversized packages, and malformed artifact metadata. The compiler identity gate independently validates the actual dependency graph.
 
-See [versioning](versioning.md) for compatibility policy. Release tooling builds the platform and integration bundles together and records URLs, versions, and hashes in release metadata. Before publishing, the bundle build checks the core version, the complete set of official integrations, their compatibility ranges and versions, and the artifact hashes against the files on disk.
+See [versioning](versioning.md) for compatibility policy. Release tooling builds the platform and integration bundles together and records URLs, versions, and hashes in release metadata. Before publishing, the bundle build checks the core version, the complete set of official integrations, their compatibility ranges and versions, and the artifact hashes against the files on disk. It also checks that each official integration archive matches its package sources after substituting the platform URL, including the expanded byte count.
 
 `zig build test-m13a` builds and runs a release-bundle consumer on all three Roc
 backends. Its gRPC check uses dev and speed builds to verify all four RPC forms

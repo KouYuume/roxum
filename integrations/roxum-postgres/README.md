@@ -58,8 +58,8 @@ rounding would produce infinity. Explicit infinities remain valid.
 ## Transactions
 
 Use the callback result to end a managed transaction. On a `Tx`, `query!` and
-`execute!` reject COMMIT, END, ROLLBACK (including ROLLBACK TO), ABORT and
-PREPARE TRANSACTION with `PostgresTransactionControl` before sending SQL.
+`execute!` reject COMMIT, END, ROLLBACK (including ROLLBACK TO), ABORT,
+SAVEPOINT, RELEASE and PREPARE TRANSACTION with `PostgresTransactionControl` before sending SQL.
 Use a nested callback for a savepoint. Propagate client errors with `?` to roll back.
 For example, if INSERT ... RETURNING succeeds but decoding fails, ignoring
 the decode error and returning Ok commits the insert.
