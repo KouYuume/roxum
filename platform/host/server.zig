@@ -1096,12 +1096,19 @@ fn RequestFiber(comptime Environment: type) type {
             return result;
         }
 
+        const Http2Header = @import("http2/engine.zig").Header;
+
+        fn borrowTrailers(trailers: []const abi.HttpResponseHeader, storage: []Http2Header) ?[]const Http2Header {
+            if (trailers.len > storage.len) return null;
+            // Short Roc strings live inline. Borrow the original list elements until submission.
+            for (trailers, 0..) |*header, index| storage[index] = .{ .name = header.name.asSlice(), .value = header.value.asSlice() };
+            return storage[0..trailers.len];
+        }
+
         fn finishHttp2WriterImpl(self: *Self, trailers: []const abi.HttpResponseHeader, drained: bool) u8 {
             if (!self.http2_stream_started or self.http2_stream_finished) return 4;
-            if (trailers.len > 64) return 2;
-            var fields: [64]@import("http2/engine.zig").Header = undefined;
-            // Short Roc strings live inline; borrow the original list elements.
-            for (trailers, 0..) |*header, index| fields[index] = .{ .name = header.name.asSlice(), .value = header.value.asSlice() };
+            var storage: [64]Http2Header = undefined;
+            const fields = borrowTrailers(trailers, &storage) orelse return 2;
             {
                 const item = &self.shared.handoff.connections[self.dispatch.slot];
                 item.lock.lock();
@@ -1109,7 +1116,7 @@ fn RequestFiber(comptime Environment: type) type {
                 const protocol = item.http2 orelse return 3;
                 protocol.expire(net.monotonicNanoseconds() catch return 3);
                 if (protocol.failed or protocol.closed) return 3;
-                var copied = @import("http2/terminal_fields.zig").Fields.init(protocol.budget.allocator(), protocol.owner.engine, fields[0..trailers.len]) catch |err| return switch (err) {
+                var copied = @import("http2/terminal_fields.zig").Fields.init(protocol.budget.allocator(), protocol.owner.engine, fields) catch |err| return switch (err) {
                     error.InvalidHeaders, error.LimitExceeded => 2,
                     else => 3,
                 };
@@ -1167,10 +1174,8 @@ fn RequestFiber(comptime Environment: type) type {
 
         fn requestExecutionTrailers(ptr: *anyopaque, duration: u64, trailers: []const abi.HttpResponseHeader) u8 {
             const self: *Self = @ptrCast(@alignCast(ptr));
-            if (trailers.len > 64) return 2;
-            var fields: [64]@import("http2/engine.zig").Header = undefined;
-            // Short Roc strings live inline; borrow the original list elements.
-            for (trailers, 0..) |*header, index| fields[index] = .{ .name = header.name.asSlice(), .value = header.value.asSlice() };
+            var storage: [64]Http2Header = undefined;
+            const fields = borrowTrailers(trailers, &storage) orelse return 2;
             const item = &self.shared.handoff.connections[self.dispatch.slot];
             item.lock.lock();
             defer item.lock.unlock();
@@ -1178,7 +1183,7 @@ fn RequestFiber(comptime Environment: type) type {
             const ticket = self.dispatch.http2.?;
             protocol.expire(net.monotonicNanoseconds() catch return 3);
             if (protocol.failed or protocol.closed) return 3;
-            protocol.registerExpiryTrailers(ticket, duration, fields[0..trailers.len]) catch |err| return switch (err) {
+            protocol.registerExpiryTrailers(ticket, duration, fields) catch |err| return switch (err) {
                 error.InvalidHeaders, error.LimitExceeded => 2,
                 error.InvalidState => 4,
                 else => 3,
