@@ -154,6 +154,7 @@ class Files(unittest.TestCase):
             connect.return_value.__exit__.assert_called_once()
 
     def test_missing_root_cannot_publish_port(self):
+        self.enterContext(patch("roxum_process.os.killpg", side_effect=ProcessLookupError))
         for output, status in [("", 1), ("12345\n", 1), ("", 0)]:
             with self.subTest(output=output, status=status), patch.object(subprocess, "Popen") as launch:
                 server = launch.return_value.__enter__.return_value
