@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-grpc ignores only spaces and horizontal tabs around the request media type. A trailing non-breaking space returns HTTP 415.
+- TOML integer settings round directly to F32, which can change the result for large integers near a rounding midpoint.
 - `roxum-postgres` rejects duplicate column names in returned rows, including NULLs. Use distinct aliases.
 - `roxum-postgres` rolls back a nested callback that ignores a SQL error and returns Ok. After successful cleanup the inner call returns `PostgresTransactionRolledBack` and the outer transaction can continue.
 - TOML configuration and `roxum-postgres` reject finite numbers that round to infinity in F32 fields.

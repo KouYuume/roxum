@@ -49,7 +49,8 @@ or CPU quotas.
 `GrpcWire.request_metadata(version, method, headers, limits)` checks HTTP/2,
 POST, a single supported content type, and `te: trailers`. Media types are
 case-insensitive; `application/grpc` and `application/grpc+proto` are accepted,
-with optional media parameters. JSON and gRPC-Web are not supported. Absent
+with optional media parameters. Only spaces and horizontal tabs around the media
+type are ignored. A trailing non-breaking space yields HTTP 415. JSON and gRPC-Web are not supported. Absent
 encoding or `identity` is accepted. HTTP `Content-Encoding` values are compared
 without regard to ASCII case. Message and HTTP body compression are rejected.
 Duplicate or empty singleton protocol fields are rejected.

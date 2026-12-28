@@ -1,3 +1,4 @@
+import GrpcOws
 import ProtocolFailure
 import pf.HeaderName
 import pf.HeaderValue
@@ -27,11 +28,11 @@ GrpcWire := [].{
 			return Err(HttpMethod)
 		}
 		metadata = GrpcMetadata.decode(headers, limits)?
-		content_type = (single(headers, "content-type")?.split_on(";").first() ?? "").trim()
+		content_type = trim_ows(single(headers, "content-type")?.split_on(";").first() ?? "")
 		if !content_type.caseless_ascii_equals("application/grpc") and !content_type.caseless_ascii_equals("application/grpc+proto") {
 			return Err(ContentType)
 		}
-		if !single(headers, "te")?.trim().caseless_ascii_equals("trailers") {
+		if !trim_ows(single(headers, "te")?).caseless_ascii_equals("trailers") {
 			return Err(InvalidHeaders)
 		}
 		encoding = single(headers, "grpc-encoding")?
@@ -96,6 +97,8 @@ GrpcWire := [].{
 		Ok(Reply.bytes([], "application/grpc+proto").with_trailers(fields))
 	}
 }
+
+trim_ows = |text| Str.from_utf8_lossy(GrpcOws.trim(text.to_utf8()))
 
 single = |headers, wanted| {
 	var $found = Bool.False

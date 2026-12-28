@@ -94,6 +94,8 @@ runs on the same machine, listen on `127.0.0.1` so the server is not reachable d
 
 ## Settings
 
+TOML integers convert directly to F32. Floating-point literals are parsed as F64
+before conversion to F32, so rounding near a midpoint can differ from parsing directly as F32.
 When decoding TOML into an F32 field, a finite number that rounds to infinity
 fails startup. Explicit `inf` and `-inf` remain valid.
 

@@ -1,3 +1,4 @@
+import GrpcOws
 import pf.HeaderName
 import pf.HeaderValue
 import pf.RequestHeader
@@ -34,14 +35,14 @@ GrpcMetadata := [].{
 						if $out.len() >= limits.entries {
 							return Err(MetadataLimit)
 						}
-						value = GrpcBase64.decode(trim(part))?
+						value = GrpcBase64.decode(GrpcOws.trim(part))?
 						$out = $out.append(GrpcMetadata.Entry.Binary(name, value))
 					}
 				} else if printable(field.value) {
 					if $out.len() >= limits.entries {
 						return Err(MetadataLimit)
 					}
-					$out = $out.append(GrpcMetadata.Entry.Text(name, Str.from_utf8(trim(field.value)) ?? ""))
+					$out = $out.append(GrpcMetadata.Entry.Text(name, Str.from_utf8(GrpcOws.trim(field.value)) ?? ""))
 				}
 			}
 		}
@@ -61,7 +62,7 @@ GrpcMetadata := [].{
 					if name.ends_with("-bin") or !printable(text.to_utf8()) {
 						return Err(InvalidMetadata)
 					}
-					normalized = Str.from_utf8(trim(text.to_utf8())) ?? ""
+					normalized = Str.from_utf8(GrpcOws.trim(text.to_utf8())) ?? ""
 					$remaining = charge($remaining, name.to_utf8().len(), normalized.to_utf8().len())?
 					(name, normalized)
 				}
@@ -109,16 +110,6 @@ printable = |bytes| bytes.all(|byte| byte >= 32 and byte <= 126)
 
 reserved = |name| name.starts_with("grpc-") or name.starts_with(":") or List.contains(["content-type", "content-length", "te", "host", "user-agent", "accept-encoding", "content-encoding", "connection", "keep-alive", "proxy-connection", "upgrade", "transfer-encoding", "trailer"], name)
 
-trim = |bytes| {
-	var $out = bytes
-	while !$out.is_empty() and ($out.first() == Ok(' ') or $out.first() == Ok('\t')) {
-		$out = $out.drop_first(1)
-	}
-	while !$out.is_empty() and ($out.last() == Ok(' ') or $out.last() == Ok('\t')) {
-		$out = $out.drop_last(1)
-	}
-	$out
-}
 expect {
 	headers = [RequestHeader.{ name: HeaderName.("x-bin"), value: "Zg==, Zm8".to_utf8() }]
 	GrpcMetadata.decode(headers, GrpcMetadata.defaults) == Ok([GrpcMetadata.Entry.Binary("x-bin", [102]), GrpcMetadata.Entry.Binary("x-bin", [102, 111])])

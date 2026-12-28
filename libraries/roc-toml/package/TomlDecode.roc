@@ -102,14 +102,19 @@ TomlDecode := [Default].{
 	}
 
 	parse_f32 : TomlDecode, TomlDecode.State -> Try({ value : F32, rest : TomlDecode.State }, [TomlDecode(Str), MissingRequiredField(Str)])
-	parse_f32 = |format, state| {
-		path = top_path(state)
-		parsed = TomlDecode.parse_f64(format, state)?
-		value = parsed.value.to_f32_wrap()
-		if (value == F32.infinity or value == -F32.infinity) and parsed.value != F64.infinity and parsed.value != -F64.infinity {
-			return Err(failure(path, "number outside F32 range"))
+	parse_f32 = |_, state| {
+		(next, rest) = take_value(state)?
+		match next.value {
+			Integer(number) => Ok({ value: number.to_f32(), rest })
+			Float(number) => {
+				value = number.to_f32_wrap()
+				if (value == F32.infinity or value == -F32.infinity) and number != F64.infinity and number != -F64.infinity {
+					return Err(failure(next.path, "number outside F32 range"))
+				}
+				Ok({ value, rest })
+			}
+			other => Err(mismatch(next.path, "a float", other))
 		}
-		Ok({ value, rest: parsed.rest })
 	}
 
 	parse_list_start : TomlDecode, TomlDecode.State -> Try([Counted({ len : U64, rest : TomlDecode.State }), Uncounted(TomlDecode.State)], [TomlDecode(Str), MissingRequiredField(Str)])
