@@ -325,6 +325,10 @@ class ReleaseVersion(unittest.TestCase):
             self.assert_entry_visibility(f"- {comment} {link}", True)
             self.assert_entry_visibility(f"- {comment}\n  {link}", False)
             self.assert_entry_visibility(f"- {comment}", False)
+            for suffix in ("<br>", "&nbsp;"):
+                with self.subTest(comment=comment, suffix=suffix):
+                    self.assert_entry_visibility(f"- {comment} {suffix} {link}", True)
+                    self.assert_entry_visibility(f"- {comment} {suffix}\n  {link}", False)
 
     def test_standalone_tag_cannot_interrupt_a_paragraph(self):
         suffix = "\n  <span>\n  [](/guide)\n  </span>"

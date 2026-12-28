@@ -374,7 +374,7 @@ transaction_options! = |model, _context| {
 		}
 		implicit = Postgres.transaction!(tx, level!)?
 		explicit = Postgres.transaction_with!(tx, options, level!)?
-		match Postgres.transaction_with!(tx, Postgres.TxOptions.{}, level!) {
+		match Postgres.transaction_with!(tx, Postgres.TxOptions.{}, |_inner| crash "unexpected callback on isolation mismatch") {
 			Err(PostgresIsolationMismatch) => {}
 			_ => return Err(UnexpectedIsolation)
 		}
@@ -384,8 +384,13 @@ transaction_options! = |model, _context| {
 				_ => return Err(UnexpectedResult)
 			}
 		}
-		# The expected missing savepoint aborts the probe transaction.
-		match Postgres.execute!(tx, "RELEASE SAVEPOINT roxum_savepoint_1", []) {
+		# Remove the current savepoint before returning Err. ROLLBACK TO must
+		# fail unless a previous callback leaked a savepoint with the same name.
+		cleanup = Postgres.transaction!(tx, |inner| {
+			_ = Postgres.execute!(inner, "RELEASE SAVEPOINT roxum_savepoint_1", []).map_err(|_| UnexpectedReleaseFailure)?
+			Err(InnerRefused)
+		})
+		match cleanup {
 			Err(PostgresQueryFailed({ code: "3B001", .. })) => Err(Checked(implicit, explicit))
 			_ => Err(UnexpectedResult)
 		}

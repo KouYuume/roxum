@@ -453,7 +453,8 @@ def has_entries(body):
             if parsed.item:
                 paragraphs.append(([parsed.item], False))
             continue
-        if not parsed.item or parsed.new_block:
+        # Markdown after a comment's closing line starts a separate paragraph.
+        if not parsed.item or parsed.new_block or (current and paragraphs[-1][1] != parsed.raw_html):
             current = []
         if parsed.item:
             if not current:
