@@ -9,7 +9,7 @@ on beside a client that does not read, and no file left open by clients
 that go half way.
 """
 from contextlib import ExitStack
-from email.utils import formatdate
+from email.utils import formatdate, parsedate_to_datetime
 import http.client
 import json
 import os
@@ -400,6 +400,19 @@ def check_same_second_update(port, public):
 
 def check_historical_validators(port, public):
     file = public / "historical.txt"
+    file.write_bytes(b"date")
+    future = int(time.time()) + 86400
+    os.utime(file, (future, future))
+    started = int(time.time())
+    status, fields, body = request(port, "/files/historical.txt")
+    check("future mtime response", (status, body), (200, b"date"))
+    # The file handler and the HTTP encoder can sample different seconds.
+    modified = parsedate_to_datetime(fields["last-modified"]).timestamp()
+    sent = parsedate_to_datetime(fields["date"]).timestamp()
+    check("future mtime", started <= modified <= sent <= int(time.time()), True)
+    os.utime(file, (784111777, 784111777))
+    for date in ("Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"):
+        check(date, request(port, "/files/historical.txt", {"If-Modified-Since": date})[0], 304)
     tag = None
     previous_date = None
     for modified, content in ((-2, b"a"), (-1, b"b"), (0, b"c"), (1, b"d")):

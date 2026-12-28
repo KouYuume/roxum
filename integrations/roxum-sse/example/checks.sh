@@ -7,8 +7,6 @@ repo_root=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$repo_root"
 
 roc_bin=${ROC_BIN:-roc}
-task_tmp=$(mktemp -d "${TMPDIR:-/tmp}/roxum-checks.XXXXXX")
-trap 'rm -rf "$task_tmp"' EXIT
 
 "$roc_bin" test integrations/roxum-sse/package/main.roc
 python3 - "$roc_bin" <<'PY'

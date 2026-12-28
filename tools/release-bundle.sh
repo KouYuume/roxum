@@ -71,3 +71,4 @@ if [[ -z "$uncompressed" || "$uncompressed" -gt "$limit_bytes" ]]; then
 fi
 
 python3 tools/release-integrations.py "$release_url"
+python3 tests/release/verify_metadata.py

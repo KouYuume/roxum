@@ -38,12 +38,13 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
 # HTML blocks that interrupt paragraphs and multi-line reference titles.
 # https://spec.commonmark.org/0.31.2/#html-blocks
-BLOCK_TAG = (
-    r"/?(?:address|article|aside|base(?:font)?|blockquote|body|caption|center|col(?:group)?|"
+BLOCK_NAMES = (
+    r"(?:address|article|aside|base(?:font)?|blockquote|body|caption|center|col(?:group)?|"
     r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame(?:set)?|h[1-6]|head(?:er)?|"
     r"hr|html|iframe|legend|li|link|main|menu(?:item)?|nav|noframes|ol|optgroup|option|p|param|search|section|"
-    r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
+    r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)"
 )
+BLOCK_TAG = rf"/?{BLOCK_NAMES}(?: |/?>|$)"
 RAW_TAG = r"(?:pre|script|style|textarea)"
 RAW_START = re.compile(rf"^ {{0,3}}<({RAW_TAG})(?: |>|$)", re.IGNORECASE)
 HTML_BLOCK = re.compile(
@@ -63,7 +64,7 @@ ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]+
 ATTRIBUTE_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'=<>\x60]+)"""
 ATTRIBUTE = rf"\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*{ATTRIBUTE_VALUE})?"
 PAIRED_TAG = (
-    r"(?:p|div|pre|textarea|blockquote|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
+    rf"(?:{BLOCK_NAMES}|pre|textarea|span|em|strong|a|b|i|u|s|del|ins|mark|small|sub|sup|code|kbd|samp|var|abbr|cite|q|time|dfn|"
     r"bdi|bdo|ruby|rt|rp|rb|rtc|label|data|font|big|strike|tt|acronym|nobr)"
 )
 EMPTY_TAG = rf"(?:</{PAIRED_TAG}\s*>|<(?:{PAIRED_TAG}|br|wbr)(?:{ATTRIBUTE})*\s*/?>)"

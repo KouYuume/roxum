@@ -12,6 +12,7 @@ PgRows := [Default].{
 		Record(List((Str, PgRows.Node))),
 		Text(List(U8)),
 		Byte(U8),
+		EscapedBytes(List(U8)),
 		SqlNull,
 		DuplicateColumn(Str),
 	]
@@ -26,11 +27,14 @@ PgRows := [Default].{
 
 	## The rows of a result, from its column names and text values.
 	rows : List(Str), List(List(PgProtocol.Text)) -> PgRows.Node
-	rows = |columns, values| {
+	rows = |columns, values| PgRows.typed_rows(columns.map(|name| { name, type_oid: 0 }), values)
+
+	typed_rows : List(PgProtocol.Column), List(List(PgProtocol.Text)) -> PgRows.Node
+	typed_rows = |columns, values| {
 		# All rows share the same column description. Empty results need no decoding.
 		if !values.is_empty() {
 			var $seen = []
-			for name in columns {
+			for { name, type_oid: _ } in columns {
 				if $seen.contains(name) { return PgRows.Node.DuplicateColumn(name) }
 				$seen = $seen.append(name)
 			}
@@ -41,13 +45,19 @@ PgRows := [Default].{
 					var $entries = []
 					var $index = 0
 					for value in row {
-						name = match columns.get($index) {
+						{ name, type_oid } = match columns.get($index) {
 							Ok(column_name) => column_name
 							Err(_) => break
 						}
 						$index = $index + 1
 						match value {
-							Value(bytes) => { $entries = $entries.append((name, PgRows.Node.Text(bytes))) }
+							Value(bytes) => {
+								# Only bytea (OID 17) permits unprefixed escape output.
+								node = if type_oid == 17 and bytes.take_first(2) != ['\\', 'x'] {
+									PgRows.Node.EscapedBytes(bytes)
+								} else { PgRows.Node.Text(bytes) }
+								$entries = $entries.append((name, node))
+							}
 							Null => { $entries = $entries.append((name, PgRows.Node.SqlNull)) }
 						}
 					}
@@ -85,7 +95,7 @@ PgRows := [Default].{
 	parse_str = |_, state| {
 		(next, rest) = take_value(state)?
 		match next.node {
-			Text(bytes) =>
+			Text(bytes) | EscapedBytes(bytes) =>
 				match Str.from_utf8(bytes) {
 					Ok(value) => Ok({ value, rest })
 					Err(_) => Err(failure(next.path, "not UTF-8"))
@@ -171,13 +181,14 @@ PgRows := [Default].{
 		Ok({ value, rest })
 	}
 
-	## The rows, or the bytes of a `bytea` column (`\x` and hex digits) as
+	## The rows, or the bytes of a `bytea` column in hex or escape format as
 	## a `List(U8)`.
 	parse_list_start : PgRows, PgRows.State -> Try([Counted({ len : U64, rest : PgRows.State }), Uncounted(PgRows.State)], [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
 	parse_list_start = |_, state| {
 		(next, rest) = take_value(state)?
 		items = match next.node {
 			Array(nodes) => nodes
+			EscapedBytes(bytes) => escape_bytes(bytes).map_err(|_| failure(next.path, "expected bytea"))?.map(|byte| PgRows.Node.Byte(byte))
 			Text(bytes) =>
 				match hex_bytes(bytes) {
 					Ok(decoded) => decoded.map(|byte| PgRows.Node.Byte(byte))
@@ -349,6 +360,33 @@ float_from_str = |text|
 		"NaN" => Ok(F64.nan)
 		_ => F64.from_str(text)
 	}
+
+escape_bytes : List(U8) -> Try(List(U8), [InvalidBytea])
+escape_bytes = |bytes| {
+	var $rest = bytes
+	var $out = []
+	while !$rest.is_empty() {
+		match $rest {
+			['\\', '\\', .. as tail] => {
+				$out = $out.append('\\')
+				$rest = tail
+			}
+			['\\', a, b, c, .. as tail] if a >= '0' and a <= '3' and b >= '0' and b <= '7' and c >= '0' and c <= '7' => {
+				$out = $out.append((a - '0') * 64 + (b - '0') * 8 + (c - '0'))
+				$rest = tail
+			}
+			[byte, .. as tail] if byte != '\\' => {
+				$out = $out.append(byte)
+				$rest = tail
+			}
+			_ => return Err(InvalidBytea)
+		}
+	}
+	Ok($out)
+}
+
+expect escape_bytes("\\000A\\\\\\377".to_utf8()) == Ok([0, 65, 92, 255])
+expect escape_bytes("\\400".to_utf8()).is_err() and escape_bytes("\\37".to_utf8()).is_err()
 
 ## `\x` followed by pairs of hex digits.
 hex_bytes : List(U8) -> Try(List(U8), [NotHex])

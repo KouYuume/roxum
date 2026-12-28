@@ -383,7 +383,24 @@ param = |context, name|
 transaction_options! : Model, RouteContext({}) => Try(Reply, Reply)
 transaction_options! = |model, _context| {
 	options = Postgres.TxOptions.{ isolation: Postgres.Isolation.Serializable }
+	changed = Postgres.transaction_with!(model.db, options, |tx| {
+		_ = Postgres.execute!(tx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED", [])?
+		Postgres.transaction_with!(tx, options, |_inner| crash "unexpected callback after SET TRANSACTION")
+	})
+	match changed {
+		Err(PostgresIsolationMismatch) => {}
+		_ => return Err(Reply.status(500))
+	}
 	result = Postgres.transaction_with!(model.db, options, |tx| {
+		# Rejected control statements must leave the original transaction active.
+		match Postgres.execute!(tx, "/* manual */ ROLLBACK", []) {
+			Err(PostgresTransactionControl) => {}
+			_ => return Err(UnexpectedResult)
+		}
+		_ = Postgres.execute!(tx, "SET LOCAL bytea_output = escape", [])?
+		binary : List({ data : List(U8) })
+		binary = Postgres.query!(tx, "SELECT $1::bytea AS data", [Postgres.Param.Bytes([0, 65, 92, 255])])?
+		if binary != [{ data: [0, 65, 92, 255] }] { return Err(UnexpectedResult) }
 		level! = |inner| {
 			rows : List({ level : Str })
 			rows = Postgres.query!(inner, "SELECT current_setting('transaction_isolation') AS level", [])?

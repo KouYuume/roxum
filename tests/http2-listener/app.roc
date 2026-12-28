@@ -571,7 +571,7 @@ answer = |number, context| {
 	} else if request.path == "/invalid-response" {
 		Ok(Reply.full(Response.{ status: 204, headers: [], body: ResponseBody.Bytes("invalid".to_utf8()) }))
 	} else if request.path == "/reject" {
-		Err(Reply.text("rejected by Roc").with_status(422))
+		Err(Reply.text("rejected by Roc").with_status(422).with_headers([ResponseHeader.{ name: HeaderName.("Date"), value: "Sun, 06 Nov 1994 08:49:37 GMT" }]))
 	} else {
 		version = match request.version {
 			Version.Http20 => "h2"

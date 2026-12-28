@@ -142,9 +142,9 @@ Tcp := [].{
 
 	## The process-wide limits of the origin pools `with_origin!` uses:
 	## connections in use at once per origin (`Auto`: 64 for each thread;
-	## `Fixed` takes 1 to 1024 for each thread), idle connections kept across
-	## all origins (`Auto`: 100 for each thread; `Fixed` takes 0 to 65536 for
-	## each thread), and how long one may stay idle (1 ms to one hour).
+	## `Fixed` sets a process total from 1 to 1024 × thread count), idle
+	## connections across origins (`Auto`: 100 per thread, `Fixed` sets a
+	## process total from 0 to 65536 × thread count), and how long one may stay idle (1 ms to one hour).
 	## `Auto` counts one thread during `init!`. Startup applies the final
 	## thread count to all pools, including those opened in `init!`.
 	OriginLimits := {

@@ -442,9 +442,24 @@ pub const Engine = struct {
         const slot = try self.validateResponseHead(id, status, headers, body, trailers, streamed_length);
         var status_buffer: [3]u8 = undefined;
         const status_text = std.fmt.bufPrint(&status_buffer, "{d}", .{status}) catch unreachable;
-        var fields: [65]c.nghttp2_nv = undefined;
+        // Reserve fixed protocol storage for :status and an automatic Date
+        // independently of the 64 caller fields. nghttp2 copies both values.
+        var fields: [66]c.nghttp2_nv = undefined;
         fields[0] = field(":status", status_text);
         for (headers, 0..) |header, i| fields[i + 1] = field(header.name, header.value);
+        var count = headers.len + 1;
+        const date = @import("../http1/date.zig");
+        var date_buffer: date.Buffer = undefined;
+        for (headers) |header| {
+            if (std.mem.eql(u8, header.name, "date")) break;
+        } else {
+            if (@import("../effect/time.zig").nowUnixMilliseconds()) |ms| {
+                if (date.format(@divFloor(ms, 1000), &date_buffer)) |value| {
+                    fields[count] = field("date", value);
+                    count += 1;
+                }
+            }
+        }
         const response_body = if (slot.head_request) body[0..0] else body;
         if (response_body.len > 0) {
             const allocation = self.memory.allocate(response_body.len) orelse return error.OutOfMemory;
@@ -457,10 +472,10 @@ pub const Engine = struct {
         };
         const provider = c.nghttp2_data_provider2{ .source = .{ .ptr = slot }, .read_callback = readResponse };
         if (trailers and response_body.len == 0) {
-            try check(c.nghttp2_submit_headers(self.session, c.NGHTTP2_FLAG_NONE, slot.id, null, &fields, headers.len + 1, null));
+            try check(c.nghttp2_submit_headers(self.session, c.NGHTTP2_FLAG_NONE, slot.id, null, &fields, count, null));
             slot.body_done = true;
         } else {
-            try check(c.nghttp2_submit_response2(self.session, slot.id, &fields, headers.len + 1, if (response_body.len == 0) null else &provider));
+            try check(c.nghttp2_submit_response2(self.session, slot.id, &fields, count, if (response_body.len == 0) null else &provider));
         }
         slot.responded = true;
         slot.awaiting_trailers = trailers;
