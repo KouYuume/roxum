@@ -135,10 +135,13 @@ update! : Model, { form : Extract.Multipart({ name : Str, icon : Extract.Upload 
 update! = |model, { form: Extract.Multipart.(form) }| save!(model, form.name, form.icon.bytes)
 ```
 
-Both buffered and streaming multipart readers match the Content-Type field name regardless of ASCII case.
-It answers `415` without a `multipart/form-data` Content-Type and boundary (`Extract.require_multipart({})` does so
-during `BeforeBody`), `400` for a malformed body, `413` past the whole-body limit or 128 fields, and `422` for a body
-that does not fit the record.
+Both buffered and streaming multipart readers require exactly one `Content-Type` field with
+`multipart/form-data` and a boundary. Field names match regardless of ASCII case. Missing, invalid or
+repeated fields return `415` even if the repeated values are identical. Streaming uploads reject these
+requests before `begin!`. For buffered uploads, `Extract.require_multipart({})` checks during `BeforeBody`.
+
+`Extract.Multipart` returns `400` for a malformed body, `413` past the whole-body limit or 128 fields,
+and `422` for a body that does not fit the record.
 
 An upload too large to hold goes field by field with `Multipart.streaming`:
 
