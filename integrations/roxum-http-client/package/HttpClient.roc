@@ -85,9 +85,9 @@ HttpClient := [].{
 
 	## The process's connection limits, shared by all its clients: requests
 	## in flight at once per origin (`Auto`: 64 for each thread; `Fixed`
-	## takes 1 to 1024 for each thread), idle connections kept across all
-	## origins (`Auto`: 100 for each thread; `Fixed` takes 0 to 65536 for
-	## each thread), and how long one may stay idle. Host names that differ
+	## sets a process total from 1 to 1024 × thread count), idle connections
+	## across origins (`Auto`: 100 per thread, `Fixed` sets a process total
+	## from 0 to 65536 × thread count), and how long one may stay idle. Host names that differ
 	## only in ASCII case share the same pool for the same port and TLS settings.
 	Limits := {
 		maximum_requests_per_host : Server.Count ?? Server.Count.Auto,

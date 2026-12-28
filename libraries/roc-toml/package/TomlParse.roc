@@ -508,8 +508,8 @@ parse_multiline_basic = |bytes, start| {
 			Ok(value) => value
 			Err(_) => return Err(syntax(bytes, start, "unterminated multi-line string"))
 		}
-		if byte == '"' and closing_quotes(bytes, $pos, '"') >= 3 {
-			quotes = closing_quotes(bytes, $pos, '"')
+		quotes = if byte == '"' { closing_quotes(bytes, $pos, '"') } else { 0 }
+		if quotes >= 3 {
 			if quotes > 5 {
 				return Err(syntax(bytes, $pos, "too many quotes at the end of a multi-line string"))
 			}
@@ -562,8 +562,8 @@ parse_multiline_literal = |bytes, start| {
 			Ok(value) => value
 			Err(_) => return Err(syntax(bytes, start, "unterminated multi-line string"))
 		}
-		if byte == '\'' and closing_quotes(bytes, $pos, '\'') >= 3 {
-			quotes = closing_quotes(bytes, $pos, '\'')
+		quotes = if byte == '\'' { closing_quotes(bytes, $pos, '\'') } else { 0 }
+		if quotes >= 3 {
 			if quotes > 5 {
 				return Err(syntax(bytes, $pos, "too many quotes at the end of a multi-line string"))
 			}
@@ -663,10 +663,8 @@ parse_inline_table = |bytes, start| {
 	Ok({ node: TomlParse.Node.Branch({ entries, kind: Inline }), pos: $pos + 1 })
 }
 
-## A number or a date-time: the run of bytes up to a delimiter, plus the time
-## part when a date is followed by a space and a time.
-parse_scalar : List(U8), U64 -> Try({ node : TomlParse.Node, pos : U64 }, [TomlSyntax(Str)])
-parse_scalar = |bytes, start| {
+scalar_end : List(U8), U64 -> U64
+scalar_end = |bytes, start| {
 	var $end = start
 	while Bool.True {
 		byte = bytes.get($end) ?? 0
@@ -676,17 +674,17 @@ parse_scalar = |bytes, start| {
 			break
 		}
 	}
+	$end
+}
+
+## A number or a date-time: the run of bytes up to a delimiter, plus the time
+## part when a date is followed by a space and a time.
+parse_scalar : List(U8), U64 -> Try({ node : TomlParse.Node, pos : U64 }, [TomlSyntax(Str)])
+parse_scalar = |bytes, start| {
+	var $end = scalar_end(bytes, start)
 	# `1979-05-27 07:32:00`: a space between the date and the time.
 	if $end - start == 10 and bytes.get(start + 4) == Ok('-') and bytes.get($end) == Ok(' ') and is_digit(bytes.get($end + 1) ?? 0) and is_digit(bytes.get($end + 2) ?? 0) and bytes.get($end + 3) == Ok(':') {
-		$end = $end + 1
-		while Bool.True {
-			byte = bytes.get($end) ?? 0
-			if is_bare_key_byte(byte) or byte == '+' or byte == '.' or byte == ':' {
-				$end = $end + 1
-			} else {
-				break
-			}
-		}
+		$end = scalar_end(bytes, $end + 1)
 	}
 	token = bytes.sublist({ start, len: $end - start })
 	if token.is_empty() {
