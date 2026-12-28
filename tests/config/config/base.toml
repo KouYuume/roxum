@@ -1,5 +1,6 @@
 # The base settings, compiled into the program.
 name = "config-test"
+ratio = 1.2e-3
 
 [listen]
 port = 0

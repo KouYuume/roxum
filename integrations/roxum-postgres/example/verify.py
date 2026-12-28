@@ -128,7 +128,9 @@ def main(executable, server_port, certificates, contract_alloc):
                 check("types", get("/types"), (200, "types ok"))
                 decode = get("/decode-error")
                 check("decode", decode, (200, "PostgresDecodeFailed row 1, column age: expected a number that fits the type"))
-                requests += 3
+                check("unknown NULL column", get("/unknown-null-column"),
+                      (200, "PostgresDecodeFailed row 1, column emali: the type has no field for this column"))
+                requests += 4
 
                 check("tls", get("/pool/secure"), (200, "tls"))
                 check("untrusted", get("/pool/untrusted"), (200, "PostgresTlsFailed"))

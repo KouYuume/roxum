@@ -96,6 +96,7 @@ routes =
 		.route("/statement-timeout", MethodRouter.get(Handler.effectful(statement_timeout!)))
 		.route("/types", MethodRouter.get(Handler.effectful(types!)))
 		.route("/decode-error", MethodRouter.get(Handler.effectful(decode_error!)))
+		.route("/unknown-null-column", MethodRouter.get(Handler.effectful(unknown_null_column!)))
 		.route("/pool/{name}", MethodRouter.get(Handler.effectful(pool_check!)))
 		.route("/left-in-transaction", MethodRouter.get(Handler.effectful(left_in_transaction!)))
 		.route("/open-transactions", MethodRouter.get(Handler.effectful(open_transactions!)))
@@ -288,6 +289,14 @@ decode_error! : Model, RouteContext({}) => Try(Reply, Reply)
 decode_error! = |model, _context| {
 	rows : Try(List({ age : I32 }), _)
 	rows = Postgres.query!(model.db, "SELECT 'secret-value' AS age", [])
+	Ok(Reply.text("${describe(rows)}\n"))
+}
+
+## A misspelled alias must fail even when the expected field is optional.
+unknown_null_column! : Model, RouteContext({}) => Try(Reply, Reply)
+unknown_null_column! = |model, _context| {
+	rows : Try(List({ email : Try(Str, [Missing]) }), _)
+	rows = Postgres.query!(model.db, "SELECT NULL::text AS emali", [])
 	Ok(Reply.text("${describe(rows)}\n"))
 }
 

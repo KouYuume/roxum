@@ -20,6 +20,7 @@ from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
 SENSITIVE = "value-9d2e4b"
 
 BASE = """name=config-test
+ratio=0.0012
 database=localhost:5432
 replicas=replica-a,replica-b
 log=Info json=false
@@ -103,9 +104,12 @@ def main(executable, aligned_model):
             if "InvalidUnixPath" not in rejected.stderr:
                 raise RuntimeError(f"unexpected post-transfer rejection: {rejected.stderr!r}")
 
+        # The exponent sign occupies the same position as the first date separator
+        # in both the fractional base value and the integer mantissa override.
         # Tables merge key by key; an array replaces the base array.
         local.write_text(
             '# production\n'
+            'ratio = 123e-3\n'
             'timeout_seconds = 30\n'
             '[database]\n'
             'host = "db.internal"\n'
@@ -115,6 +119,7 @@ def main(executable, aligned_model):
             'json = true\n')
         serve(executable, directory, "\n".join([
             "name=config-test",
+            "ratio=0.123",
             "database=db.internal:5432",
             "replicas=replica-c",
             "log=Debug json=true",
@@ -130,6 +135,9 @@ def main(executable, aligned_model):
             ("syntax", f'[database]\nhost = "{SENSITIVE}\n', "config/local.toml: line 2: control character or newline in a string"),
             ("duplicate key", "[log]\njson = true\njson = false\n", "config/local.toml: line 3: key json is defined twice"),
         ]
+        for literal in ("+0x50", "-0o10", "+0b1"):
+            failures.append((f"signed non-decimal {literal}", f"timeout_seconds = {literal}\n",
+                             "config/local.toml: line 1: a sign is not allowed in a non-decimal integer"))
         for label, text, message in failures:
             local.write_text(text)
             refuse(executable, directory, label, message)
