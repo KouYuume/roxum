@@ -198,6 +198,19 @@ CASES = [
     ("POST", "/profile", MULTIPART, split_header(8193, 1), 413, None),
     # Within a route's larger whole-body limit; past the default one is below.
     ("POST", "/profile-large", MULTIPART, big_form(3 * 1024 * 1024), 200, b"t|-|-|3145728|-"),
+    # Only HTTP whitespace is removed from the uploaded media type.
+    ("POST", "/profile", MULTIPART, FORM_BODY.replace(b"image/png", b"image/png\xc2\xa0 \t"),
+     200, b"t|a.png|image/png\xc2\xa0|3|x,y"),
+    *[
+        ("POST", path, {"content-type": value}, FORM_BODY, status, None)
+        for path in ("/profile", "/profile-early", "/upload")
+        for value, status in (
+            (b"multipart/form-data \t; boundary=B", 200),
+            (b"multipart/form-data\xc2\xa0; boundary=B", 415),
+            (b"multipart/form-data; boundary =B", 415),
+            (b"multipart/form-data; boundary= B", 415),
+        )
+    ],
     # Multipart field by field.
     ("POST", "/upload", MULTIPART, FORM_BODY, 200, b"title=1;icon=3;tags=1;tags=1;"),
     ("POST", "/upload", OPEN_BOUNDARY_QUOTE, FORM_BODY, 415, None),
@@ -220,6 +233,8 @@ CASES = [
         for path in ("/profile", "/upload")
         for headers, body, status in (
             ({"content-type": 'multipart/form-data; boundary="B"x'}, FORM_BODY, 415),
+            (MULTIPART, FORM_BODY.replace(b'name="title"', b'name = "title"'), 400),
+            (MULTIPART, FORM_BODY.replace(b'image/png', b'image/png; foo = B'), 400),
             (MULTIPART, FORM_BODY.replace(b'name="title"', b'name="title"x'), 400),
             (MULTIPART, FORM_BODY.replace(b'image/png', b'image/png; foo="bar'), 400),
             (MULTIPART, FORM_BODY.replace(b"a.png", b"a\rb"), 400),

@@ -12,7 +12,8 @@ import TomlDecode
 ## settings = Toml.decode_str("name = \"api\"\n[listen]\nport = 8080")
 ## ```
 ##
-## Decoding rejects keys the type does not have, and errors name the key path,
+## Missing required fields report only their name. Unknown keys and type
+## errors include the key path,
 ## such as `listen.port: expected an integer, found a string`. A key may be
 ## left out when its field is `Try(T, [Missing])`.
 ##

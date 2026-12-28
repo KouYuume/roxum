@@ -1,7 +1,8 @@
 import TomlValue
 
 ## The format that decodes a `TomlValue` tree into a Roc type through
-## `parser_for`. Unknown keys are errors, and every error names the key path.
+## `parser_for`. Unknown keys and type errors include the key path.
+## Missing required fields report only their name.
 TomlDecode := [Default].{
 	## What is left to decode, innermost last.
 	##

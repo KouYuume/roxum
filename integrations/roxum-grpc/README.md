@@ -39,8 +39,9 @@ Codec-only generation retains its platform-free package and ignores services.
 and metadata limits. Generated codec callbacks also enforce `ProtobufWire.Limits`.
 Malformed input is INVALID_ARGUMENT; oversized envelopes are RESOURCE_EXHAUSTED.
 Response encoding errors, invalid application status or output metadata become
-INTERNAL without exposing codec diagnostics. Application failures return `Err`
-to preserve the platform middleware rejection path.
+INTERNAL without exposing codec diagnostics. Application failures return `Err` with a gRPC reply.
+The platform unwraps both `Ok` and `Err` before `AfterHandler`. Middleware sees the reply
+and cannot infer the original tag from the HTTP status.
 
 These handlers run after finite body assembly. Generated registration installs
 `GrpcTimeout.layer` before body reception. Manual `GrpcUnary.handler` users must

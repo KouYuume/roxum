@@ -46,11 +46,11 @@ class RecoveryTests(unittest.TestCase):
     def test_watch_expiry_requires_the_effective_deadline(self):
         for seconds in (1, 2):
             for elapsed in (seconds - .001, seconds, seconds + .001, seconds + .999):
-                verify.check_watch_expiry(elapsed, seconds)
+                input_lifecycle.check_expiry(elapsed, seconds)
             # Reject early expiry, late delivery and grpcio's own five-second timeout.
             for elapsed in (seconds - .002, seconds + 1, seconds + 1.001, 5):
                 with self.subTest(seconds=seconds, elapsed=elapsed), self.assertRaises(AssertionError):
-                    verify.check_watch_expiry(elapsed, seconds)
+                    input_lifecycle.check_expiry(elapsed, seconds)
 
     def test_watch_requires_one_reply_and_one_deadline_diagnostic(self):
         first = input_lifecycle.envelope(verify.messages.Update(sequence=0, text='item'))
@@ -212,6 +212,19 @@ class RecoveryTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         input_lifecycle.response(Mock(), client, '0')
+
+    def test_stream_deadline_diagnostic(self):
+        for values in ([], ['other'], ['deadline%20exceeded'], ['deadline%20exceeded'] * 2):
+            with self.subTest(values=values):
+                client = Mock()
+                trailers = [('grpc-status', '4')] + [('grpc-message', v) for v in values]
+                client.receive_data.return_value = [
+                    TrailersReceived(stream_id=1, headers=trailers), StreamEnded(stream_id=1)]
+                if values == ['deadline%20exceeded']:
+                    self.assertEqual(input_lifecycle.response(Mock(), client, '4', initial_received=True), b'')
+                else:
+                    with self.assertRaises(AssertionError):
+                        input_lifecycle.response(Mock(), client, '4', initial_received=True)
 
     def test_echo_deadline(self):
         for elapsed in (4.999, 5, 5.001):

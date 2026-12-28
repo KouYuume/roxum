@@ -87,6 +87,7 @@ routes =
 		.route("/users/{name}", MethodRouter.post(Handler.effectful(create_user!)))
 		.route("/users/{name}/email/{email}", MethodRouter.post(Handler.effectful(set_email!)))
 		.route("/transfer/{from}/{to}/{amount}", MethodRouter.post(Handler.effectful(transfer!)))
+		.route("/transaction-options", MethodRouter.get(Handler.effectful(transaction_options!)))
 		.route("/savepoint/{outer}/{inner}", MethodRouter.post(Handler.effectful(savepoint!)))
 		.route("/escaped-transaction", MethodRouter.get(Handler.effectful(escaped_transaction!)))
 		.route("/nested-scopes", MethodRouter.get(Handler.effectful(nested_scopes!)))
@@ -95,6 +96,7 @@ routes =
 		.route("/statement-timeout", MethodRouter.get(Handler.effectful(statement_timeout!)))
 		.route("/types", MethodRouter.get(Handler.effectful(types!)))
 		.route("/decode-error", MethodRouter.get(Handler.effectful(decode_error!)))
+		.route("/unknown-null-column", MethodRouter.get(Handler.effectful(unknown_null_column!)))
 		.route("/pool/{name}", MethodRouter.get(Handler.effectful(pool_check!)))
 		.route("/left-in-transaction", MethodRouter.get(Handler.effectful(left_in_transaction!)))
 		.route("/open-transactions", MethodRouter.get(Handler.effectful(open_transactions!)))
@@ -290,6 +292,14 @@ decode_error! = |model, _context| {
 	Ok(Reply.text("${describe(rows)}\n"))
 }
 
+## A misspelled alias must fail even when the expected field is optional.
+unknown_null_column! : Model, RouteContext({}) => Try(Reply, Reply)
+unknown_null_column! = |model, _context| {
+	rows : Try(List({ email : Try(Str, [Missing]) }), _)
+	rows = Postgres.query!(model.db, "SELECT NULL::text AS emali", [])
+	Ok(Reply.text("${describe(rows)}\n"))
+}
+
 pool_check! : Model, RouteContext({}) => Try(Reply, Reply)
 pool_check! = |model, context| {
 	pool = match param(context, "name") {
@@ -359,3 +369,43 @@ param = |context, name|
 		Ok(found) => found.value
 		Err(_) => ""
 	}
+
+## The outer transaction owns the isolation level. A failed savepoint
+## must disappear before the next statement on the same connection.
+transaction_options! : Model, RouteContext({}) => Try(Reply, Reply)
+transaction_options! = |model, _context| {
+	options = Postgres.TxOptions.{ isolation: Postgres.Isolation.Serializable }
+	result = Postgres.transaction_with!(model.db, options, |tx| {
+		level! = |inner| {
+			rows : List({ level : Str })
+			rows = Postgres.query!(inner, "SELECT current_setting('transaction_isolation') AS level", [])?
+			Ok((rows.first() ?? { level: "" }).level)
+		}
+		implicit = Postgres.transaction!(tx, level!)?
+		explicit = Postgres.transaction_with!(tx, options, level!)?
+		match Postgres.transaction_with!(tx, Postgres.TxOptions.{}, |_inner| crash "unexpected callback on isolation mismatch") {
+			Err(PostgresIsolationMismatch) => {}
+			_ => return Err(UnexpectedIsolation)
+		}
+		for _ in [1, 2] {
+			match Postgres.transaction!(tx, |_inner| Err(InnerRefused)) {
+				Err(InnerRefused) => {}
+				_ => return Err(UnexpectedResult)
+			}
+		}
+		# Remove the current savepoint before returning Err. ROLLBACK TO must
+		# fail unless a previous callback leaked a savepoint with the same name.
+		cleanup = Postgres.transaction!(tx, |inner| {
+			_ = Postgres.execute!(inner, "RELEASE SAVEPOINT roxum_savepoint_1", []).map_err(|_| UnexpectedReleaseFailure)?
+			Err(InnerRefused)
+		})
+		match cleanup {
+			Err(PostgresQueryFailed({ code: "3B001", .. })) => Err(Checked(implicit, explicit))
+			_ => Err(UnexpectedResult)
+		}
+	})
+	match result {
+		Err(Checked(a, b)) => Ok(Reply.text("${a}/${b}"))
+		_ => Err(Reply.status(500))
+	}
+}

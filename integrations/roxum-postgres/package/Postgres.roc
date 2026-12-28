@@ -57,7 +57,7 @@ Postgres := [].{
 	## A value for `$1`, `$2`, ... in the SQL.
 	Param := [Null, Bool(Bool), Int(I64), Float(F64), Text(Str), Bytes(List(U8))]
 
-	Isolation := [ReadCommitted, RepeatableRead, Serializable]
+	Isolation := [ReadCommitted, RepeatableRead, Serializable].{ is_eq : _ }
 
 	TxOptions := {
 		isolation : Postgres.Isolation ?? Postgres.Isolation.ReadCommitted,
@@ -97,19 +97,30 @@ Postgres := [].{
 				},
 			)
 
+		begin_default! = |pool, run!| pool.begin!(Postgres.TxOptions.{}, run!)
+
 		begin! = |pool, options, run!| pool.use!(|session| transact!(session, options, run!))
 	}
 
 	## A transaction in progress, valid only inside its `transaction!`.
-	Tx :: { session : Postgres.Session, scope : Tcp.Scope }.{
-		use! = |Postgres.Tx.({ session, scope }), run!| {
+	Tx :: { session : Postgres.Session, scope : Tcp.Scope, isolation : Postgres.Isolation }.{
+		use! = |Postgres.Tx.({ session, scope, .. }), run!| {
 			if !Tcp.scope_active!(scope) {
 				return Err(PostgresTransactionEnded)
 			}
 			run!(session)
 		}
 
-		begin! = |tx, _options, run!| tx.use!(|session| savepoint!(session, run!))
+		begin_default! = |Postgres.Tx.({ session, scope, isolation }), run!| {
+			if !Tcp.scope_active!(scope) { return Err(PostgresTransactionEnded) }
+			savepoint!(session, isolation, run!)
+		}
+
+		begin! = |Postgres.Tx.({ session, scope, isolation }), Postgres.TxOptions.({ isolation: requested }), run!| {
+			if !Tcp.scope_active!(scope) { return Err(PostgresTransactionEnded) }
+			if requested != isolation { return Err(PostgresIsolationMismatch) }
+			savepoint!(session, isolation, run!)
+		}
 	}
 
 	## Makes a pool for one database. Call it in `init!`; with TLS it fails
@@ -176,10 +187,11 @@ Postgres := [].{
 
 	## Runs `run!` in a transaction: `Ok` commits, `Err` rolls back. Inside
 	## another transaction, it is a savepoint.
-	transaction! = |db, run!| db.begin!(Postgres.TxOptions.{}, run!)
+	transaction! = |db, run!| db.begin_default!(run!)
 
-	## Like `transaction!`, with an isolation level. A Serializable or
-	## RepeatableRead transaction may fail with SQLSTATE `40001`
+	## A savepoint inherits the outer isolation level. A different explicit
+	## level returns `PostgresIsolationMismatch` before the callback runs.
+	## Serializable and RepeatableRead transactions may fail with SQLSTATE `40001`
 	## (serialization failure); the caller decides whether to run it again.
 	transaction_with! = |db, options, run!| db.begin!(options, run!)
 }
@@ -287,7 +299,7 @@ transact! = |session, options, run!| {
 		Serializable => "SERIALIZABLE"
 	}
 	_ = exchange!(session, PgProtocol.simple_query("BEGIN ISOLATION LEVEL ${isolation}"), Bool.False)?
-	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: 1 }, scope })))
+	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: 1 }, scope, isolation: options.isolation })))
 	match result {
 		Ok(value) => {
 			committed = exchange!(session, PgProtocol.simple_query("COMMIT"), Bool.True)?
@@ -311,20 +323,17 @@ transact! = |session, options, run!| {
 	}
 }
 
-savepoint! = |session, run!| {
+savepoint! = |session, isolation, run!| {
 	name = "roxum_savepoint_${session.depth.to_str()}"
 	_ = exchange!(session, PgProtocol.simple_query("SAVEPOINT ${name}"), Bool.False)?
-	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: session.depth + 1 }, scope })))
-	match result {
-		Ok(value) => {
-			_ = exchange!(session, PgProtocol.simple_query("RELEASE SAVEPOINT ${name}"), Bool.False)?
-			Ok(value)
-		}
-		Err(problem) => {
-			_ = exchange!(session, PgProtocol.simple_query("ROLLBACK TO SAVEPOINT ${name}"), Bool.False)
-			Err(problem)
-		}
+	result = Tcp.scoped!(session.connection, |scope| run!(Postgres.Tx.({ session: { ..session, depth: session.depth + 1 }, scope, isolation })))
+	# ROLLBACK TO keeps the named savepoint alive. Release it on both
+	# paths and propagate cleanup failures before returning the callback result.
+	if result.is_err() {
+		_ = exchange!(session, PgProtocol.simple_query("ROLLBACK TO SAVEPOINT ${name}"), Bool.False)?
 	}
+	_ = exchange!(session, PgProtocol.simple_query("RELEASE SAVEPOINT ${name}"), Bool.False)?
+	result
 }
 
 ## ---- reading and writing ------------------------------------------------

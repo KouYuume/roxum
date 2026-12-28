@@ -13,6 +13,7 @@ import pf.Server
 ## the working directory.
 Settings : {
 	name : Str,
+	ratio : F64,
 	listen : { port : U16, path : Try(Str, [Missing]) },
 	database : { host : Str, port : U16, replicas : List(Str) },
 	log : { level : [Info, Debug], json : Bool },
@@ -62,6 +63,7 @@ describe = |settings| {
 	}
 	lines = [
 		"name=${settings.name}",
+		"ratio=${settings.ratio.to_str()}",
 		"database=${settings.database.host}:${settings.database.port.to_str()}",
 		"replicas=${Str.join_with(settings.database.replicas, ",")}",
 		"log=${level} json=${if settings.log.json { "true" } else { "false" }}",

@@ -6,6 +6,10 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `roxum-postgres` returns `PostgresIsolationMismatch` for a nested `transaction_with!` requesting a different isolation level. Use `transaction!` to inherit the outer level.
+- `roxum-postgres` rejects unknown columns even when their value is NULL in a returned row.
+- Multipart readers reject whitespace around parameter equals signs and trim only spaces and horizontal tabs around media types. A trailing non-breaking space on the request media type yields 415.
+
 - `Compression.decompress_requests`, `Compression.layer` and precompressed file selection now ignore only spaces and horizontal tabs around coding names. A non-breaking space next to `gzip` no longer selects gzip. The same whitespace rule applies to media types in `Compression.layer`.
 - `roxum-http-client` preserves trailing non-breaking spaces in redirect queries when following `Location`.
 - `roxum-http-client` preserves non-breaking spaces in response field values, including individual content coding names. Only surrounding spaces and horizontal tabs are removed.
@@ -85,6 +89,10 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
 
 ### Fixed
+
+- `roxum-postgres` releases savepoints after rolling back failed callbacks and propagates cleanup errors.
+- `Config.load!` and `Config.check_base` accept TOML numbers such as `1.2e-3` and report a complete diagnostic for signed non-decimal integers.
+- Release validation counts literal Markdown following a block comment on the same line.
 
 - `Router.dispatch_with_route!` preserves the `Try(Str, [Unrouted])` type of `route`, so callers can use `.is_ok()` and `.is_err()` without adding a type annotation.
 - `roxum-grpc` greeting example accepts names up to the configured request limit without exceeding the response limit when adding the greeting.

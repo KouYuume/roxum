@@ -692,7 +692,7 @@ parse_scalar = |bytes, start| {
 	if token.is_empty() {
 		return Err(syntax(bytes, start, "expected a value"))
 	}
-	value = if token.get(4) == Ok('-') or token.get(2) == Ok(':') {
+	value = if (token.get(4) == Ok('-') and token.take_first(4).all(is_digit)) or token.get(2) == Ok(':') {
 		parse_date_time(token)
 	} else {
 		parse_number(token)
@@ -742,7 +742,7 @@ parse_number = |token| {
 	prefix = unsigned.take_first(2)
 	if prefix == "0x".to_utf8() or prefix == "0o".to_utf8() or prefix == "0b".to_utf8() {
 		if sign == '+' or sign == '-' {
-			return Err("a sign is not allowed in ")
+			return Err("a sign is not allowed in a non-decimal integer")
 		}
 		return parse_radix(unsigned.drop_first(2), prefix)
 	}
@@ -1237,3 +1237,11 @@ expect {
 }
 
 expect is_syntax_error("[fruit]\napple.color = \"red\"\n[fruit.apple]")
+
+# Move the exponent sign across the first date separator position.
+expect TomlParse.parse("ratio = 12e-3") == TomlParse.parse("ratio = 0.012")
+expect TomlParse.parse("ratio = 123e-3") == TomlParse.parse("ratio = 0.123")
+expect TomlParse.parse("ratio = 1234e-3") == TomlParse.parse("ratio = 1.234")
+expect TomlParse.parse("ratio = 1.2e-3") == TomlParse.parse("ratio = 0.0012")
+expect TomlParse.parse("ratio = 1.2E-3") == TomlParse.parse("ratio = 0.0012")
+expect TomlParse.parse("ratio = 1.2e-").is_err()

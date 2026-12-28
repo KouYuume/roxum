@@ -64,7 +64,7 @@ MultipartBody :: [].{
 	boundary = |value| {
 		text = Str.from_utf8_lossy(value)
 		pieces = Str.split_on(text, ";")
-		media = Str.trim(List.first(pieces) ?? "")
+		media = MediaSyntax.trim_ows((List.first(pieces) ?? "").to_utf8())
 		if !media.caseless_ascii_equals("multipart/form-data") {
 			return Err(NotMultipart)
 		}
@@ -436,14 +436,14 @@ parse_head = |bytes| {
 	for line in Str.split_on(Str.from_utf8_lossy(bytes), "\r\n") {
 		match Str.split_first(line, ":") {
 			Ok({ before, after }) => {
-				name = Str.trim(before).with_ascii_lowercased()
+				name = MediaSyntax.trim_ows(before.to_utf8()).with_ascii_lowercased()
 				if name == "content-disposition" {
 					$disposition = Ok((after, parameters(after.to_utf8())?))
 				} else if name == "content-type" {
 					if !MediaSyntax.parameters(skip_to_semicolon(after.to_utf8())) {
 						return Err(Invalid)
 					}
-					$content_type = Ok(Str.trim(after))
+					$content_type = Ok(MediaSyntax.trim_ows(after.to_utf8()))
 				}
 			}
 			Err(NotFound) => return Err(Invalid)
@@ -453,7 +453,7 @@ parse_head = |bytes| {
 		Ok(parsed) => parsed
 		Err(Missing) => return Err(Invalid)
 	}
-	if !Str.trim(List.first(Str.split_on(disposition, ";")) ?? "").caseless_ascii_equals("form-data") {
+	if !MediaSyntax.trim_ows((List.first(Str.split_on(disposition, ";")) ?? "").to_utf8()).caseless_ascii_equals("form-data") {
 		return Err(Invalid)
 	}
 	name = match List.find_first(found, |(key, _)| key == "name") {
@@ -479,8 +479,8 @@ parameters = |header| {
 		if List.is_empty(name.token) {
 			return Err(Invalid)
 		}
-		value = match MediaSyntax.skip_ows(name.rest) {
-			['=', .. as tail] => MediaSyntax.skip_ows(tail)
+		value = match name.rest {
+			['=', .. as tail] => tail
 			_ => return Err(Invalid)
 		}
 		parsed = match value {

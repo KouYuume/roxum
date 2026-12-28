@@ -73,6 +73,9 @@ For changes that are not idempotent, use a migration tool outside the server (ru
 
 ## Queries
 
+Column names are checked for each returned row, including NULL columns.
+An empty result returns an empty list without checking the column names.
+
 `query!` decodes rows into the type you ask for: a list of records whose fields match the columns by name.
 
 ```roc
@@ -99,6 +102,11 @@ changed = Postgres.execute!(model.db, "UPDATE users SET email = $1 WHERE id = $2
 Each `query!` and `execute!` borrows a connection for that one statement and returns it.
 
 ## Transactions
+
+Set the isolation level on the outer transaction. A nested `transaction!` inherits it.
+A nested `transaction_with!` with a different level returns `PostgresIsolationMismatch`
+before running the callback. A failed callback rolls back to the savepoint and releases it.
+If either cleanup statement fails, its error takes precedence over the callback error.
 
 ```roc
 order = Postgres.transaction!(model.db, |tx| {
@@ -142,7 +150,8 @@ A failed statement is `PostgresQueryFailed({ code, message, constraint })`. `cod
 Other errors: `PostgresTimedOut`, `PostgresClosed`, `PostgresFailed` (the connection), `PostgresOverloaded` (the
 process's requests hold more memory than `Server.Limits.request_memory`; answer 503), `PostgresLoginFailed(message)`,
 `PostgresTlsFailed`, `PostgresTlsRefused`, `PostgresDecodeFailed(message)`, `MissingRequiredField(column)` (the row
-type requires a column the result lacks), `PostgresTransactionEnded`, and the `Tcp...` errors of making a connection
+type requires a column the result lacks), `PostgresTransactionEnded`, `PostgresIsolationMismatch`, and the
+`Tcp...` errors of making a connection
 (`TcpConnectFailed`, `TcpBusy` when the pool stayed full or the worker could not register a lease, ...).
 
 On an established TLS connection, a read that reaches EOF without a TLS

@@ -1318,11 +1318,12 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
         # Withhold the last two bytes of the first comment through GOAWAY.
         window = len(expected) + 1
         expected += b":\n\n"
+    drain_ms = 250 if forced else 3000
     with tempfile.TemporaryDirectory(prefix='roxum-h2-finish-drain-', dir='/tmp') as directory:
         path = str(pathlib.Path(directory) / 'http.sock') if unix else ''
         config = pathlib.Path(directory) / 'config'
         config.mkdir()
-        (config / 'local.toml').write_text('path = ' + json.dumps(path) + '\nwrite_milliseconds = 5000\ndrain_milliseconds = ' + ('250' if forced else '3000') + '\n')
+        (config / 'local.toml').write_text('path = ' + json.dumps(path) + '\nwrite_milliseconds = 5000\ndrain_milliseconds = ' + str(drain_ms) + '\n')
         with tempfile.TemporaryFile(mode='w+') as errors:
             process = subprocess.Popen([executable], cwd=directory, stdout=subprocess.PIPE,
                                        stderr=errors, text=True, start_new_session=True)
@@ -1367,6 +1368,7 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
                         assert wire
                         consume(wire)
                     assert body == expected[:window]
+                    started = time.monotonic()
                     os.killpg(process.pid, signal.SIGTERM)
                     while not goaway:
                         wire = sock.recv(65536)
@@ -1385,6 +1387,9 @@ def verify_stream_shutdown(executable, unix, forced, route="/stream-terminal-win
                         if not wire:
                             break
                         consume(wire)
+                    if forced:
+                        elapsed = time.monotonic() - started
+                        assert elapsed >= (drain_ms - 1) / 1000, (elapsed, drain_ms)
                     if forced or disconnect:
                         assert body == expected[:window] and not ended and not trailers
                     else:

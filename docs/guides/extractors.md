@@ -159,7 +159,9 @@ header and data arrived together. The handler returns the rejecting reply withou
 `limits: MultipartBody.Limits.{ max_field_bytes: ... }` bounds the
 fields, a field's headers, and a field's bytes. The body's own limit is `Server.Limits` or `BodyLimit.streamed`.
 
-Both readers require a name and value for each parameter. After a value, only spaces or tabs may precede
+Both readers trim only spaces and horizontal tabs around media types. A non-breaking space
+after `multipart/form-data` changes the name and yields 415. A part's `content_type` retains it.
+Both readers require a name and value for each parameter, with no whitespace around `=`. After a value, only spaces or tabs may precede
 the next semicolon or the end of the header. Quoted values must close, including in a part's `Content-Type`.
 For example, `boundary="B` in the request's `Content-Type` returns 415, and
 `name="title` or `filename="a.png` in a field's `Content-Disposition`
