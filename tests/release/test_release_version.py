@@ -372,6 +372,27 @@ class ReleaseVersion(unittest.TestCase):
         with self.assertRaises(Invalid):
             release_version.release_version(manifest(), invalid)
 
+    def test_raw_text_visibility_across_blank_lines(self):
+        for gap in ("", "\n", "\n\n"):
+            for tag, body in (("pre", "<!-- draft\n" + gap + "  hidden -->"),
+                              ("script", "example()"), ("style", "p { color: red }"),
+                              ("textarea", "&nbsp;")):
+                for content in ("", body):
+                    item = f'- <{tag} title="a>b">\n{gap}  {content}\n  </{tag.upper()}>'
+                    with self.subTest(item=item):
+                        self.assert_entry_visibility(item, False)
+                        self.assert_entry_visibility(item + " Fix", True)
+        self.assert_entry_visibility("- <textarea><b></b></textarea>", True)
+        self.assert_entry_visibility("- <pre><b></b></pre>", False)
+
+    def test_whitespace_before_raw_element_closing_angle(self):
+        for tag, body in (("textarea", " "), ("script", "hidden"), ("style", "hidden")):
+            for gap in ("", " ", "\t"):
+                item = f"- <{tag}>{body}</{tag}{gap}>"
+                with self.subTest(item=item):
+                    self.assert_entry_visibility(item, False)
+                    self.assert_entry_visibility(item + " Fix", True)
+
     def test_items_without_visible_change_text(self):
         for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",
                      "- [](/guide)\n   ===", "- > [](/guide)\n  > ===",
