@@ -833,6 +833,23 @@ fn RequestFiber(comptime Environment: type) type {
             }
         }
 
+        const RunningWriter = struct {
+            protocol: *@import("http2/connection.zig").Connection,
+            ticket: @import("http2/requests.zig").Ticket,
+            id: @import("http2/engine.zig").StreamId,
+        };
+
+        // The caller holds the connection lock until the writer is no longer used.
+        fn runningWriterLocked(self: *Self, item: *event_loop.Connection) ?RunningWriter {
+            if (item.generation != self.dispatch.generation) return null;
+            const protocol = item.http2 orelse return null;
+            const ticket = self.dispatch.http2.?;
+            protocol.expire(net.monotonicNanoseconds() catch return null);
+            if (protocol.failed or protocol.closed) return null;
+            const id = protocol.streams.leases.runningStream(ticket) orelse return null;
+            return .{ .protocol = protocol, .ticket = ticket, .id = id };
+        }
+
         fn startHttp2Stream(ptr: *anyopaque, response: *const bridge.HttpResponse, keep_alive: u64, keep_alive_bytes: []const u8, ends_on_drain: bool, content_length: ?u64, gzip_body: bool) bool {
             const self: *Self = @ptrCast(@alignCast(ptr));
             self.http2_stream_attempted = true;
@@ -841,12 +858,10 @@ fn RequestFiber(comptime Environment: type) type {
             const item = &self.shared.handoff.connections[self.dispatch.slot];
             item.lock.lock();
             defer item.lock.unlock();
-            if (item.generation != self.dispatch.generation) return false;
-            const protocol = item.http2 orelse return false;
-            const ticket = self.dispatch.http2.?;
-            protocol.expire(net.monotonicNanoseconds() catch return false);
-            if (protocol.failed or protocol.closed) return false;
-            const id = protocol.streams.leases.runningStream(ticket) orelse return false;
+            const writer = self.runningWriterLocked(item) orelse return false;
+            const protocol = writer.protocol;
+            const ticket = writer.ticket;
+            const id = writer.id;
             // Charge only transmitted fields. Sized writers supply their real length below.
             var head = response.*;
             head.body = std.mem.zeroes(bridge.HttpResponseBody);
@@ -952,12 +967,10 @@ fn RequestFiber(comptime Environment: type) type {
                     const item = &self.shared.handoff.connections[self.dispatch.slot];
                     item.lock.lock();
                     defer item.lock.unlock();
-                    if (item.generation != self.dispatch.generation) return false;
-                    const protocol = item.http2 orelse return false;
-                    const ticket = self.dispatch.http2.?;
-                    protocol.expire(net.monotonicNanoseconds() catch return false);
-                    if (protocol.failed or protocol.closed) return false;
-                    const id = protocol.streams.leases.runningStream(ticket) orelse return false;
+                    const writer = self.runningWriterLocked(item) orelse return false;
+                    const protocol = writer.protocol;
+                    const ticket = writer.ticket;
+                    const id = writer.id;
                     const count = @min(bytes.len - offset, protocol.owner.engine.limits.stream_chunk_bytes);
                     if (!(protocol.owner.engine.writeStreamingResponse(id, bytes[offset..][0..count]) catch return false)) break :blk false;
                     offset += count;
