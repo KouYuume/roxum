@@ -35,7 +35,7 @@ RELEASED = """# Changelog
 
 class Sections(unittest.TestCase):
     def test_top_level_html_cannot_start_a_release(self):
-        for wrapper in ("div", "p"):
+        for wrapper in ("div", "p", "section", "details", "table"):
             text = RELEASED.replace("## 0.2.0", f"<{wrapper}>\n## 0.2.0\n</{wrapper}>")
             with self.subTest(wrapper=wrapper), self.assertRaises(Invalid):
                 release_version.release_version(manifest(), text)

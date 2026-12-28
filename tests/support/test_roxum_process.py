@@ -26,6 +26,16 @@ class CompletionTests(unittest.TestCase):
                 raise ValueError("bad response")
         self.assertEqual(stop.call_count, 5)
 
+    @patch("roxum_process.stop", side_effect=RuntimeError("timeout"))
+    def test_shutdown_timeout_preserves_response_failure(self, stop):
+        with self.assertRaisesRegex(ValueError, "bad response") as failure:
+            with expect_clean_shutdown(None):
+                raise ValueError("bad response")
+        self.assertIs(failure.exception.__cause__, stop.side_effect)
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            with expect_clean_shutdown(None):
+                pass
+
     def test_connection_identity_and_close(self):
         original = object()
         for sock, close in ((original, False), (None, True), (object(), False), (original, True)):

@@ -468,10 +468,26 @@ expect {
 
 expect TomlDecode.decode(TomlValue.Table([("mode", String("read_write"))])) == Ok({ mode: ReadWrite })
 
+# Both sampled magnitudes just below overflow round to the same F32.
 expect {
-	List.all([(3.4028234e38.F64, Bool.True), (3.4028235e38.F64, Bool.True), (3.4028236e38.F64, Bool.False), (-3.4028236e38.F64, Bool.False), (F64.infinity, Bool.True)], |(input, fits)| {
+	largest = F32.from_bits(0x7f7fffff)
+	List.all([
+		(3.4028234e38.F64, largest),
+		(3.4028235e38.F64, largest),
+		(-3.4028235e38.F64, -largest),
+		(F64.infinity, F32.infinity),
+		(-F64.infinity, -F32.infinity),
+	], |(input, expected)| {
 		result : Try({ n : F32 }, _)
 		result = TomlDecode.decode(TomlValue.Table([("n", Float(input))]))
-		if fits { result.is_ok() } else { result == Err(TomlDecode("n: number outside F32 range")) }
+		result == Ok({ n: expected })
+	})
+}
+
+expect {
+	List.all([3.4028236e38.F64, -3.4028236e38.F64], |input| {
+		result : Try({ n : F32 }, _)
+		result = TomlDecode.decode(TomlValue.Table([("n", Float(input))]))
+		result == Err(TomlDecode("n: number outside F32 range"))
 	})
 }

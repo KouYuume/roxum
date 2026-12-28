@@ -174,8 +174,13 @@ def expect_clean_shutdown(server):
     """Always stop the server. Report a bad exit only after successful checks."""
     try:
         yield
-    finally:
-        status = stop(server)
+    except BaseException as failure:
+        try:
+            stop(server)
+        except Exception as cleanup:
+            raise failure from cleanup
+        raise
+    status = stop(server)
     if status != 0:
         raise RuntimeError(f"server shutdown returned {status}")
 

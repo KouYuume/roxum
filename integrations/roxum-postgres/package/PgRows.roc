@@ -473,10 +473,26 @@ expect {
 	})
 }
 
+# Both sampled magnitudes just below overflow round to the same F32.
 expect {
-	List.all([("3.4028234e38", Bool.True), ("3.4028235e38", Bool.True), ("3.4028236e38", Bool.False), ("-3.4028236e38", Bool.False), ("Infinity", Bool.True)], |(input, fits)| {
+	largest = F32.from_bits(0x7f7fffff)
+	List.all([
+		("3.4028234e38", largest),
+		("3.4028235e38", largest),
+		("-3.4028235e38", -largest),
+		("Infinity", F32.infinity),
+		("-Infinity", -F32.infinity),
+	], |(input, expected)| {
 		result : Try(List({ n : F32 }), _)
 		result = PgRows.decode(PgRows.rows(["n"], [[text(input)]]))
-		if fits { result.is_ok() } else { result == Err(PostgresDecodeFailed("row 1, column n: number outside F32 range")) }
+		result == Ok([{ n: expected }])
+	})
+}
+
+expect {
+	List.all(["3.4028236e38", "-3.4028236e38"], |input| {
+		result : Try(List({ n : F32 }), _)
+		result = PgRows.decode(PgRows.rows(["n"], [[text(input)]]))
+		result == Err(PostgresDecodeFailed("row 1, column n: number outside F32 range"))
 	})
 }

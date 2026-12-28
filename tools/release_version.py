@@ -38,11 +38,14 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
 # HTML blocks that interrupt paragraphs and multi-line reference titles.
 # https://spec.commonmark.org/0.31.2/#html-blocks
-HTML_BLOCK = re.compile(
-    r"^ {0,3}<(?:[!?]|/?(?:address|article|aside|base(?:font)?|blockquote|body|caption|center|col(?:group)?|"
+BLOCK_TAG = (
+    r"/?(?:address|article|aside|base(?:font)?|blockquote|body|caption|center|col(?:group)?|"
     r"dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame(?:set)?|h[1-6]|head(?:er)?|"
     r"hr|html|iframe|legend|li|link|main|menu(?:item)?|nav|noframes|ol|optgroup|option|p|param|search|section|"
-    r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)|(?:pre|script|style|textarea)(?: |>|$))",
+    r"summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |/?>|$)"
+)
+HTML_BLOCK = re.compile(
+    rf"^ {{0,3}}<(?:[!?]|{BLOCK_TAG}|(?:pre|script|style|textarea)(?: |>|$))",
     re.IGNORECASE,
 )
 QUOTE = re.compile(r"^ {0,3}> ?")
@@ -77,7 +80,7 @@ BLANK_CODE = rf"(?P<ticks>`+)(?!`){BLANK_CHAR}+(?P=ticks)(?!`)"
 INVISIBLE = rf"(?:{EMPTY_TAG}|{BLANK_CODE}|{BLANK_CHAR}|\\\n|<!--(?:(?!-->).)*-->)"
 EMPHASIS = re.compile(r"\*+|_+")
 # These block wrappers end at a blank line. Markdown inside is literal text.
-HTML_WRAPPER = re.compile(r"^ {0,3}</?(?:div|p|blockquote)(?: |/?>|$)", re.IGNORECASE)
+HTML_WRAPPER = re.compile(rf"^ {{0,3}}<{BLOCK_TAG}", re.IGNORECASE)
 STANDALONE_TAG = re.compile(rf" {{0,3}}{EMPTY_TAG} *", re.IGNORECASE)
 EMPTY_HTML = re.compile(rf"(?:{EMPTY_TAG}|{BLANK_CHAR}|<!--(?:(?!-->).)*-->)", re.IGNORECASE | re.DOTALL)
 EMPTY_INLINE = re.compile(INVISIBLE, re.IGNORECASE | re.DOTALL)
