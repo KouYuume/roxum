@@ -261,8 +261,8 @@ exchange! = |untimed, bytes, expect_idle| {
 				$rows = $rows.append(PgProtocol.data_row(body))
 			}
 			'C' => {
-				$affected = PgProtocol.affected_rows(body)
 				$command = PgProtocol.command_tag(body)
+				$affected = PgProtocol.affected_rows($command)
 			}
 			'E' => {
 				$failure = Ok({
