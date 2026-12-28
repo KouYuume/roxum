@@ -401,8 +401,10 @@ transaction_options! = |model, _context| {
 				_ => return Err(UnexpectedResult)
 			}
 		}
+		_ = Postgres.execute!(tx, "CREATE TEMP TABLE rollback_probe (n integer) ON COMMIT DROP", [])?
 		ignored = Postgres.transaction!(tx, |inner| {
-			_ = Postgres.execute!(inner, "UPDATE users SET name='ignored' WHERE name='ada'", [])?
+			inserted = Postgres.execute!(inner, "INSERT INTO rollback_probe VALUES (1)", [])?
+			if inserted != 1 { return Err(UnexpectedResult) }
 			_ = Postgres.execute!(inner, "SELECT 1 / 0", [])
 			Ok({})
 		})
@@ -411,7 +413,7 @@ transaction_options! = |model, _context| {
 			_ => return Err(UnexpectedResult)
 		}
 		remaining : List({ total : I64 })
-		remaining = Postgres.query!(tx, "SELECT count(*) AS total FROM users WHERE name='ignored'", [])?
+		remaining = Postgres.query!(tx, "SELECT count(*) AS total FROM rollback_probe", [])?
 		if remaining != [{ total: 0 }] { return Err(UnexpectedResult) }
 		# Remove the current savepoint before returning Err. ROLLBACK TO must
 		# fail unless a previous callback leaked a savepoint with the same name.

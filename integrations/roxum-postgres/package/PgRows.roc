@@ -148,14 +148,27 @@ PgRows := [Default].{
 	parse_f64 = |_, state| take_number(state, float_from_str)
 
 	parse_f32 : PgRows, PgRows.State -> Try({ value : F32, rest : PgRows.State }, [PostgresDecodeFailed(Str), MissingRequiredField(Str)])
-	parse_f32 = |format, state| {
-		path = top_path(state)
-		parsed = PgRows.parse_f64(format, state)?
-		value = parsed.value.to_f32_wrap()
-		if (value == F32.infinity or value == -F32.infinity) and parsed.value != F64.infinity and parsed.value != -F64.infinity {
-			return Err(failure(path, "number outside F32 range"))
+	parse_f32 = |_, state| {
+		(next, rest) = take_value(state)?
+		text = match next.node {
+			Text(bytes) => Str.from_utf8(bytes) ?? ""
+			_ => return Err(failure(next.path, "expected a number"))
 		}
-		Ok({ value, rest: parsed.rest })
+		value = match text {
+			"Infinity" => F32.infinity
+			"-Infinity" => -F32.infinity
+			"NaN" => F32.nan
+			_ =>
+				match F32.from_str(text) {
+					Ok(parsed) => parsed
+					# Use F64 only to distinguish overflow from invalid input.
+					Err(_) => {
+						if F64.from_str(text).is_ok() { return Err(failure(next.path, "number outside F32 range")) }
+						return Err(failure(next.path, "expected a number that fits the type"))
+					}
+				}
+		}
+		Ok({ value, rest })
 	}
 
 	## The rows, or the bytes of a `bytea` column (`\x` and hex digits) as
@@ -473,13 +486,17 @@ expect {
 	})
 }
 
-# Both sampled magnitudes just below overflow round to the same F32.
+# At 2^128 - 2^103 the result rounds to infinity. Parsing via F64
+# would also round the preceding integer to that midpoint.
 expect {
 	largest = F32.from_bits(0x7f7fffff)
 	List.all([
 		("3.4028234e38", largest),
 		("3.4028235e38", largest),
 		("-3.4028235e38", -largest),
+		("340282356779733661637539395458142568447", largest),
+		("-340282356779733661637539395458142568447", -largest),
+		("1.0000000596046447753906251", F32.from_bits(0x3f800001)),
 		("Infinity", F32.infinity),
 		("-Infinity", -F32.infinity),
 	], |(input, expected)| {
@@ -490,7 +507,14 @@ expect {
 }
 
 expect {
-	List.all(["3.4028236e38", "-3.4028236e38"], |input| {
+	List.all([
+		"3.4028236e38",
+		"-3.4028236e38",
+		"340282356779733661637539395458142568448",
+		"-340282356779733661637539395458142568448",
+		"340282356779733661637539395458142568449",
+		"-340282356779733661637539395458142568449",
+	], |input| {
 		result : Try(List({ n : F32 }), _)
 		result = PgRows.decode(PgRows.rows(["n"], [[text(input)]]))
 		result == Err(PostgresDecodeFailed("row 1, column n: number outside F32 range"))
