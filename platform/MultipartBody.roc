@@ -81,6 +81,10 @@ MultipartBody :: [].{
 		Err(NotMultipart)
 	}
 
+	## Returns the boundary bytes from exactly one `multipart/form-data` Content-Type.
+	## Field names match regardless of ASCII case. Returns `Err(NotMultipart)` if
+	## Content-Type is missing or repeated (even with identical values), or if
+	## `MultipartBody.boundary` rejects the single value.
 	request_boundary : List(Http.RequestHeader) -> Try(List(U8), [NotMultipart])
 	request_boundary = |headers|
 		match MediaSyntax.single_content_type(headers) {
