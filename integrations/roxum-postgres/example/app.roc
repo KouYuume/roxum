@@ -432,16 +432,20 @@ transaction_options! = |model, _context| {
 		remaining : List({ total : I64 })
 		remaining = Postgres.query!(tx, "SELECT count(*) AS total FROM rollback_probe", [])?
 		if remaining != [{ total: 0 }] { return Err(UnexpectedResult) }
-		# Remove the current savepoint before returning Err. ROLLBACK TO must
-		# fail unless a previous callback leaked a savepoint with the same name.
-		cleanup = Postgres.transaction!(tx, |inner| {
-			_ = Postgres.execute!(inner, "RELEASE SAVEPOINT roxum_savepoint_1", []).map_err(|_| UnexpectedReleaseFailure)?
-			Err(InnerRefused)
+		# A manual savepoint must never shadow the rollback target.
+		shadow = Postgres.transaction!(tx, |inner| {
+			_ = Postgres.execute!(inner, "INSERT INTO rollback_probe VALUES (2)", [])?
+			_ = Postgres.execute!(inner, "SAVEPOINT roxum_savepoint_1", [])?
+			Err(UnexpectedResult)
 		})
-		match cleanup {
-			Err(PostgresQueryFailed({ code: "3B001", .. })) => Err(Checked(implicit, explicit))
-			_ => Err(UnexpectedResult)
+		match shadow {
+			Err(PostgresTransactionControl) => {}
+			_ => return Err(UnexpectedResult)
 		}
+		after : List({ total : I64 })
+		after = Postgres.query!(tx, "SELECT count(*) AS total FROM rollback_probe", [])?
+		if after != [{ total: 0 }] { return Err(UnexpectedResult) }
+		Err(Checked(implicit, explicit))
 	})
 	match result {
 		Err(Checked(a, b)) => Ok(Reply.text("${a}/${b}"))

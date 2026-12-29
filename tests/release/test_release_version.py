@@ -46,6 +46,9 @@ class Sections(unittest.TestCase):
 
     def test_raw_text_examples_are_not_release_structure(self):
         for tag in ("pre", "textarea", "script", "style"):
+            block = f'<{tag}\n title="x">\n\n## Example\n</{tag}>'
+            text = RELEASED.replace("## 0.2.0", block + "\n## 0.2.0")
+            self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
             for marker in ("## 0.2.0", "- A change."):
                 for gap in ("", "\n"):
                     block = f'<{tag.upper()} class="sample">\n{gap}{marker}\n</{tag}>'
@@ -53,6 +56,24 @@ class Sections(unittest.TestCase):
                         release_version.release_version(manifest(), RELEASED.replace(marker, block))
                     text = RELEASED.replace("## 0.2.0", block + "\n## 0.2.0")
                     self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+
+    def test_markup_after_raw_block_preserves_following_entries(self):
+        text = RELEASED.replace("## 0.2.0", "<pre>\n<a\n</pre>\n\n## 0.2.0")
+        self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+        for suffix in ('<img alt="x" src="x">', ' <br>', ' text'):
+            text = RELEASED.replace("- A change.", f"<pre></pre>{suffix}\n\n- Fixed.")
+            self.assertEqual([title for title, _ in release_version.sections(text)], ["Unreleased", "0.2.0", "0.1.0"])
+            self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+
+    def test_comment_after_raw_opening_preserves_example_boundaries(self):
+        for tag in ("pre", "textarea", "script", "style"):
+            for gap in ("", "\n"):
+                for example in ("- example", "## Example"):
+                    block = f"<div>{gap}<{tag}><!-- x -->\n\n{example}\n</{tag}>\n</div>"
+                    with self.subTest(block=block):
+                        text = RELEASED.replace("- A change.", block)
+                        with self.assertRaisesRegex(Invalid, "has no entries"):
+                            release_version.release_version(manifest(), text)
 
     def test_indented_release_heading_separates_older_entries(self):
         for spaces in range(4):
@@ -327,6 +348,14 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_raw_html_boundaries_in_release_and_pending_notes(self):
         for item, visible in (
+            ("<div>Example<script>\n\n- hidden\n</script></div>", False),
+            ("<div>Example<style>\n\n- hidden\n</style></div>", False),
+            ("<div>\n- hidden\n</div>", False),
+            ("<div>\n\n- Fix", True),
+            ("- <div>\n  1. <br>\n  </div>", True),
+            ("- <div>\n  > <br>\n  </div>", True),
+            ("<div>\n<pre>\n\n- example\n</pre>\n</div>", False),
+            ("- <div>\n  <pre>\n\n  [](/guide)\n  </pre>\n  </div>", True),
             ("- <div>\n  \u00a0\n  [](/guide)\n  </div>", True),
             ("- <div>\n  \t\n  [](/guide)\n  </div>", False),
             ("- <span>\n  [](/guide)\n  </span>", True),
@@ -385,6 +414,28 @@ class ReleaseVersion(unittest.TestCase):
         self.assert_entry_visibility("- <textarea><b></b></textarea>", True)
         self.assert_entry_visibility("- <pre><b></b></pre>", False)
 
+    def test_hidden_raw_text_in_html_wrapper(self):
+        for tag in ("style", "script"):
+            # Inside a wrapper, four spaces do not turn the tag into a code block.
+            for prefix in ("", "\n  ", "\n     ", "\n      ", "\n       "):
+                for gap in ("", "  \n", "  \n  \n"):
+                    item = f"- <div>{prefix}<{tag}>\n{gap}  hidden\n  </{tag}>\n  </div>"
+                    with self.subTest(item=item):
+                        self.assert_entry_visibility(item, False)
+                        self.assert_entry_visibility(item + " Fix", True)
+            self.assert_entry_visibility(f'- <div title="<{tag}>">\n\n  Fix', True)
+            self.assert_entry_visibility(f'- <div>&nbsp;<{tag}\n  title="a>b">\n\n  hidden\n  </{tag}></div>', False)
+            self.assert_entry_visibility(f"- <div><{tag}>\n\n  hidden\n  </{tag} >\n\n  [](/guide)", False)
+
+    def test_raw_text_after_quoted_attributes(self):
+        for tag in ("script", "style"):
+            for opening in (f'<div\n  title="x"><{tag}>', f'<div>\n  <{tag} title="</{tag}>">',
+                            f'<div>\n  <{tag}\n  title="</{tag}>">'):
+                item = f"- {opening}\n\n  hidden\n  </{tag}></div>"
+                with self.subTest(item=item):
+                    self.assert_entry_visibility(item, False)
+                    self.assert_entry_visibility(item + " Fix", True)
+
     def test_whitespace_before_raw_element_closing_angle(self):
         for tag, body in (("textarea", " "), ("script", "hidden"), ("style", "hidden")):
             for gap in ("", " ", "\t"):
@@ -392,6 +443,36 @@ class ReleaseVersion(unittest.TestCase):
                 with self.subTest(item=item):
                     self.assert_entry_visibility(item, False)
                     self.assert_entry_visibility(item + " Fix", True)
+
+    def test_pre_closing_tag_inside_comment_is_an_example(self):
+        for gap in ("", "\n", "\n\n"):
+            block = f"<div><pre><!--\n</pre>\n{gap}- example\n-->\n</pre></div>"
+            with self.subTest(block=block):
+                self.assert_entry_visibility(block, False)
+                self.assert_entry_visibility(block + "\n\n- Fix", True)
+
+    def test_comment_after_raw_closing_tag(self):
+        for tag in ("pre", "textarea", "script", "style"):
+            for gap in ("", "\n", "\n\n"):
+                block = f"<div><{tag}></{tag}><!--\n{gap}- example\n-->\n</div>"
+                with self.subTest(block=block):
+                    self.assert_entry_visibility(block, False)
+                    item = "- " + block.replace("\n", "\n  ")
+                    self.assert_entry_visibility(item, False)
+                    self.assert_entry_visibility(item + " Fix", True)
+
+    def test_line_breaks_inside_raw_tags(self):
+        # Blank lines end ordinary HTML wrappers. Raw tags may span them.
+        gaps = (" ", "\n", "\n\n", "\n\n\n")
+        for tag in ("script", "style", "pre", "textarea"):
+            for before in gaps:
+                for after in gaps:
+                    block = f'<div><{tag}{before}title="x">hidden</{tag}{after}></div>'
+                    with self.subTest(block=block):
+                        text = RELEASED.replace("## 0.2.0", block + "\n\n## 0.2.0")
+                        self.assertEqual(release_version.release_version(manifest(), text), "0.2.0")
+                        item = "- " + block.replace("\n", "\n  ")
+                        self.assert_entry_visibility(item, tag in ("pre", "textarea"))
 
     def test_items_without_visible_change_text(self):
         for item in ("- [](/guide)\n  --", "- [](/guide)\n  ---", "- [](/guide)\n  ===",

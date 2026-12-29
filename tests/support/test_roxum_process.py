@@ -1,10 +1,11 @@
 import os
+import signal
 import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_clean_shutdown, expect_contract_marker, resident_kib
+from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_clean_shutdown, expect_contract_marker, resident_kib, stop
 
 
 MARKER = b"roxum-contract-request-ok\n"
@@ -45,6 +46,16 @@ class CompletionTests(unittest.TestCase):
                 with expect_clean_shutdown(process):
                     pass
         self.assertEqual(kill.call_count, 2)
+
+    @patch("roxum_process.os.killpg")
+    def test_surviving_worker_fails_shutdown_even_after_supervisor_exit(self, kill):
+        for already_exited in (True, False):
+            kill.reset_mock()
+            process = SimpleNamespace(pid=123, poll=lambda: 0 if already_exited else None,
+                                      wait=lambda timeout: 0, returncode=0)
+            with self.assertRaisesRegex(RuntimeError, "workers"):
+                stop(process, timeout=0)
+            kill.assert_called_with(123, signal.SIGKILL)
 
     def test_connection_identity_and_close(self):
         original = object()

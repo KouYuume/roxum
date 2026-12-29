@@ -211,6 +211,11 @@ CASES = [
             (b"multipart/form-data; boundary= B", 415),
         )
     ],
+    # Streaming requires exactly one Content-Type, including fields added in Roc.
+    ("POST", "/upload", {}, FORM_BODY, 415, None),
+    ("POST", "/upload-mixed", {}, FORM_BODY, 200, b"title=1;icon=3;tags=1;tags=1;"),
+    ("POST", "/upload-mixed", MULTIPART, FORM_BODY, 415, None),
+    ("POST", "/upload", {**MULTIPART, "Content-Type": MULTIPART["content-type"]}, FORM_BODY, 415, None),
     # Multipart field by field.
     ("POST", "/upload", MULTIPART, FORM_BODY, 200, b"title=1;icon=3;tags=1;tags=1;"),
     ("POST", "/upload", OPEN_BOUNDARY_QUOTE, FORM_BODY, 415, None),
@@ -309,7 +314,10 @@ def main():
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         stderr = server.stderr.read()
         # The byte-by-byte upload above adds one successful request outside CASES.
-        uploads = [status for _, path, _, _, status, _ in CASES if path in ("/upload", "/upload-checked", "/upload-bytes")]
+        uploads = [status for _, path, _, _, status, _ in CASES
+                   if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes")]
+        if stderr.count("multipart-test-begin") != len(uploads) - uploads.count(415) + 1:
+            raise RuntimeError(f"expected 415 before the upload callback: {stderr!r}")
         if (stderr.count("multipart-test-done") != uploads.count(200) + 1
                 or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413) + uploads.count(422)
                 or "multipart-test-unexpected" in stderr):

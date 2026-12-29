@@ -1,6 +1,5 @@
 import Handler
 import HttpError
-import Http
 import MultipartBody
 import Reply
 import RequestHead
@@ -17,8 +16,9 @@ import RequestHead
 ##   It receives the last successful callback's state, even if several
 ##   fields arrived in the same chunk.
 ##
-## The Content-Type must be multipart/form-data with a boundary, or the request gets
-## 415 before `begin!`. A malformed body gets 400 and a body past `limits` 413.
+## Exactly one Content-Type field must specify multipart/form-data with a boundary.
+## Field names match regardless of ASCII case. Missing, repeated or invalid fields
+## get 415 before `begin!`. A malformed body gets 400 and a body past `limits` 413.
 Multipart :: [].{
 	Callbacks(model, state, tag, provided) := {
 		begin! : model, RequestHead(tag, provided) => Try(state, Reply),
@@ -33,7 +33,7 @@ Multipart :: [].{
 	streaming : Multipart.Callbacks(model, state, tag, provided) -> Handler.Streaming(model, { parser : MultipartBody.Parser, inner : state }, tag, provided)
 	streaming = |callbacks| Handler.Streaming.{
 		begin!: |model, head|
-			match boundary_of(head.headers) {
+			match MultipartBody.request_boundary(head.headers) {
 				Err(NotMultipart) => Err(Reply.error(HttpError.{ status: 415, message: "expected a multipart/form-data Content-Type" }))
 				Ok(boundary) => {
 					inner = (callbacks.begin!)(model, head)?
@@ -74,12 +74,6 @@ reject! = |abort!, inner, reply| {
 	abort!(inner, Handler.StreamEnd.Rejected)
 	Err(reply)
 }
-
-boundary_of = |headers|
-	match List.keep_if(headers, |field| field.name == Http.HeaderName.("content-type")) {
-		[field] => MultipartBody.boundary(field.value)
-		_ => Err(NotMultipart)
-	}
 
 failure_reply = |failure|
 	match failure {

@@ -6,6 +6,9 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- roxum-postgres rejects manual SAVEPOINT and RELEASE on a managed Tx. Use nested transaction callbacks to keep rollback scopes independent.
+- Multipart.streaming matches Content-Type field names without regard to ASCII case for requests constructed in Roc.
+- File replies cap Last-Modified at an earlier valid Date supplied by the application.
 - roxum-postgres rejects transaction-ending statements on a managed Tx and checks the active isolation level before an explicit nested transaction. Both hex and escape bytea output are supported.
 - HTTP/2 responses supply a missing Date. Files cap future Last-Modified values at the response time and accept obsolete HTTP dates for If-Modified-Since.
 

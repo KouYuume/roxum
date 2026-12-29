@@ -1,3 +1,4 @@
+import Http
 import MediaSyntax
 
 ## multipart/form-data, as pure functions over bytes: an
@@ -79,6 +80,17 @@ MultipartBody :: [].{
 		}
 		Err(NotMultipart)
 	}
+
+	## Returns the boundary bytes from exactly one `multipart/form-data` Content-Type.
+	## Field names match regardless of ASCII case. Returns `Err(NotMultipart)` if
+	## Content-Type is missing or repeated (even with identical values), or if
+	## `MultipartBody.boundary` rejects the single value.
+	request_boundary : List(Http.RequestHeader) -> Try(List(U8), [NotMultipart])
+	request_boundary = |headers|
+		match MediaSyntax.single_content_type(headers) {
+			One(value) => MultipartBody.boundary(value)
+			MissingOrRepeated => Err(NotMultipart)
+		}
 
 	new : List(U8), MultipartBody.Limits -> MultipartBody.Parser
 	new = |boundary_bytes, limits| MultipartBody.Parser.{
@@ -708,6 +720,16 @@ is_ok = |result|
 	}
 
 # The boundary: from a parameter, quoted, with case, or missing.
+expect {
+	value = "multipart/form-data; boundary=B".to_utf8()
+	mixed = Http.RequestHeader.{ name: Http.HeaderName.("Content-Type"), value }
+	lower = Http.RequestHeader.{ name: Http.HeaderName.("content-type"), value }
+	MultipartBody.request_boundary([]) == Err(NotMultipart)
+		and MultipartBody.request_boundary([mixed]) == Ok("B".to_utf8())
+		and MultipartBody.request_boundary([lower]) == Ok("B".to_utf8())
+		and MultipartBody.request_boundary([mixed, lower]) == Err(NotMultipart)
+}
+
 expect MultipartBody.boundary("multipart/form-data; boundary=abc".to_utf8()) == Ok("abc".to_utf8())
 expect MultipartBody.boundary("Multipart/Form-Data; charset=utf-8; boundary=\"a b\"".to_utf8()) == Ok("a b".to_utf8())
 expect MultipartBody.boundary("multipart/form-data".to_utf8()) == Err(NotMultipart)

@@ -1,6 +1,16 @@
+import Http
+
 ## Media type syntax shared by response literals and request extractors.
 ## Platform code only. Work on bytes so incoming field values need no UTF-8 conversion.
 MediaSyntax := [].{
+	# Content-Type is a singleton, including when field names differ only in case.
+	single_content_type : List(Http.RequestHeader) -> [One(List(U8)), MissingOrRepeated]
+	single_content_type = |headers|
+		match List.keep_if(headers, |field| Http.HeaderName.inner(field.name).caseless_ascii_equals("content-type")) {
+			[field] => One(field.value)
+			_ => MissingOrRepeated
+		}
+
 	skip_ows : List(U8) -> List(U8)
 	skip_ows = |bytes| {
 		var $count = 0

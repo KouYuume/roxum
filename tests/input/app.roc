@@ -10,6 +10,7 @@ import pf.MethodRouter
 import pf.Middleware
 import pf.Multipart
 import pf.Reply
+import pf.RequestHeader
 import pf.RouteContext
 import pf.Router
 import pf.Routes
@@ -83,6 +84,7 @@ routes =
 		.route("/profile-early", MethodRouter.post(Handler.typed(profile!)).layer(Extract.require_multipart({})))
 		.route("/profile-large", MethodRouter.post(Handler.typed(profile!)).layer(BodyLimit.whole(4 * 1024 * 1024)))
 		.route("/upload", upload)
+		.route("/upload-mixed", upload.layer([Middleware.Stage.BeforeBody(add_content_type)]))
 		.route("/upload-checked", checked_upload)
 		.route("/upload-bytes", MethodRouter.post(Handler.effectful(upload_bytes!)))
 		.layer([Middleware.Stage.BeforeBody(users)])
@@ -213,6 +215,13 @@ profile! = |_model, { form: Extract.Multipart.(form) }| {
 
 upload = MethodRouter.post(Handler.streaming(Multipart.streaming(uploads)))
 
+# The host lowercases wire names. Add a mixed-case field in Roc so the
+# streaming handler receives the original spelling alongside any wire field.
+add_content_type = |_model, head| {
+	field = RequestHeader.{ name: HeaderName.("Content-Type"), value: "multipart/form-data; boundary=B".to_utf8() }
+	Ok({ ..head, headers: List.append(head.headers, field) })
+}
+
 # Let the first chunk reach the upload, then reject the next chunk or EOF.
 checked_upload = upload.layer([
 	Middleware.Stage.OnChunk(
@@ -237,7 +246,10 @@ upload_bytes! = |model, context| {
 
 ## Reports each field and how many bytes it had, holding only a count.
 uploads = Multipart.Callbacks.{
-	begin!: |_model, _head| Ok({ done: "", name: "", bytes: 0 }),
+	begin!: |_model, _head| {
+		Log.info!("multipart-test-begin")
+		Ok({ done: "", name: "", bytes: 0 })
+	},
 	field!: |state, head| {
 		if head.name == "reject-field" {
 			return Err(Reply.text("field").with_status(422))

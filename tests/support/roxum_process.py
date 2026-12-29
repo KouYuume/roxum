@@ -154,19 +154,33 @@ def read_port(process, timeout=PORT_TIMEOUT_SECONDS):
     return int(line)
 
 
-def stop(process, timeout=STOP_TIMEOUT_SECONDS):
-    """Stops the server's process group with SIGTERM and returns its exit
-    status. If it does not exit in time, kills the group and raises, so a
-    stuck server neither hides the failure nor outlives the test."""
-    if process.poll() is not None:
-        return process.returncode
-    os.killpg(process.pid, signal.SIGTERM)
+def signal_group(pgid, sig):
     try:
-        return process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=timeout)
-        raise RuntimeError(f"server did not stop within {timeout} s of SIGTERM")
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop(process, timeout=STOP_TIMEOUT_SECONDS):
+    """Wait for the entire server session's process group within one deadline."""
+    deadline = time.monotonic() + timeout
+    if process.poll() is None:
+        signal_group(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            signal_group(process.pid, signal.SIGKILL)
+            process.wait(timeout=timeout)
+            raise RuntimeError(f"server did not stop within {timeout} s of SIGTERM")
+    # A supervisor may exit before its workers. An already exited leader
+    # cannot confirm that workers released the listener or other resources.
+    while signal_group(process.pid, 0):
+        if time.monotonic() >= deadline:
+            signal_group(process.pid, signal.SIGKILL)
+            raise RuntimeError(f"server workers did not stop within {timeout} s")
+        time.sleep(0.01)
+    return process.returncode
 
 
 @contextmanager

@@ -27,7 +27,7 @@ pub const Cache = struct {
     length: usize = 0,
 
     pub fn format(self: *Cache, seconds: i64) ?[]const u8 {
-        if (seconds != self.seconds) {
+        if (self.length == 0 or seconds != self.seconds) {
             const formatted = date_format(seconds, &self.buffer) orelse return null;
             self.seconds = seconds;
             self.length = formatted.len;
@@ -40,6 +40,8 @@ const date_format = format;
 
 test "the cache formats once per second and follows the clock" {
     var cache = Cache{};
+    try std.testing.expect(cache.format(-1) == null);
+    try std.testing.expect(cache.format(0) != null);
     var expected: Buffer = undefined;
     for ([_]i64{ 86399, 86399, 86400, 86401, 86400 }) |seconds| {
         try std.testing.expectEqualStrings(format(seconds, &expected).?, cache.format(seconds).?);
