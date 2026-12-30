@@ -279,6 +279,19 @@ TAG_START = re.compile(r"<!--|</?([a-z][a-z0-9:-]*)(?=[\s/>]|$)", re.IGNORECASE)
 TAG_END = re.compile(r"""(?:[^<>"']|"[^"]*"|'[^']*')*(>|(?=<))""")
 
 
+PREFIX_TAG = re.compile(EMPTY_TAG, re.IGNORECASE)
+
+
+def starts_raw_element(content):
+    # A wrapper or line break can precede a multiline raw element in a list.
+    while not RAW_START.match(content):
+        tag = PREFIX_TAG.match(content)
+        if not tag:
+            return False
+        content = content[tag.end():].lstrip(" ")
+    return True
+
+
 def scan_html(content, blocks):
     """Update open blocks and return any unfinished tag for the next line."""
     pos = 0
@@ -329,6 +342,7 @@ def scan_html(content, blocks):
 def changelog_lines(lines):
     fence = ""
     blocks = []
+    inline_raw = False
     pending_tag = ""
     comment = False
     # Each list item requires relative indentation, each quote a fresh > marker.
@@ -354,7 +368,7 @@ def changelog_lines(lines):
                 content = content[indent:]
                 continue
             # A paragraph may continue without repeated quote or indentation markers.
-            if (paragraph and content.strip(" ")
+            if ((paragraph or inline_raw) and content.strip(" ")
                     and not any(pattern.match(content) for pattern in (HEADING, LIST_MARKER, QUOTE, FENCE, HTML_BLOCK))
                     and not THEMATIC_BREAK.fullmatch(content)):
                 lazy_continuation = True
@@ -364,6 +378,7 @@ def changelog_lines(lines):
             del containers[index:]
             fence = ""
             blocks.clear()
+            inline_raw = False
             pending_tag = ""
             comment = False
             break
@@ -413,7 +428,10 @@ def changelog_lines(lines):
             # inside this block so comments and elements remain contiguous.
             item_text = (content or " ") if in_item else ""
             yield ChangelogLine(line, structural if starts_item else "", item_text,
-                                new_block or starts_item, raw_html=True)
+                                new_block or starts_item, raw_html=not inline_raw)
+            if not blocks and not pending_tag:
+                paragraph = inline_raw
+                inline_raw = False
             continue
         if fence:
             if marker and marker[1].startswith(fence) and not marker[2].strip(" \t"):
@@ -478,8 +496,15 @@ def changelog_lines(lines):
             pending_tag = scan_html(pending_tag + content, blocks)
             yield ChangelogLine(line, structural, content if in_item else "", new_block, raw_html=True)
             continue
+        # A prefixed raw element can span lines without turning surrounding
+        # Markdown into literal text. Block wrappers are handled above.
+        if starts_raw_element(content):
+            unfinished = scan_html(content, blocks)
+            if blocks or RAW_START.match(unfinished):
+                pending_tag = unfinished
+                inline_raw = True
         # Definitions cannot interrupt ordinary paragraphs, including outside a list.
-        paragraph = bool(content.strip(" ") and not fence and not comment
+        paragraph = bool(content.strip(" ") and not inline_raw and not fence and not comment
                          and not HEADING.match(content) and (paragraph or not content.startswith(("    ", ">"))))
         if heading := HEADING.match(content):
             if not containers and HEADING.match(structural.expandtabs(4)):

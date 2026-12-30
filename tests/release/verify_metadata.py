@@ -17,7 +17,11 @@ output = Path('zig-out/release')
 release = json.loads((output / 'release.json').read_text())
 protobuf = json.loads((output / 'protobuf.json').read_text())
 assert release['protobuf'] == protobuf
-assert type(release['protobuf']['wire']['unpacked_bytes']) is int
+# JSON booleans and floats can compare equal to integers in Python.
+for metadata in (release['protobuf'], protobuf):
+    assert type(metadata['schema_version']) is int
+    assert type(metadata['max_unpacked_bytes']) is int
+    assert type(metadata['wire']['unpacked_bytes']) is int
 assert protobuf['version'] == protobuf['generator_version']
 assert protobuf['roc_revision'] == Path('.roc-revision').read_text().strip()
 manifest = Path('libraries/roc-protobuf/compatibility.json')
@@ -31,7 +35,7 @@ for kind in ('wire', 'source'):
     assert item['url'].endswith('/' + item['file'])
     assert hashlib.sha256(artifact.read_bytes()).hexdigest() == item['sha256']
 wire = protobuf['wire']
-assert type(wire['unpacked_bytes']) is int and 0 < wire['unpacked_bytes'] <= protobuf['max_unpacked_bytes']
+assert 0 < wire['unpacked_bytes'] <= protobuf['max_unpacked_bytes']
 notes = (output / 'release-notes.md').read_text()
 assert protobuf['wire']['url'] in notes and protobuf['source']['url'] in notes
 
@@ -76,7 +80,7 @@ with tempfile.TemporaryDirectory() as directory:
         expected = official[item['name']]
         assert item['version'] == expected['version']
         assert item['platform_versions'] == expected['platform_versions']
-        assert 0 < item['unpacked_bytes'] <= expected['max_unpacked_bytes']
+        assert type(item['unpacked_bytes']) is int and 0 < item['unpacked_bytes'] <= expected['max_unpacked_bytes']
         extracted = Path(directory) / item['file'].removesuffix('.tar.zst')
         check_package(item, Path(expected['package_root']).parent, extracted)
 for item in [release['platform'], *published]:

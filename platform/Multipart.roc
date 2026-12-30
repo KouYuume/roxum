@@ -68,7 +68,11 @@ Multipart :: [].{
 				}
 				Ok({}) => (callbacks.done!)(model, state.inner)
 			},
-		abort!: |state, reason| (callbacks.abort!)(state.inner, reason),
+		abort!: |state, reason|
+			match reason {
+				Handler.StreamEnd.MultipartRejected => {}
+				_ => (callbacks.abort!)(state.inner, reason)
+			},
 	}
 }
 

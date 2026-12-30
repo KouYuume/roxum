@@ -85,6 +85,28 @@ class CompletionTests(unittest.TestCase):
                         example.main()
                 shutdown.assert_called_once_with(launch.return_value)
 
+    @patch("roxum_process.stop", side_effect=RuntimeError("server workers did not stop"))
+    def test_middleware_verifiers_require_worker_exit(self, shutdown):
+        for name in ("middleware", "router-middleware", "tags"):
+            path = Path(__file__).resolve().parents[1] / name / "verify.py"
+            spec = spec_from_file_location(name, path)
+            verifier = module_from_spec(spec)
+            spec.loader.exec_module(verifier)
+            shutdown.reset_mock()
+            with (
+                self.subTest(name=name),
+                patch.object(sys, "argv", ["verify.py", "app", "fallback"]),
+                patch.object(subprocess, "Popen") as launch,
+                patch.object(verifier, "read_port"),
+                patch.object(verifier, "ready_workers"),
+                patch.object(verifier, "request", create=True),
+                patch.object(verifier, "CASES", [], create=True),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "workers did not stop"):
+                    verifier.main()
+                shutdown.assert_called_once_with(launch.return_value)
+                launch.return_value.stderr.read.assert_not_called()
+
     def test_connection_identity_and_close(self):
         original = object()
         for sock, close in ((original, False), (None, True), (object(), False), (original, True)):

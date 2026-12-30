@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 import http.client
 import os
-import signal
 import subprocess
 import sys
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import expect_contract_marker, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
 
 
 def request(server, port, method, path, status, body, markers, contract_alloc, allow=None):
@@ -41,7 +40,7 @@ def run_server(executable, contract_alloc, cases):
         text=True,
         start_new_session=True,
     )
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         for case in cases:
@@ -58,13 +57,6 @@ def run_server(executable, contract_alloc, cases):
                 contract_alloc,
                 allow,
             )
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=6) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=6)
 
 
 def main():

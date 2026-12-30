@@ -186,7 +186,7 @@ examples) and log which query failed.
 - A connection left inside a transaction (a bare `BEGIN` through `execute!`) is closed instead of returned
 - A connection the server closed while it sat idle is replaced before it is lent
 - Each statement has `statement_timeout_milliseconds`: PostgreSQL's `statement_timeout`, and the host waits a second
-  longer for the answer. The pool rejects a timeout above U64.max − 1,000 with `PostgresInvalidConfig`
+  longer for the answer. The pool rejects a timeout above 2,147,483,647 ms with `PostgresInvalidConfig`. Zero disables the server timeout and leaves a one-second host budget.
 
 ## Testing
 

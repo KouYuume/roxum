@@ -2,14 +2,12 @@
 """M24 phase 3: route tags read by a layer, and values a layer provides, in one
 backend and allocator."""
 import http.client
-import os
 import pathlib
-import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, expect_clean_shutdown, read_port, ready_workers  # noqa: E402
 
 USER = {"x-user": "alice"}
 
@@ -39,7 +37,7 @@ CASES = [
 
 def main():
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         for method, path, headers, status, body, limit, tags in CASES:
@@ -55,15 +53,8 @@ def main():
                 raise RuntimeError(f"{label}: body {data!r}, expected {body!r}")
             if response.getheader("x-limit") != limit or response.getheader("x-tags") != tags:
                 raise RuntimeError(f"{label}: limit {response.getheader('x-limit')}, tags {response.getheader('x-tags')}, expected {limit}, {tags}")
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=10) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-        stderr = server.stderr.read()
-        check_contract_markers(stderr, len(CASES))
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=10)
+    stderr = server.stderr.read()
+    check_contract_markers(stderr, len(CASES))
 
 
 if __name__ == "__main__":

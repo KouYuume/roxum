@@ -10,7 +10,7 @@ Email := Str.{
 		match Str.split_on(value, "@") {
 			[local, domain] => {
 				suffix = List.last(Str.split_on(domain, ".")) ?? ""
-				if local == "" or domain == "" or suffix == "" or domain.to_utf8().len() <= suffix.to_utf8().len() + 1 or !(List.contains(domain.to_utf8(), '.')) {
+				if local == "" or suffix == "" or domain.to_utf8().len() <= suffix.to_utf8().len() + 1 {
 					return Err(DomainError.Validation("invalid email format"))
 				}
 				for byte in local.to_utf8().concat(domain.to_utf8()) {
@@ -42,6 +42,7 @@ expect Email.new(email_at_length(253)) == Ok(Email.(email_at_length(253)))
 expect Email.new(email_at_length(254)) == Ok(Email.(email_at_length(254)))
 expect Email.new(email_at_length(255)) == Err(DomainError.Validation("email must be at most 254 bytes"))
 expect Email.new("@b.c") == Err(DomainError.Validation("invalid email format"))
+expect Email.new("a@") == Err(DomainError.Validation("invalid email format"))
 expect Email.new("a@b") == Err(DomainError.Validation("invalid email format"))
 expect Email.new("a@b.") == Err(DomainError.Validation("invalid email format"))
 expect Email.new("a@@b.c") == Err(DomainError.Validation("invalid email format"))

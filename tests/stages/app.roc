@@ -193,6 +193,7 @@ count = Handler.streaming(Handler.Streaming.{
 			Handler.StreamEnd.TimedOut => "TimedOut"
 			Handler.StreamEnd.Failed => "Failed"
 			Handler.StreamEnd.Rejected => "Rejected"
+			Handler.StreamEnd.MultipartRejected => "MultipartRejected"
 		}
 		Log.info!("stage-test-abort ${named} ${state.path}")
 	},

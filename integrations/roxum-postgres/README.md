@@ -105,7 +105,8 @@ order = Postgres.transaction!(model.db, |tx| {
   `sslnegotiation=direct`) is not supported yet
 - Each statement has `statement_timeout_milliseconds` (30 s by default): PostgreSQL's `statement_timeout`, and the
   host waits a second longer for the answer. The host uses one monotonic budget for the whole exchange;
-  additional messages, notices, and partial reads do not restart it
+  additional messages, notices, and partial reads do not restart it. The pool rejects values above
+  2,147,483,647 ms with `PostgresInvalidConfig`. Zero disables the server timeout and leaves a one-second host budget.
 - A connection goes back to the pool as it is. Settings changed with `SET` stay for the next request; use
   `SET LOCAL` inside a transaction instead. A connection left inside a transaction is closed rather than returned
 - Migrations in `init!` run in every process (and again when one restarts), so make them idempotent (`CREATE TABLE IF NOT EXISTS`)

@@ -35,9 +35,9 @@ Router.new
 ```
 
 - **Tags** are the app's own type, `Tag := [MembersOnly, AdminOnly, Limit(U64)]`. `MethodRouter.tags` attaches them to a route; a layer reads them as `head.tags`. roxum gives them no meaning.
-- **`authenticate`** is a `BeforeBody` stage. On a route tagged `MembersOnly` or `AdminOnly`, it finds the user from the token and answers 401 or 403 before the request body is received. Its decision is the pure function `Layers.admit`.
+- **`authenticate`** is a `BeforeBody` stage. On a route tagged `MembersOnly` or `AdminOnly`, it finds the user from the token and answers 401 or 403 before the handler processes the body. Its decision is the pure function `Layers.admit`.
 - **Provided values** carry what a layer found to the handler. `authenticate` sets `provided.user`; a handler asks for it with a field of type `CurrentUser`, whose `parser_for` reads it with `Extract.reading`. On a route where no layer set it, the request is answered with 500, because the route is missing its tag.
-- **`RateLimit.layer`** from [`roxum-rate-limit`](../../integrations/roxum-rate-limit/README.md) turns each `Limit(n)` tag into a check, and `post_limit` says which counter and key to use. It is written after `authenticate`, so it sees the user and counts per user. It counts before the body is read, so a post with an invalid body also counts.
+- **`RateLimit.layer`** from [`roxum-rate-limit`](../../integrations/roxum-rate-limit/README.md) turns each `Limit(n)` tag into a check, and `post_limit` says which counter and key to use. It is written after `authenticate`, so it sees the user and counts per user. It counts before body validation, so a post with an invalid body also counts. On HTTP/1, the host can [read up to 64 KiB before these stages run](../../docs/guides/middleware.md#the-body).
 - **`no_store`** is an `AfterHandler` stage that marks replies of routes for signed-in users as `cache-control: private, no-store`. It is written first, so it is the outermost layer and also marks the 401, 403, and 429 replies the later layers make.
 
 The order of the stages in a request is fixed (`BeforeBody`, `OnChunk`, `AfterBody`, the handler, `AfterHandler`). Request stages run in written layer order. `AfterHandler` runs in reverse order, innermost first. See [middleware](../../docs/guides/middleware.md) for the rules.

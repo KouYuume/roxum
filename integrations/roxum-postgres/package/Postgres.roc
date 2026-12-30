@@ -491,11 +491,13 @@ grace_ms : U64
 grace_ms = 1_000
 
 valid_timeout : U64 -> Bool
-valid_timeout = |timeout| timeout <= 18_446_744_073_709_551_615 - grace_ms
+valid_timeout = |timeout| timeout <= 2_147_483_647
 
-expect valid_timeout(18_446_744_073_709_550_614)
-expect valid_timeout(18_446_744_073_709_550_615)
-expect !valid_timeout(18_446_744_073_709_550_616)
+# PostgreSQL accepts a signed 32-bit count of milliseconds.
+expect valid_timeout(0) and valid_timeout(1)
+expect valid_timeout(2_147_483_646)
+expect valid_timeout(2_147_483_647)
+expect !valid_timeout(2_147_483_648)
 
 # The selected authentication exchange must finish before ReadyForQuery.
 LoginState : [Starting, PasswordSent, ScramStarted, ProofSent, SignatureVerified, Authenticated]
