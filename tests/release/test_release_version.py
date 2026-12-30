@@ -451,6 +451,14 @@ class ReleaseVersion(unittest.TestCase):
         self.assert_entry_visibility("- <textarea><b></b></textarea>", True)
         self.assert_entry_visibility("- <pre><b></b></pre>", False)
 
+    def test_blank_prefix_before_raw_element(self):
+        for prefix in ("&nbsp;", "&#160;", "&#xA0;", "\u200b", "<span>&nbsp;"):
+            for tag in ("style", "script"):
+                item = f"- {prefix}<{tag}>\n\n  hidden\n  </{tag}>"
+                self.assert_entry_visibility(item, False)
+                self.assert_entry_visibility(item + " Fix", True)
+        self.assert_entry_visibility("- &amp;<style>\n\n  hidden\n  </style>", True)
+
     def test_hidden_raw_text_in_html_wrapper(self):
         for tag in ("style", "script"):
             # Inside a wrapper, four spaces do not turn the tag into a code block.

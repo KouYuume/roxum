@@ -46,7 +46,7 @@ BLOCK_NAMES = (
 )
 BLOCK_TAG = rf"/?{BLOCK_NAMES}(?: |/?>|$)"
 RAW_TAG = r"(?:pre|script|style|textarea)"
-RAW_START = re.compile(rf"^ {{0,3}}<({RAW_TAG})(?:[ \n]|>|$)", re.IGNORECASE)
+RAW_START = re.compile(rf" {{0,3}}<({RAW_TAG})(?:[ \n]|>|$)", re.IGNORECASE)
 HTML_BLOCK = re.compile(
     rf"^ {{0,3}}<(?:[!?]|{BLOCK_TAG}|{RAW_TAG}(?: |>|$))",
     re.IGNORECASE,
@@ -279,16 +279,16 @@ TAG_START = re.compile(r"<!--|</?([a-z][a-z0-9:-]*)(?=[\s/>]|$)", re.IGNORECASE)
 TAG_END = re.compile(r"""(?:[^<>"']|"[^"]*"|'[^']*')*(>|(?=<))""")
 
 
-PREFIX_TAG = re.compile(EMPTY_TAG, re.IGNORECASE)
-
-
 def starts_raw_element(content):
     # A wrapper or line break can precede a multiline raw element in a list.
-    while not RAW_START.match(content):
-        tag = PREFIX_TAG.match(content)
-        if not tag:
+    pos = 0
+    while not RAW_START.match(content, pos):
+        prefix = EMPTY_HTML.match(content, pos) or ENTITY.match(content, pos)
+        if not prefix:
             return False
-        content = content[tag.end():].lstrip(" ")
+        if content[pos] == "&" and not BLANK_TEXT.fullmatch(html.unescape(prefix[0])):
+            return False
+        pos = prefix.end()
     return True
 
 

@@ -2,15 +2,13 @@
 """M24 phase 2: the stages of a request, the positions of layers, and
 streaming handlers, in one backend and allocator."""
 import http.client
-import os
 import pathlib
-import signal
 import socket
 import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, check_contract_markers, read_port, ready_workers  # noqa: E402
 
 
 def send(port, path, body, headers=None):
@@ -74,7 +72,7 @@ def main():
         start_new_session=True,
     )
     requests = 0
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
 
@@ -148,26 +146,19 @@ def main():
         check(port, "/whole-limit", b"abcde", 413)
         requests += 3
 
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=10) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-        stderr = server.stderr.read()
-        expected_aborts = [
-            "TooLarge /stream",
-            "Rejected /stream-reject",
-            "Rejected /stream-any",
-            "Rejected /stream-bytes",
-            "BadRequest /stream-any",
-        ]
-        marker = "stage-test-abort "
-        aborts = [line.partition(marker)[2] for line in stderr.splitlines() if marker in line]
-        if sorted(aborts) != sorted(expected_aborts):
-            raise RuntimeError(f"expected one abort per rejected request: {aborts!r}, expected {expected_aborts!r}")
-        check_contract_markers(stderr, requests)
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=10)
+    stderr = server.stderr.read()
+    expected_aborts = [
+        "TooLarge /stream",
+        "Rejected /stream-reject",
+        "Rejected /stream-any",
+        "Rejected /stream-bytes",
+        "BadRequest /stream-any",
+    ]
+    marker = "stage-test-abort "
+    aborts = [line.partition(marker)[2] for line in stderr.splitlines() if marker in line]
+    if sorted(aborts) != sorted(expected_aborts):
+        raise RuntimeError(f"expected one abort per rejected request: {aborts!r}, expected {expected_aborts!r}")
+    check_contract_markers(stderr, requests)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Fixed
 
+- roxum-cors preserves file replies, stream writers and inner compression layers when applying response headers. Missing files return 404 even with CORS enabled.
+
 - HTTP/2 streaming responses can use all 64 regular fields and the full 16 KiB field section when no Content-Length is sent.
 
 - `roxum-postgres` releases savepoints after rolling back failed callbacks and propagates cleanup errors.

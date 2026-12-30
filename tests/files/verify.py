@@ -10,6 +10,7 @@ that go half way.
 """
 from contextlib import ExitStack
 from email.utils import formatdate, parsedate_to_datetime
+import gzip
 import http.client
 import json
 import os
@@ -140,7 +141,10 @@ def request(port, path, headers=None, method="GET"):
             values = response.headers.get_all(name, [])
             if len(values) > 1:
                 raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
-        return response.status, {k.lower(): v for k, v in response.getheaders()}, response.read()
+        fields = {k.lower(): v for k, v in response.getheaders()}
+        if "vary" in fields:
+            fields["vary"] = ", ".join(response.headers.get_all("vary"))
+        return response.status, fields, response.read()
     finally:
         connection.close()
 
@@ -148,6 +152,27 @@ def request(port, path, headers=None, method="GET"):
 def check_http_features(port, request=request):
     """M22b: validators, conditional requests, ranges, directories, and
     precompressed files, for Files.serve and Reply.file alike."""
+    # A response layer must preserve deferred work even without an Origin.
+    allowed = "https://app.example"
+    for origin in (None, allowed, "https://other.example"):
+        for path, accepted, status, body in (
+            ("files/a.txt", "identity", 200, b"hello"),
+            ("files/missing.txt", "identity", 404, b""),
+            ("stream", "identity", 200, b"stream"),
+            ("gzip", "gzip", 200, b"finite"),
+            ("gzip", "*;q=0", 406, b""),
+        ):
+            headers = {"Accept-Encoding": accepted}
+            if origin:
+                headers["Origin"] = origin
+            code, fields, data = request(port, "/cors/" + path, headers)
+            check("CORS status", code, status)
+            check("CORS origin", fields.get("access-control-allow-origin"), allowed if origin == allowed else None)
+            vary = {v.strip().lower() for v in fields.get("vary", "").split(",")}
+            check("CORS vary", vary, {"origin", "accept-encoding"} if path == "gzip" else {"origin"})
+            check("CORS coding", fields.get("content-encoding"), "gzip" if accepted == "gzip" else None)
+            check("CORS body", gzip.decompress(data) if accepted == "gzip" else data, body)
+
     # A static encoded slash belongs to the route, even as a complete segment.
     for path in ("/manual/%2F", "/manual/chapter%2F", "/manual/chapter%2f"):
         status, headers, _ = request(port, path + "?x=1")

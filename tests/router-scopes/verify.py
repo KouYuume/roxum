@@ -2,14 +2,12 @@
 """M24 phase 3: what a layer covers, nested and merged routers, fallbacks, and
 checks before routing, in one backend and allocator."""
 import http.client
-import os
 import pathlib
-import signal
 import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, check_contract_markers, read_port, ready_workers  # noqa: E402
 
 ROOT = ["root"]
 
@@ -80,7 +78,7 @@ FALLBACK = [
 
 def run(executable, cases):
     server = subprocess.Popen([executable], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         for method, path, status, body, stages, allow in cases:
@@ -101,15 +99,8 @@ def run(executable, cases):
             expected = [] if allow is None else [allow]
             if fields != expected:
                 raise RuntimeError(f"{label}: Allow {fields!r}, expected {expected!r}")
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=10) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-        stderr = server.stderr.read()
-        check_contract_markers(stderr, len(cases))
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=10)
+    stderr = server.stderr.read()
+    check_contract_markers(stderr, len(cases))
 
 
 def main():
