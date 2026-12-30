@@ -38,18 +38,23 @@ printf 'pub fn main() void {}\n' > "$work_dir/empty.zig"
 link_line="$(zig build-exe "${build_flags[@]}" -target "$zig_target" --verbose-link \
     -femit-bin="$work_dir/empty" "$work_dir/empty.zig" 2>&1)"
 
+# Zig prints unquoted paths. Anchor each object at the complete cache
+# directory so whitespace in the directory name survives tokenization.
+zig_env="$(zig env)"
+cache_dir="$(sed -n 's/^ *\.global_cache_dir = "\(.*\)",$/\1/p' <<< "$zig_env")"
+zig_lib_dir="$(sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p' <<< "$zig_env")"
 find_input() {
     local name="$1"
-    local path
-    path="$(tr ' ' '\n' <<< "$link_line" | grep "/$name\$" | head -n 1)"
-    if [[ -z "$path" || ! -f "$path" ]]; then
+    local line="$link_line "
+    local prefix="${line%%/"$name" *}"
+    local path="$cache_dir/o/${prefix##*"$cache_dir/o/"}/$name"
+    if [[ -z "$cache_dir" || ! -f "$path" ]]; then
         echo "zig did not report $name for $zig_target" >&2
         exit 1
     fi
-    echo "$path"
+    printf '%s\n' "$path"
 }
 
-zig_lib_dir="$(zig env | sed -n 's/^ *\.lib_dir = "\(.*\)",$/\1/p')"
 zig build-obj "${build_flags[@]}" -target "$zig_target" -O ReleaseSmall -fPIC -fno-compiler-rt \
     -femit-bin="$work_dir/zigc.o" -Mroot="$zig_lib_dir/c.zig"
 

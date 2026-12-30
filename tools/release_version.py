@@ -459,6 +459,10 @@ def changelog_lines(lines):
             # A block comment consumes its entire closing line as raw HTML.
             # The next line resumes Markdown unless a wrapper is still open.
             if not raw_html:
+                # Empty tags may precede a raw element on the same line.
+                unfinished = scan_html(content, blocks)
+                if blocks or RAW_START.match(unfinished):
+                    pending_tag = unfinished
                 yield ChangelogLine(line, structural, content if in_item else "", True, raw_html=True)
                 continue
         elif not raw_html and marker and (marker[1][0] == "~" or "`" not in marker[2]):

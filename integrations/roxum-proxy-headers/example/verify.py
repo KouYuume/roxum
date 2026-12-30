@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 import os
-import signal
 import socket
 import subprocess
 import sys
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import expect_contract_marker, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
 
 
 def describe(server, port, headers):
@@ -48,17 +47,10 @@ def run(executable, checks):
         text=True,
         start_new_session=True,
     )
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         checks(server, port)
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=6) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=6)
 
 
 def trusted_checks(server, port):

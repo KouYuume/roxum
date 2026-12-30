@@ -200,7 +200,7 @@ TomlDecode := [Default].{
 						tag,
 						encoding: format,
 						state: rest,
-						start_payloads: |payload_state, count| if count == 0 { Ok(payload_state) } else { Err(failure(next.path, "variant ${written} needs a payload")) },
+						start_payloads: |payload_state, count| if count == 0 { Ok(payload_state) } else { Err(failure(next.path, "variant needs a payload")) },
 						next_payload: |payload_state, _, _| Ok(payload_state),
 						finish_payloads: |payload_state, _| Ok(payload_state),
 						missing: unknown,
@@ -457,6 +457,12 @@ expect {
 	result : Try({ at : Str, empty : {}, none : List(U8) }, [TomlDecode(Str), MissingRequiredField(Str)])
 	result = TomlDecode.decode(value)
 	result == Ok({ at: "2026-10-10", empty: {}, none: [] })
+}
+
+expect {
+	result : Try({ mode : [Auto, Fixed(U64)] }, [TomlDecode(Str), MissingRequiredField(Str)])
+	result = TomlDecode.decode(TomlValue.Table([("mode", String("fixed"))]))
+	result == Err(TomlDecode("mode: variant needs a payload"))
 }
 
 # Only the snake_case form names a tag.

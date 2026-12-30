@@ -227,7 +227,7 @@ release_model = |_model| {}
 body_plan : Reply, Try({ above_bytes : U64 }, [NotCompressible]) -> _
 body_plan = |reply, compression|
 	match reply {
-		WithStatus(_, inner) | WithHeaders(_, inner) | WithTrailers(_, inner) | ReplaceHeaders(_, inner) => body_plan(inner, compression)
+		WithStatus(_, inner) | ChunkAborted(inner) | WithHeaders(_, inner) | WithTrailers(_, inner) | ReplaceHeaders(_, inner) => body_plan(inner, compression)
 		Compressible(options, inner) => body_plan(inner, Ok(options))
 		Writes(options, write!) => Streaming(options, write!, compression)
 		File(root, path) => FromFile({ root, path }, compression)

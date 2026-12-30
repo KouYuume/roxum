@@ -55,6 +55,13 @@ if [[ -z "$port" ]]; then
 fi
 echo "the bundle server started within $(( SECONDS - started )) s"
 
+# Zig reports unquoted runtime paths, including spaces in its global cache.
+cache_dir=$(zig env | sed -n 's/^ *\.global_cache_dir = "\(.*\)",$/\1/p')
+ln -s "$cache_dir" "$task_tmp/zig cache"
+ZIG_GLOBAL_CACHE_DIR="$task_tmp/zig cache" bash tools/musl-runtime.sh arm64musl "$task_tmp/runtime"
+test -s "$task_tmp/runtime/rcrt1.o"
+test -s "$task_tmp/runtime/libc.a"
+
 # Exercise packaging with a selected compiler that differs from roc on PATH.
 release_roc=$(command -v "$roc_bin")
 if [[ "$release_roc" != /* ]]; then release_roc="$PWD/$release_roc"; fi

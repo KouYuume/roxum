@@ -132,6 +132,7 @@ Postgres := [].{
 	## when no CA certificates can be loaded.
 	pool! : Postgres.Config => Try(Postgres.Pool, [PostgresCaUnavailable, PostgresInvalidConfig, PostgresTooManyPools])
 	pool! = |config| {
+		if !valid_timeout(config.statement_timeout_milliseconds) { return Err(PostgresInvalidConfig) }
 		made = Tcp.pool!(
 			Tcp.PoolOptions.{
 				host: config.host,
@@ -304,6 +305,15 @@ hex = |bytes| {
 	$out
 }
 
+# Both the primary message and DETAIL can contain parameter values.
+query_failure = |body| {
+	code: PgProtocol.error_field(body, 'C'),
+	message: "statement failed",
+	constraint: PgProtocol.error_field(body, 'n'),
+}
+
+expect query_failure("C22P02\u(0)Minvalid input sample\u(0)Dsample\u(0)nitems_id\u(0)\u(0)".to_utf8()) == { code: "22P02", message: "statement failed", constraint: "items_id" }
+
 ## Sends `bytes` and reads up to ReadyForQuery. With `expect_idle`, a
 ## connection the statement left inside a transaction is closed when it goes
 ## back to the pool.
@@ -331,11 +341,7 @@ exchange! = |untimed, bytes, expect_idle| {
 				$affected = PgProtocol.affected_rows($command)
 			}
 			'E' => {
-				$failure = Ok({
-					code: PgProtocol.error_field(body, 'C'),
-					message: PgProtocol.error_field(body, 'M'),
-					constraint: PgProtocol.error_field(body, 'n'),
-				})
+				$failure = Ok(query_failure(body))
 			}
 			'Z' => {
 				status = body.first() ?? 0
@@ -479,7 +485,17 @@ transport = |problem|
 
 ## How long the host waits for an answer: a second past the server's
 ## `statement_timeout`, so the server's own error arrives first.
-wait_limit = |login| login.timeout + 1_000
+wait_limit = |login| login.timeout + grace_ms
+
+grace_ms : U64
+grace_ms = 1_000
+
+valid_timeout : U64 -> Bool
+valid_timeout = |timeout| timeout <= 18_446_744_073_709_551_615 - grace_ms
+
+expect valid_timeout(18_446_744_073_709_550_614)
+expect valid_timeout(18_446_744_073_709_550_615)
+expect !valid_timeout(18_446_744_073_709_550_616)
 
 # The selected authentication exchange must finish before ReadyForQuery.
 LoginState : [Starting, PasswordSent, ScramStarted, ProofSent, SignatureVerified, Authenticated]
@@ -585,7 +601,7 @@ log_in! = |connection, login| {
 				}
 				$auth_state = next_state
 			}
-			'E' => return Err(PostgresLoginFailed(PgProtocol.error_field(body, 'M')))
+			'E' => return Err(PostgresLoginFailed("server rejected login"))
 			'Z' => {
 				if $auth_state != Authenticated {
 					return Err(PostgresLoginFailed("authentication did not finish"))
