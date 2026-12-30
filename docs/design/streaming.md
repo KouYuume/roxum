@@ -11,7 +11,9 @@ When a chunk callback rejects input, the pipeline normally calls `abort!` with t
 from before the chunk. A single multipart chunk can advance through several successful
 callbacks before rejection. The multipart adapter calls `abort!` with the most recent
 state and wraps the rejection in `Reply.ChunkAborted`. The pipeline consumes this marker
-before response middleware runs, preserving any reply wrappers. A middleware rejection
+before response middleware runs, preserving any reply wrappers. It calls the registered
+`abort!` with `MultipartRejected` so outer wrappers can finish their own cleanup.
+They forward that reason unchanged and the adapter skips a second inner abort. A middleware rejection
 before the chunk callback still requires pipeline cleanup.
 
 ## Response lifecycle

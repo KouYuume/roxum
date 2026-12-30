@@ -201,7 +201,10 @@ feed_part! = |layers, checks, sink, bytes| {
 	match sink.chunk!(passed.bytes) {
 		Err(reply) =>
 			match aborted_reply(reply) {
-				Ok(cleaned) => Err({ at: List.len(layers), reply: cleaned })
+				Ok(cleaned) => {
+					sink.abort!(Handler.StreamEnd.MultipartRejected)
+					Err({ at: List.len(layers), reply: cleaned })
+				}
 				Err(NeedsAbort) => {
 					sink.abort!(Handler.StreamEnd.Rejected)
 					Err({ at: List.len(layers), reply })

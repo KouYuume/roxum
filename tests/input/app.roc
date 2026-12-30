@@ -215,7 +215,22 @@ profile! = |_model, { form: Extract.Multipart.(form) }| {
 
 # Forwarding all callbacks must preserve exactly-once rejection cleanup.
 forward = |Handler.Streaming.{ begin!, chunk!, done!, abort! }|
-	Handler.Streaming.{ begin!, chunk!, done!, abort! }
+	Handler.Streaming.{
+		begin!,
+		chunk!,
+		done!: |model, state| {
+			Log.info!("outer-upload-done")
+			done!(model, state)
+		},
+		abort!: |state, reason| {
+			match reason {
+				Handler.StreamEnd.MultipartRejected => Log.info!("outer-upload-abort multipart")
+				Handler.StreamEnd.Rejected => Log.info!("outer-upload-abort middleware")
+				_ => Log.info!("outer-upload-abort unexpected")
+			}
+			abort!(state, reason)
+		},
+	}
 
 upload = MethodRouter.post(Handler.streaming(forward(Multipart.streaming(uploads))))
 

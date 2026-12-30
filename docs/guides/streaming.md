@@ -231,6 +231,10 @@ upload = Handler.streaming(Handler.Streaming.{
   does not run after a handler crash or an HTTP/2 transport reset, timeout or disconnect.
 - When wrapping `Multipart.streaming`, forward or decorate the rejected reply. Replacing it
   discards the indication that the multipart callbacks already ran cleanup.
+  On `Handler.StreamEnd.MultipartRejected`, release the wrapper's own resources and pass
+  the reason unchanged to the wrapped `abort!`. The adapter skips its already completed
+  cleanup. Middleware rejections still use `Rejected`. If parsing fails inside `done!`,
+  the wrapper has already entered `done!` and receives no separate abort.
 
 `AfterBody` stages do not run for a streaming handler: there is no whole body to give them.
 

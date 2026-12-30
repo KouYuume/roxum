@@ -99,6 +99,9 @@ before conversion to F32, so rounding near a midpoint can differ from parsing di
 When decoding TOML into an F32 field, a finite number that rounds to infinity
 fails startup. Explicit `inf` and `-inf` remain valid.
 
+Offset date-times allow second 60 only in the last UTC minute of a month.
+This checks the position of a possible leap second, without consulting a historical table.
+
 Settings that differ between environments go in TOML files, not in arguments or environment variables. The executable accepts
 `--debug` and [`--check-init`](routing.md#testing-route-responses).
 

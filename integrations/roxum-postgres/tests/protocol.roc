@@ -24,6 +24,11 @@ init! = |{}| {
 	} else {
 		Postgres.Password.None
 	}
+	# Reject a timeout outside the server's range before attempting a login.
+	match Postgres.pool!(Postgres.Config.{ host: "127.0.0.1", port: settings.port, user: "app", database: "app", password, statement_timeout_milliseconds: 2_147_483_648 }) {
+		Err(PostgresInvalidConfig) => {}
+		_ => return Err(StartupErr("expected invalid statement timeout"))
+	}
 	db = Postgres.pool!(Postgres.Config.{ host: "127.0.0.1", port: settings.port, user: "app", database: "app", password, maximum_connections: 1, statement_timeout_milliseconds: 100 }).map_err(|_| StartupErr("pool"))?
 	Ok({
 		model: { db },

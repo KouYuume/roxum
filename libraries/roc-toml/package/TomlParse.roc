@@ -938,7 +938,7 @@ parse_date_time = |token| {
 	if rest.is_empty() {
 		Ok(LocalDateTime({ date, time, text }))
 	} else if rest == ['Z'] or rest == ['z'] {
-		Ok(OffsetDateTime({ date, time, offset_minutes: 0, text }))
+		offset_datetime(date, time, 0, text)
 	} else {
 		offset_sign = rest.first() ?? 0
 		if (offset_sign != '+' and offset_sign != '-') or rest.len() != 6 or rest.get(3) != Ok(':') {
@@ -950,9 +950,33 @@ parse_date_time = |token| {
 			return bad
 		}
 		total = (hours * 60 + minutes).to_i16_wrap()
-		Ok(OffsetDateTime({ date, time, offset_minutes: if offset_sign == '-' { -total } else { total }, text }))
+		offset_datetime(date, time, if offset_sign == '-' { -total } else { total }, text)
 	}
 }
+
+offset_datetime : TomlValue.Date, TomlValue.Time, I16, Str -> Try(TomlValue, Str)
+offset_datetime = |date, time, offset_minutes, text| {
+	if time.second == 60 {
+		# UTC 23:59 can fall on the following local date east of Greenwich.
+		utc = time.hour.to_i16() * 60 + time.minute.to_i16() - offset_minutes
+		last = days_in(date.year.to_u32(), date.month.to_u32())
+		if !((utc == 1439 and date.day.to_u32() == last) or (utc == -1 and date.day == 1)) {
+			return Err("invalid date-time")
+		}
+	}
+	Ok(OffsetDateTime({ date, time, offset_minutes, text }))
+}
+
+expect TomlParse.date_time("1990-12-31T23:59:60Z").is_ok()
+expect TomlParse.date_time("1990-12-31T18:59:60-05:00").is_ok()
+expect TomlParse.date_time("1991-01-01T08:59:60+09:00").is_ok()
+expect TomlParse.date_time("1991-01-02T08:59:60+09:00").is_err()
+expect TomlParse.date_time("2026-01-15T12:34:59Z").is_ok()
+expect TomlParse.date_time("2026-01-15T12:34:60Z").is_err()
+expect TomlParse.date_time("2026-01-15T12:34:61Z").is_err()
+expect TomlParse.date_time("1990-12-30T23:59:60Z").is_err()
+expect TomlParse.date_time("1990-12-31T23:58:60Z").is_err()
+expect TomlParse.date_time("1990-12-31T23:59:61Z").is_err()
 
 ## ---- tests ------------------------------------------------------------
 

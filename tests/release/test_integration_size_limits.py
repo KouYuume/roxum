@@ -41,6 +41,23 @@ class IntegrationSizeLimits(unittest.TestCase):
             with self.subTest(files=files, size=declared), patch.object(Path, "read_text", read), self.assertRaises(AssertionError):
                 runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
 
+    def test_manifest_integer_types(self):
+        original = Path.read_text
+        for name in ("release.json", "protobuf.json"):
+            path = packager.OUTPUT / name
+            for key in ("schema_version", "max_unpacked_bytes", "unpacked_bytes"):
+                if key == "unpacked_bytes" and name != "release.json":
+                    continue
+                data = json.loads(original(path))
+                target = data["integrations"][0] if key == "unpacked_bytes" else data.get("protobuf", data)
+                target[key] = True if key == "schema_version" else float(target[key])
+
+                def read(file, *args, **kwargs):
+                    return json.dumps(data) if file.resolve() == path.resolve() else original(file, *args, **kwargs)
+
+                with self.subTest(name=name, key=key), patch.object(Path, "read_text", read), self.assertRaises(AssertionError):
+                    runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
+
     def test_archive_identity(self):
         # Keep hashes, URLs and sizes self-consistent while changing the mapping.
         original = Path.read_text

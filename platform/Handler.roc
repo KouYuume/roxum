@@ -131,7 +131,9 @@ Handler(model, tag, provided) := [
 	}
 
 	## Why a streaming request ended before `done!` ran.
-	StreamEnd := [BadRequest, TooLarge, TimedOut, Failed, Rejected]
+	## MultipartRejected means the adapter already cleaned up its inner state.
+	## Wrappers must release their own resources and forward the reason unchanged.
+	StreamEnd := [BadRequest, TooLarge, TimedOut, Failed, Rejected, MultipartRejected]
 
 	## A streaming handler in progress, with its state inside.
 	Sink := {

@@ -3,16 +3,14 @@
 one backend and allocator."""
 import gzip
 import http.client
-import os
 import pathlib
-import signal
 import socket
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, expect_clean_shutdown, read_port, ready_workers  # noqa: E402
 
 JSON = {"content-type": "application/json"}
 FORM = {"content-type": "application/x-www-form-urlencoded"}
@@ -267,7 +265,7 @@ def first_status_withheld(port, path, headers, length=3):
 
 def main():
     server = subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
+    with expect_clean_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         for method, path, headers, body, status, expected in CASES:
@@ -309,27 +307,30 @@ def main():
                 data += piece
         if not data.endswith(b"title=1;icon=3;tags=1;tags=1;"):
             raise RuntimeError(f"byte by byte: {data!r}")
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=10) != 0:
-            raise RuntimeError(f"server shutdown returned {server.returncode}")
-        stderr = server.stderr.read()
-        # The byte-by-byte upload above adds one successful request outside CASES.
-        uploads = [status for _, path, _, _, status, _ in CASES
-                   if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes")]
-        if stderr.count("multipart-test-begin") != len(uploads) - uploads.count(415) + 1:
-            raise RuntimeError(f"expected 415 before the upload callback: {stderr!r}")
-        if (stderr.count("multipart-test-done") != uploads.count(200) + 1
-                or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413) + uploads.count(422)
-                or "multipart-test-unexpected" in stderr):
-            raise RuntimeError(f"unexpected multipart callbacks: {stderr!r}")
-        for state in ["last=7;"] + [state for _, _, _, state in REJECTED_UPLOADS]:
-            if stderr.count(f"multipart-test-rejected {state}\n") != 1:
-                raise RuntimeError(f"expected one multipart abort with {state!r}: {stderr!r}")
-        check_contract_markers(stderr, len(CASES) + 5)
-    finally:
-        if server.poll() is None:
-            os.killpg(server.pid, signal.SIGKILL)
-            server.wait(timeout=10)
+    stderr = server.stderr.read()
+    # The byte-by-byte upload above adds one successful request outside CASES.
+    uploads = [status for _, path, _, _, status, _ in CASES
+               if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes")]
+    if stderr.count("multipart-test-begin") != len(uploads) - uploads.count(415) + 1:
+        raise RuntimeError(f"expected 415 before the upload callback: {stderr!r}")
+    # A parser error detected at EOF has already entered the wrapper's done!.
+    uploads_log = stderr.split("multipart-test-begin")[1:]
+    for upload in uploads_log:
+        if upload.count("outer-upload-abort") + upload.count("outer-upload-done") != 1:
+            raise RuntimeError(f"expected one outer cleanup: {upload!r}")
+    for _, _, reply, state in REJECTED_UPLOADS:
+        reason = "middleware" if reply in (b"stage", b"finish") else "multipart"
+        marker = f"multipart-test-rejected {state}\n"
+        if not any(marker in log and f"outer-upload-abort {reason}\n" in log for log in uploads_log):
+            raise RuntimeError(f"expected {reason} rejection for {state!r}: {stderr!r}")
+    if (stderr.count("multipart-test-done") != uploads.count(200) + 1
+            or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413) + uploads.count(422)
+            or "multipart-test-unexpected" in stderr):
+        raise RuntimeError(f"unexpected multipart callbacks: {stderr!r}")
+    for state in ["last=7;"] + [state for _, _, _, state in REJECTED_UPLOADS]:
+        if stderr.count(f"multipart-test-rejected {state}\n") != 1:
+            raise RuntimeError(f"expected one multipart abort with {state!r}: {stderr!r}")
+    check_contract_markers(stderr, len(CASES) + 5)
 
 
 if __name__ == "__main__":

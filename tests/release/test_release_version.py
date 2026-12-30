@@ -40,6 +40,14 @@ class Sections(unittest.TestCase):
             with self.subTest(wrapper=wrapper), self.assertRaises(Invalid):
                 release_version.release_version(manifest(), text)
 
+    def test_wrapped_raw_elements_retain_their_text_rules(self):
+        for tag in ("style", "script", "textarea"):
+            for prefix, suffix in (("", ""), ("<span>", "</span>"), ("<br>", "")):
+                for body in ("<!-- -->", "\n  sample"):
+                    item = f"- {prefix}<{tag}>\n  {body}\n  </{tag}>{suffix}"
+                    with self.subTest(item=item):
+                        self.assertEqual(release_version.has_entries(item), tag == "textarea")
+
     def test_empty_preformatted_item_has_no_change_text(self):
         self.assertFalse(release_version.has_entries("- <pre>\n  </pre>"))
         self.assertTrue(release_version.has_entries("- <pre>\n  Changed\n  </pre>"))
@@ -345,6 +353,27 @@ class ReleaseVersion(unittest.TestCase):
                     self.assert_entry_visibility(item, visible)
         self.assertFalse(release_version.has_entries(f"- <span>{link}</span>"))
         self.assertFalse(release_version.has_entries("- <div>\n  &nbsp;<!-- draft -->\n  </div>"))
+
+    def test_raw_text_keeps_the_enclosing_markdown_context(self):
+        for tag in ("style", "script"):
+            for gap in ("", "\n  ", "\n\n  "):
+                raw = f"<{tag}>{gap}hidden</{tag}>"
+                with self.subTest(raw=raw):
+                    self.assert_entry_visibility(f"- <span>{raw}</span> []()", False)
+                    self.assert_entry_visibility(f"- <br>{raw} [](/guide)", False)
+                    self.assert_entry_visibility(f"- <span>{raw}</span> [Fix](/guide)", True)
+            self.assert_entry_visibility(f"- <div><{tag}>hidden</{tag}>\n  []()\n  </div>", True)
+
+    def test_paragraph_after_multiline_inline_element(self):
+        for tag in ("script", "style"):
+            item = f"- <span><{tag}>\n  hidden</{tag}></span>"
+            self.assert_entry_visibility(item + "\nActual fix", True)
+            self.assert_entry_visibility(item + "\n\nActual fix", False)
+            for indent in (3, 4, 5):
+                with self.subTest(tag=tag, indent=indent):
+                    link = " " * (2 + indent) + "[](/ref)"
+                    self.assert_entry_visibility(item + "\n" + link, False)
+                    self.assert_entry_visibility(item + "\n\n" + link, indent >= 4)
 
     def test_raw_html_boundaries_in_release_and_pending_notes(self):
         for item, visible in (

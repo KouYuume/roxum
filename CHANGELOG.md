@@ -6,8 +6,10 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Handler.StreamEnd` adds `MultipartRejected`. Streaming wrappers must release their own resources and forward this reason unchanged to the wrapped `abort!`.
+- TOML offset date-times reject second 60 outside the final UTC minute of a month.
 - `Reply` adds the platform marker `ChunkAborted` for multipart chunk rejections. Forward or decorate rejected replies so cleanup runs once, including through streaming callback wrappers.
-- roxum-postgres omits server message text from login and query errors and rejects statement timeouts that leave no room for the host grace period.
+- roxum-postgres omits server message text from login and query errors and rejects statement timeouts above PostgreSQL’s limit of 2,147,483,647 ms.
 - roxum-postgres rejects manual SAVEPOINT and RELEASE on a managed Tx. Use nested transaction callbacks to keep rollback scopes independent.
 - Multipart.streaming matches Content-Type field names without regard to ASCII case for requests constructed in Roc.
 - File replies cap Last-Modified at an earlier valid Date supplied by the application.
