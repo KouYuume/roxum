@@ -211,11 +211,13 @@ def consume_emphasis(content, marker, markers):
     return True
 
 
-def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False):
+def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False, stop_at_raw=False):
     """Return the end of empty content, or None for visible text or incomplete markup."""
     invisible = EMPTY_HTML if raw_html else EMPTY_INLINE
     markers = []
     while pos < len(content):
+        if stop_at_raw and RAW_START.match(content, pos):
+            return None if markers else pos
         if element := RAW_ELEMENT.match(content, pos):
             if element[1].lower() == "textarea":
                 text = ENTITY.sub(lambda match: html.unescape(match[0]), element[2])
@@ -249,12 +251,12 @@ def empty_inline_end(content, pos, references, *, in_label=False, raw_html=False
                     return None
                 pos = suffix.end()
             elif link := REFERENCE_LINK.match(content, end):
-                if label_key(link[1]) not in references:
+                if references is not None and label_key(link[1]) not in references:
                     return None
                 pos = link.end()
             else:
                 # Collapsed and shortcut references reuse the link text as label.
-                if label_key(content[pos + 1:end]) not in references:
+                if references is not None and label_key(content[pos + 1:end]) not in references:
                     return None
                 pos = end + 1
                 if content.startswith("[]", pos):
@@ -277,19 +279,6 @@ class ChangelogLine(NamedTuple):
 
 TAG_START = re.compile(r"<!--|</?([a-z][a-z0-9:-]*)(?=[\s/>]|$)", re.IGNORECASE)
 TAG_END = re.compile(r"""(?:[^<>"']|"[^"]*"|'[^']*')*(>|(?=<))""")
-
-
-def starts_raw_element(content):
-    # A wrapper or line break can precede a multiline raw element in a list.
-    pos = 0
-    while not RAW_START.match(content, pos):
-        prefix = EMPTY_HTML.match(content, pos) or ENTITY.match(content, pos)
-        if not prefix:
-            return False
-        if content[pos] == "&" and not BLANK_TEXT.fullmatch(html.unescape(prefix[0])):
-            return False
-        pos = prefix.end()
-    return True
 
 
 def scan_html(content, blocks):
@@ -498,8 +487,10 @@ def changelog_lines(lines):
             continue
         # A prefixed raw element can span lines without turning surrounding
         # Markdown into literal text. Block wrappers are handled above.
-        if starts_raw_element(content):
-            unfinished = scan_html(content, blocks)
+        # Forward references are resolved later by has_entries.
+        start = empty_inline_end(content, 0, None, stop_at_raw=True) if RAW_START.search(content) else None
+        if start is not None and start < len(content):
+            unfinished = scan_html(content[start:], blocks)
             if blocks or RAW_START.match(unfinished):
                 pending_tag = unfinished
                 inline_raw = True

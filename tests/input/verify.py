@@ -312,7 +312,9 @@ def main():
     uploads = [(body, status, expected) for _, path, _, body, status, expected in CASES
                if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes") and status != 415]
     uploads.append((FORM_BODY, 200, None))
-    logs = stderr.split("multipart-test-begin")[1:]
+    preamble, *logs = stderr.split("multipart-test-begin")
+    if "outer-upload-" in preamble or "multipart-test-" in preamble:
+        raise RuntimeError(f"upload callback before begin: {preamble!r}")
     if len(logs) != len(uploads):
         raise RuntimeError(f"expected 415 before the upload callback: {stderr!r}")
     states = {body: state for _, body, _, state in REJECTED_UPLOADS}

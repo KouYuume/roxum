@@ -15,6 +15,12 @@ fn envStr(name: [*:0]const u8) ?[]const u8 {
     return std.mem.span(raw);
 }
 
+fn finishRequest(host: *HostAllocator, request_index: usize) !void {
+    host.enterDomain(Domain.persistent);
+    host.resetRequestArena();
+    if (host.generation != request_index + 1) return error.WrongRequestGeneration;
+}
+
 pub fn main() !void {
     const mode: Mode = blk: {
         const s = envStr("MB2_MODE") orelse break :blk Mode.arena;
@@ -75,8 +81,7 @@ pub fn main() !void {
             } else if (std.mem.eql(u8, kind, "double-free") and req == 0) {
                 host.dealloc(buf, 8);
                 host.dealloc(buf, 8);
-                host.enterDomain(Domain.persistent);
-                host.resetRequestArena();
+                try finishRequest(&host, req);
                 continue;
             } else if (std.mem.eql(u8, kind, "uaf") and req == 0) {
                 // Simulate the next generation with a live allocation. Restore
@@ -97,8 +102,7 @@ pub fn main() !void {
             host.dealloc(buf, 8);
         }
 
-        host.enterDomain(Domain.persistent);
-        host.resetRequestArena();
+        try finishRequest(&host, req);
 
         if (!std.mem.eql(u8, model_bytes[0..5], "MODEL")) {
             std.debug.print("🔴 Model broke after the arena reset (the R13 use-after-free)\n", .{});
