@@ -40,7 +40,7 @@ Respond :: [].{
 			}
 			Full(response) => response
 			Err(error) => error_response(error)
-			Compressible(_, inner) => Respond.to_response(inner)
+			ChunkAborted(inner) | Compressible(_, inner) => Respond.to_response(inner)
 			# The head of a streamed body; the platform writes the body.
 			Writes(_, _) | File(_, _) => Http.Response.{ status: 200, headers: [], body: Http.ResponseBody.Empty }
 		}

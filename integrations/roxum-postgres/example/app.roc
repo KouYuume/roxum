@@ -348,9 +348,9 @@ open_transactions! = |model, _context| {
 describe = |result|
 	match result {
 		Ok(_) => "ok"
-		Err(PostgresQueryFailed({ code, .. })) => "PostgresQueryFailed ${code}"
+		Err(PostgresQueryFailed({ code, message: "statement failed", .. })) => "PostgresQueryFailed ${code}"
 		Err(PostgresDecodeFailed(message)) => "PostgresDecodeFailed ${message}"
-		Err(PostgresLoginFailed(_)) => "PostgresLoginFailed"
+		Err(PostgresLoginFailed("server rejected login")) => "PostgresLoginFailed"
 		Err(PostgresTlsFailed) => "PostgresTlsFailed"
 		Err(PostgresTlsRefused) => "PostgresTlsRefused"
 		Err(PostgresTransactionEnded) => "PostgresTransactionEnded"

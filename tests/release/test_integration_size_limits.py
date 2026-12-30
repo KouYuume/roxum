@@ -22,6 +22,25 @@ class IntegrationSizeLimits(unittest.TestCase):
                 os.environ, {"ROC_BIN": packager.roc_compiler(), "PATH": empty_path}):
             runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
 
+    def test_wire_size_matches_extracted_bytes(self):
+        original = Path.read_text
+        size = json.loads((packager.OUTPUT / "protobuf.json").read_text())["wire"]["unpacked_bytes"]
+        both = ("release.json", "protobuf.json")
+        cases = [(both, value) for value in (-1, 0, size - 1, size + 1, float(size))]
+        # Numeric equality between the manifests can mask a type mismatch.
+        cases.extend(((name,), float(size)) for name in both)
+        for files, declared in cases:
+            def read(path, *args, **kwargs):
+                text = original(path, *args, **kwargs)
+                if path.name in files:
+                    data = json.loads(text)
+                    data.get("protobuf", data)["wire"]["unpacked_bytes"] = declared
+                    return json.dumps(data)
+                return text
+
+            with self.subTest(files=files, size=declared), patch.object(Path, "read_text", read), self.assertRaises(AssertionError):
+                runpy.run_path(str(ROOT / "tests/release/verify_metadata.py"))
+
     def test_archive_identity(self):
         # Keep hashes, URLs and sizes self-consistent while changing the mapping.
         original = Path.read_text

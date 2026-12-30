@@ -45,8 +45,10 @@ An empty result returns an empty list without checking the column names.
 - Parameters (`Postgres.Param.Int`, `Text`, `Float`, `Bool`, `Bytes`, `Null`) travel apart from the SQL in the
   extended query protocol, so values never become SQL text
 - `execute!` returns the number of rows a statement changed
-- Errors name the row and column but never the value. A failed statement is
-  `PostgresQueryFailed({ code, message, constraint })`, where `code` is the SQLSTATE (`23505` for a unique
+- Row decoding errors identify the row and column when available. A missing or NULL required field
+  reports only the column name. The client discards server login and query messages, including DETAIL,
+  because they can contain values. A failed statement is
+  `PostgresQueryFailed({ code, message, constraint })`, where `message` is `statement failed` and `code` is the SQLSTATE (`23505` for a unique
   violation)
 
 Both hex and escape output for PostgreSQL `bytea` decode to `List(U8)`.

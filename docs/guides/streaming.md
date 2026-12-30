@@ -229,9 +229,8 @@ upload = Handler.streaming(Handler.Streaming.{
   (`BadRequest`), the body passed its limit (`TooLarge`), the body timeout passed (`TimedOut`), a host failure
   (`Failed`), or a stage or `chunk!` rejected it (`Rejected`). The platform answers with the matching status. It
   does not run after a handler crash or an HTTP/2 transport reset, timeout or disconnect.
-- Leave `chunk_rejection` at its default `Abort` for automatic cleanup. Use `AlreadyAborted` only if
-  `chunk!` calls `abort!` itself before every rejection, as `Multipart.streaming` does. Middleware
-  rejections still invoke `abort!` automatically.
+- When wrapping `Multipart.streaming`, forward or decorate the rejected reply. Replacing it
+  discards the indication that the multipart callbacks already ran cleanup.
 
 `AfterBody` stages do not run for a streaming handler: there is no whole body to give them.
 

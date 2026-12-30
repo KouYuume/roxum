@@ -368,6 +368,14 @@ class ReleaseVersion(unittest.TestCase):
             with self.subTest(item=item):
                 self.assert_entry_visibility(item, visible)
 
+    def test_raw_text_after_block_comment(self):
+        for comment in ("<!-- draft -->", "<!-- draft\n  -->"):
+            for tag, text in (("script", "example()"), ("style", "p {}"), ("textarea", "<b></b>")):
+                for prefix in ("", "<span></span>", "<br>"):
+                    with self.subTest(comment=comment, tag=tag, prefix=prefix):
+                        item = f"- {comment} {prefix}<{tag}>\n  {text}\n  </{tag}>"
+                        self.assert_entry_visibility(item, tag == "textarea")
+
     def test_comment_closing_line_keeps_literal_markdown(self):
         link = '[](/guide "Fix timeout")'
         for comment in ("<!-- draft -->", "<!-- draft\n  -->"):

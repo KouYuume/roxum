@@ -1,7 +1,10 @@
 import os
 import signal
 import subprocess
+import sys
 import unittest
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -56,6 +59,31 @@ class CompletionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "workers"):
                 stop(process, timeout=0)
             kill.assert_called_with(123, signal.SIGKILL)
+
+    @patch("roxum_process.os.killpg")
+    @patch("roxum_process.stop", side_effect=RuntimeError("server workers did not stop"))
+    def test_example_verifiers_propagate_worker_shutdown_failure(self, shutdown, _kill):
+        root = Path(__file__).resolve().parents[2] / "integrations"
+        for name in ("normalize-path", "cors", "set-header", "proxy-headers", "trace"):
+            spec = spec_from_file_location(name, root / f"roxum-{name}/example/verify.py")
+            example = module_from_spec(spec)
+            spec.loader.exec_module(example)
+            shutdown.reset_mock()
+            with (
+                self.subTest(name=name),
+                patch.object(sys, "argv", ["verify.py", "app"]),
+                patch.object(subprocess, "Popen") as launch,
+                patch.object(example, "read_port"),
+                patch.object(example, "ready_workers"),
+                patch.object(example, "request", create=True, return_value=("id", "body")),
+            ):
+                launch.return_value.wait.return_value = 0
+                with self.assertRaisesRegex(RuntimeError, "workers did not stop"):
+                    if name == "proxy-headers":
+                        example.run("app", lambda *_: None)
+                    else:
+                        example.main()
+                shutdown.assert_called_once_with(launch.return_value)
 
     def test_connection_identity_and_close(self):
         original = object()

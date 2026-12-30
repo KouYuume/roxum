@@ -17,6 +17,7 @@ output = Path('zig-out/release')
 release = json.loads((output / 'release.json').read_text())
 protobuf = json.loads((output / 'protobuf.json').read_text())
 assert release['protobuf'] == protobuf
+assert type(release['protobuf']['wire']['unpacked_bytes']) is int
 assert protobuf['version'] == protobuf['generator_version']
 assert protobuf['roc_revision'] == Path('.roc-revision').read_text().strip()
 manifest = Path('libraries/roc-protobuf/compatibility.json')
@@ -29,10 +30,10 @@ for kind in ('wire', 'source'):
     artifact = output / item['file']
     assert item['url'].endswith('/' + item['file'])
     assert hashlib.sha256(artifact.read_bytes()).hexdigest() == item['sha256']
-assert protobuf['wire']['unpacked_bytes'] <= protobuf['max_unpacked_bytes']
+wire = protobuf['wire']
+assert type(wire['unpacked_bytes']) is int and 0 < wire['unpacked_bytes'] <= protobuf['max_unpacked_bytes']
 notes = (output / 'release-notes.md').read_text()
 assert protobuf['wire']['url'] in notes and protobuf['source']['url'] in notes
-print('PASS Protobuf release metadata and artifact hashes')
 
 contract = json.loads(Path('integrations/compatibility.json').read_text())
 assert release['version'] == contract['core']['version']
@@ -43,18 +44,21 @@ assert len(published) == len(official)
 assert {item['name'] for item in published} == set(official)
 
 
-def check_package(item, package, extracted):
+def check_package(item, package, extracted, *, standalone=False):
     files = {path.relative_to(extracted) for path in extracted.rglob('*') if path.is_file()}
-    assert files == {path.relative_to(package) for path in package.rglob('*.roc')}, item['name']
+    sources = {path.relative_to(package): path for path in package.rglob('*.roc')}
+    if standalone:
+        sources[Path('LICENSE')] = Path('LICENSE')
+    assert files == sources.keys(), item['file']
     size = 0
     for name in files:
-        source = (package / name).read_bytes()
-        if name == Path('main.roc'):
+        source = sources[name].read_bytes()
+        if not standalone and name == Path('main.roc'):
             source = source.replace(b'pf: platform "../../../platform/main.roc"',
                                     ('pf: platform "' + release['platform']['url'] + '"').encode())
-        assert (extracted / name).read_bytes() == source, (item['name'], name)
+        assert (extracted / name).read_bytes() == source, (item['file'], name)
         size += len(source)
-    assert size == item['unpacked_bytes'], item['name']
+    assert size == item['unpacked_bytes'], item['file']
 
 
 archives = [item['file'] for item in [release['platform'], protobuf['wire'], *published]]
@@ -63,9 +67,11 @@ assert set(archives) == {path.name for path in output.glob('*.tar.zst')}
 # Use the selected compiler's Zstandard support, including on GNU tar hosts
 # without a separate zstd executable. Roc creates one directory per bundle.
 with tempfile.TemporaryDirectory() as directory:
-    bundles = [(output / item['file']).absolute() for item in published]
+    bundles = [(output / item['file']).absolute() for item in [wire, *published]]
     subprocess.run([release_helpers.roc_compiler(), 'unbundle', *bundles],
                    cwd=directory, stdout=subprocess.DEVNULL, check=True)
+    check_package(wire, Path('libraries/roc-protobuf/package'),
+                  Path(directory) / wire['file'].removesuffix('.tar.zst'), standalone=True)
     for item in published:
         expected = official[item['name']]
         assert item['version'] == expected['version']
@@ -77,4 +83,4 @@ for item in [release['platform'], *published]:
     assert item['url'].endswith('/' + item['file'])
     assert hashlib.sha256((output / item['file']).read_bytes()).hexdigest() == item['sha256']
     assert item['url'] in notes
-print('PASS platform and integration release metadata and artifact hashes')
+print('PASS Protobuf, platform and integration release metadata and artifact hashes')

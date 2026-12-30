@@ -174,8 +174,9 @@ On an established TLS connection, a read that reaches EOF without a TLS
 `close_notify` alert returns `PostgresFailed`. A clean TLS shutdown during
 a read returns `PostgresClosed`.
 
-Messages name the column or the constraint but never the values: PostgreSQL's `DETAIL` field, which often contains
-values, is not read. In an adapter, map the database's errors to what the core understands (`Unavailable` in the
+Query failures retain SQLSTATE and the constraint name. The message is `statement failed`.
+Login errors from the server use `server rejected login`. Both the primary message and DETAIL
+can include parameter values, so the client discards both. In an adapter, map the database's errors to what the core understands (`Unavailable` in the
 examples) and log which query failed.
 
 ## Connections and session state
@@ -185,7 +186,7 @@ examples) and log which query failed.
 - A connection left inside a transaction (a bare `BEGIN` through `execute!`) is closed instead of returned
 - A connection the server closed while it sat idle is replaced before it is lent
 - Each statement has `statement_timeout_milliseconds`: PostgreSQL's `statement_timeout`, and the host waits a second
-  longer for the answer
+  longer for the answer. The pool rejects a timeout above U64.max − 1,000 with `PostgresInvalidConfig`
 
 ## Testing
 

@@ -5,6 +5,15 @@ The host owns sockets, deadlines, HTTP framing, and backpressure. Applications r
 The lifecycle below describes HTTP/1. The [HTTP/2 streaming contract](http2-streaming.md)
 describes its production input, callback writer and duplex coordination.
 
+## Request callback cleanup
+
+When a chunk callback rejects input, the pipeline normally calls `abort!` with the state
+from before the chunk. A single multipart chunk can advance through several successful
+callbacks before rejection. The multipart adapter calls `abort!` with the most recent
+state and wraps the rejection in `Reply.ChunkAborted`. The pipeline consumes this marker
+before response middleware runs, preserving any reply wrappers. A middleware rejection
+before the chunk callback still requires pipeline cleanup.
+
 ## Response lifecycle
 
 Validate the entire response head before sending any bytes. The writer callback emits chunks under the response-write deadline; a blocked write yields the request fiber. Empty writes do not emit an HTTP terminal chunk. When the callback returns `Ok({})`, HTTP/1.1 receives the terminal chunk and the connection follows its persistence policy. Returning `Err(StreamClosed)` aborts the response: the connection closes without a terminal chunk.

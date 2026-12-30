@@ -40,7 +40,6 @@ Multipart :: [].{
 					Ok({ parser: MultipartBody.new(boundary, callbacks.limits), inner })
 				}
 			},
-		chunk_rejection: AlreadyAborted,
 		chunk!: |state, bytes|
 			match MultipartBody.feed(state.parser, bytes) {
 				Err(failure) => reject!(callbacks.abort!, state.inner, failure_reply(failure))
@@ -63,7 +62,10 @@ Multipart :: [].{
 			},
 		done!: |model, state|
 			match MultipartBody.finish(state.parser) {
-				Err(failure) => reject!(callbacks.abort!, state.inner, failure_reply(failure))
+				Err(failure) => {
+					(callbacks.abort!)(state.inner, Handler.StreamEnd.Rejected)
+					Err(failure_reply(failure))
+				}
 				Ok({}) => (callbacks.done!)(model, state.inner)
 			},
 		abort!: |state, reason| (callbacks.abort!)(state.inner, reason),
@@ -72,7 +74,7 @@ Multipart :: [].{
 
 reject! = |abort!, inner, reply| {
 	abort!(inner, Handler.StreamEnd.Rejected)
-	Err(reply)
+	Err(Reply.ChunkAborted(reply))
 }
 
 failure_reply = |failure|

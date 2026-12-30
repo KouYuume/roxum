@@ -173,6 +173,23 @@ stream! = |layers, begin!, model, head, request| {
 	}
 }
 
+# A forwarding callback can decorate the rejection. Remove the marker
+# before response middleware sees it, retaining the wrapper order.
+aborted_reply : Reply -> Try(Reply, [NeedsAbort])
+aborted_reply = |reply|
+	match reply {
+		ChunkAborted(inner) => Ok(inner)
+		WithStatus(status, inner) => Ok(Reply.WithStatus(status, aborted_reply(inner)?))
+		WithHeaders(headers, inner) => Ok(Reply.WithHeaders(headers, aborted_reply(inner)?))
+		WithTrailers(trailers, inner) => Ok(Reply.WithTrailers(trailers, aborted_reply(inner)?))
+		ReplaceHeaders(headers, inner) => Ok(Reply.ReplaceHeaders(headers, aborted_reply(inner)?))
+		Compressible(options, inner) => Ok(Reply.Compressible(options, aborted_reply(inner)?))
+		_ => Err(NeedsAbort)
+	}
+
+expect aborted_reply(Reply.text("x").with_status(422)).is_err()
+expect aborted_reply(Reply.ChunkAborted(Reply.text("x")).with_status(422)).map_ok(Reply.status_code) == Ok(422)
+
 feed_part! = |layers, checks, sink, bytes| {
 	passed = match pass_checks(checks, bytes) {
 		Err(stopped) => {
@@ -182,10 +199,14 @@ feed_part! = |layers, checks, sink, bytes| {
 		Ok(value) => value
 	}
 	match sink.chunk!(passed.bytes) {
-		Err(reply) => {
-			sink.reject_chunk!()
-			Err({ at: List.len(layers), reply })
-		}
+		Err(reply) =>
+			match aborted_reply(reply) {
+				Ok(cleaned) => Err({ at: List.len(layers), reply: cleaned })
+				Err(NeedsAbort) => {
+					sink.abort!(Handler.StreamEnd.Rejected)
+					Err({ at: List.len(layers), reply })
+				}
+			}
 		Ok(next) => Ok({ checks: passed.checks, sink: next })
 	}
 }

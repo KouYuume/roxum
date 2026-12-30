@@ -2,7 +2,6 @@
 import http.client
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -10,7 +9,7 @@ import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import read_port, ready_workers  # noqa: E402
+from roxum_process import expect_clean_shutdown, read_port, ready_workers  # noqa: E402
 
 GENERATED_ID = re.compile(r"[0-9a-f]{32}")
 CONTRACT_MARKER = "roxum-contract-request-ok"
@@ -84,7 +83,7 @@ def main():
             text=True,
             start_new_session=True,
         )
-        try:
+        with expect_clean_shutdown(server):
             port = read_port(server)
             ready_workers(server)
             markers = ContractMarkers(log.name)
@@ -109,14 +108,6 @@ def main():
                     ("GET", "/error", 418),
                 ]
             }
-
-            os.killpg(server.pid, signal.SIGTERM)
-            if server.wait(timeout=6) != 0:
-                raise RuntimeError(f"server shutdown returned {server.returncode}")
-        finally:
-            if server.poll() is None:
-                os.killpg(server.pid, signal.SIGKILL)
-                server.wait(timeout=6)
 
         # The host's default (`Server.RequestIdSource.Generate`) does not trust
         # the client: even a valid ID of the maximum length is not used. Which

@@ -213,7 +213,11 @@ profile! = |_model, { form: Extract.Multipart.(form) }| {
 	Ok(Reply.text("${form.title}|${filename}|${kind}|${form.icon.bytes.len().to_str()}|${tags}"))
 }
 
-upload = MethodRouter.post(Handler.streaming(Multipart.streaming(uploads)))
+# Forwarding all callbacks must preserve exactly-once rejection cleanup.
+forward = |Handler.Streaming.{ begin!, chunk!, done!, abort! }|
+	Handler.Streaming.{ begin!, chunk!, done!, abort! }
+
+upload = MethodRouter.post(Handler.streaming(forward(Multipart.streaming(uploads))))
 
 # The host lowercases wire names. Add a mixed-case field in Roc so the
 # streaming handler receives the original spelling alongside any wire field.

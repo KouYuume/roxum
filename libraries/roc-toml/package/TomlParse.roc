@@ -212,8 +212,7 @@ insert_dotted = |table, keys, full, value|
 					} else {
 						(_, existing) = entries.get(index) ?? (key, value)
 						updated = match existing {
-							Branch({ entries: inner, kind: Dotted }) => insert_dotted(Branch({ entries: inner, kind: Dotted }), rest, full, value)?
-							Branch({ entries: inner, kind: Implicit }) => insert_dotted(Branch({ entries: inner, kind: Dotted }), rest, full, value)?
+							Branch({ entries: inner, kind: Dotted }) | Branch({ entries: inner, kind: Implicit }) => insert_dotted(Branch({ entries: inner, kind: Dotted }), rest, full, value)?
 							Branch({ kind: Inline, .. }) => return Err("key ${dotted(full)} adds to an inline table")
 							Branch(_) => return Err("key ${dotted(full)} adds to a table defined by a header")
 							Tables(_) => return Err("key ${dotted(full)} adds to an array of tables")
@@ -1008,6 +1007,11 @@ expect {
 	])
 	TomlParse.parse(text) == Ok(expected)
 }
+
+# Dotted keys extend both dotted and implicit parents, making them explicit.
+expect TomlParse.parse("a.b = 1\na.c = 2").is_ok()
+expect TomlParse.parse("[a.b.c]\n[a]\nb.d = 1").is_ok()
+expect TomlParse.parse("[a.b.c]\n[a]\nb.d = 1\n[a.b]").is_err()
 
 # Strings: escapes, \u, multi-line with line-ending backslash, literal forms.
 expect {

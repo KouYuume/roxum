@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- `Reply` adds the platform marker `ChunkAborted` for multipart chunk rejections. Forward or decorate rejected replies so cleanup runs once, including through streaming callback wrappers.
+- roxum-postgres omits server message text from login and query errors and rejects statement timeouts that leave no room for the host grace period.
 - roxum-postgres rejects manual SAVEPOINT and RELEASE on a managed Tx. Use nested transaction callbacks to keep rollback scopes independent.
 - Multipart.streaming matches Content-Type field names without regard to ASCII case for requests constructed in Roc.
 - File replies cap Last-Modified at an earlier valid Date supplied by the application.
@@ -97,7 +99,6 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Added
 
-- `Handler.Streaming.chunk_rejection` defaults to `Abort`. Use `AlreadyAborted` when the chunk callback handles rejection cleanup itself.
 - `Secret.is_http_field_value!` checks whether a host-held secret is valid in an HTTP field value without returning its bytes.
 
 ### Fixed
