@@ -40,7 +40,7 @@ init! = |{}| {
 	}
 	settings : { path : Str, metrics_path : Try(Str, [Missing]), execution_milliseconds : Try(U64, [Missing]), http1 : Try(Bool, [Missing]), body_bytes : Try(U64, [Missing]), body_milliseconds : Try(U64, [Missing]), write_milliseconds : Try(U64, [Missing]), maximum_streams : Try(U64, [Missing]), drain_milliseconds : Try(U64, [Missing]) }
 	settings = Config.load!(base_text).map_err(|ConfigErr(message)| StartupErr(message))?
-	limiter = match Concurrency.new!({ max_keys: 1 }) {
+	limiter = match Concurrency.new!({ max_keys: 32 }) {
 		Ok(value) => value
 		Err(_) => return Err(StartupErr("limiter initialization failed"))
 	}
@@ -158,7 +158,7 @@ routes = {
 }
 
 half_close! = |Model.(state), head| {
-	Concurrency.acquire!(state.limiter, "cancel-key", 1).map_err(|_| Reply.status(429))?
+	Concurrency.acquire!(state.limiter, head.request_id, 1).map_err(|_| Reply.status(429))?
 	mode = Str.from_utf8_lossy(head.query)
 	if mode == "expiry" {
 		RequestExecution.limit_with_trailers!(500_000_000, [ResponseHeader.{ name: HeaderName.("x-result"), value: "expired" }]).map_err(|_| Reply.status(500))?
@@ -510,7 +510,8 @@ wait_and_answer! = |Model.(state), context| {
 		return Ok(Reply.text(count.to_str()))
 	}
 	if context.request.path == "/cancel" or context.request.path == "/permit" or context.request.path == "/tcp-cancel" or path == "/execution-limit" {
-		match Concurrency.acquire!(state.limiter, "cancel-key", 1) {
+		key = if path == "/permit" and !context.request.query.is_empty() { Str.from_utf8_lossy(context.request.query) } else { "cancel-key" }
+		match Concurrency.acquire!(state.limiter, key, 1) {
 			Ok({}) => {}
 			Err(_) => return Ok(Reply.text("busy").with_status(429))
 		}

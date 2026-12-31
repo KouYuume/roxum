@@ -1,4 +1,4 @@
-"""Local wire fixtures for failed logins and whole-exchange deadlines.
+"""Local wire fixtures for logins, statement boundaries and exchange deadlines.
 
 Real PostgreSQL normally closes failed logins and enforces statement_timeout,
 which can hide client cleanup and slow-delivery bugs. These peers keep the
@@ -183,6 +183,17 @@ def scram_reply(mode):
     return peer
 
 
+def parameter_limit(listener):
+    with startup(listener) as connection:
+        connection.sendall(auth(0) + message(b"Z", b"I"))
+        # The first Parse after login must be the successful follow-up on this connection.
+        expected = message(b"P", b"\0SELECT 3\0\0\0")
+        if exact(connection, len(expected)) != expected:
+            raise AssertionError("expected only the follow-up statement after parameter rejection")
+        query(connection)
+        connection.sendall(message(b"1") + message(b"2") + message(b"C", b"SELECT 1\0") + message(b"Z", b"I"))
+
+
 def cleanup_failure(failed):
     def peer(listener):
         with startup(listener) as connection:
@@ -212,6 +223,7 @@ def cleanup_failure(failed):
 
 
 def main(executable, tracking):
+    run_case(executable, "parameter limit", parameter_limit, ["ok"], tracking=tracking, path="/parameter-limit")
     for failed in (b"ROLLBACK TO", b"RELEASE"):
         run_case(executable, failed, cleanup_failure(failed), ["3B001"], tracking=tracking, path="/cleanup")
 

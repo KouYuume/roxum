@@ -162,17 +162,18 @@ def signal_group(pgid, sig):
     return True
 
 
-def stop(process, timeout=STOP_TIMEOUT_SECONDS):
+def stop(process, timeout=STOP_TIMEOUT_SECONDS, *, signalled=False):
     """Wait for the entire server session's process group within one deadline."""
     deadline = time.monotonic() + timeout
     if process.poll() is None:
-        signal_group(process.pid, signal.SIGTERM)
+        if not signalled:
+            signal_group(process.pid, signal.SIGTERM)
         try:
             process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             signal_group(process.pid, signal.SIGKILL)
             process.wait(timeout=timeout)
-            raise RuntimeError(f"server did not stop within {timeout} s of SIGTERM")
+            raise RuntimeError(f"server did not stop within {timeout} s of shutdown")
     # A supervisor may exit before its workers. An already exited leader
     # cannot confirm that workers released the listener or other resources.
     while signal_group(process.pid, 0):
@@ -197,6 +198,26 @@ def expect_clean_shutdown(server):
     status = stop(server)
     if status != 0:
         raise RuntimeError(f"server shutdown returned {status}")
+
+
+@contextmanager
+def expect_marker_shutdown(server):
+    """Every expected marker was consumed during the test. Reject leftovers."""
+    with expect_clean_shutdown(server):
+        yield
+    check_contract_markers(server.stderr.read(), 0)
+
+
+@contextmanager
+def concurrent_probe(probe, done):
+    """Propagate errors from a background probe before evaluating its samples."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(probe)
+        try:
+            yield
+        finally:
+            done.set()
+        result.result()
 
 
 def resident_kib(pid):

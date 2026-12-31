@@ -43,6 +43,24 @@ init! = |{}| {
 
 routes : Router(Model, [], {})
 routes = Router.new
+	.route("/parameter-limit", MethodRouter.get(Handler.effectful(|model, _context| {
+		# The first count that cannot fit in Bind must fail before either statement is sent.
+		params = List.repeat(Postgres.Param.Null, 65_536)
+		rows : Try(List({ one : I32 }), _)
+		rows = Postgres.query!(model.db, "SELECT 1 AS one", params)
+		match rows {
+			Err(PostgresTooManyParameters) => {}
+			_ => return Ok(Reply.text("unexpected query result"))
+		}
+		match Postgres.execute!(model.db, "SELECT 2", params) {
+			Err(PostgresTooManyParameters) => {}
+			_ => return Ok(Reply.text("unexpected execute result"))
+		}
+		match Postgres.execute!(model.db, "SELECT 3", []) {
+			Ok(_) => Ok(Reply.text("ok"))
+			Err(_) => Ok(Reply.text("connection unusable"))
+		}
+	})))
 	.route("/cleanup", MethodRouter.get(Handler.effectful(|model, _context| {
 		result = Postgres.transaction!(model.db, |outer| Postgres.transaction!(outer, |_inner| Err(Refused)))
 		match result {

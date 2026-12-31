@@ -1,4 +1,4 @@
-//! Allocation prefixes select the original domain for free and realloc.
+//! Allocation prefixes select the original domain for free.
 //! Tracking detects individual leaks that arena reset would otherwise hide.
 //! Size and metadata occupy the final two prefix words at every alignment.
 const std = @import("std");
@@ -185,29 +185,6 @@ pub const HostAllocator = struct {
                 backing.rawFree(basePtr(ptr, alignment)[0..total], backingAlignment(alignment), @returnAddress());
             },
         }
-    }
-
-    pub fn realloc(self: *Self, ptr: *anyopaque, new_length: usize, alignment: usize) ?*anyopaque {
-        const meta = storedMeta(ptr);
-        const domain = Meta.domainOf(meta);
-        const old_total = storedTotalSize(ptr);
-        const prefix = prefixBytes(alignment);
-
-        const saved = self.current_domain;
-        self.current_domain = domain;
-        defer self.current_domain = saved;
-
-        const new_ptr = self.alloc(new_length, alignment) orelse return null;
-
-        const guard: usize = if (self.mode == .tracking) canary_size else 0;
-        const old_user_len = old_total - prefix - guard;
-        const copy = @min(old_user_len, new_length);
-        const dst: [*]u8 = @ptrCast(new_ptr);
-        const src: [*]const u8 = @ptrCast(ptr);
-        @memcpy(dst[0..copy], src[0..copy]);
-
-        self.dealloc(ptr, alignment);
-        return new_ptr;
     }
 
     pub fn errorCount(self: *const Self) u64 {

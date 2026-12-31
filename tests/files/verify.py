@@ -137,7 +137,7 @@ def request(port, path, headers=None, method="GET"):
     try:
         connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
-        for name in ("date", "etag", "last-modified"):
+        for name in ("date", "etag", "last-modified", "location", "content-range"):
             values = response.headers.get_all(name, [])
             if len(values) > 1:
                 raise RuntimeError(f"{method} {path}: repeated {name}: {values}")
@@ -179,6 +179,18 @@ def check_http_features(port, request=request):
         location = headers.get("location")
         check("static directory redirect", (status, location), (301, path + "/?x=1"))
         check("follow static redirect", request(port, location)[::2], (200, b"<p>index</p>"))
+    # File selection owns the redirect and range fields it generates.
+    status, fields, _ = request(port, "/override/sub?q=1")
+    check("replace redirect", (status, fields.get("location")), (301, "/override/sub/?q=1"))
+    for start, expected in [(4, (206, "bytes 4-4/5")), (5, (416, "bytes */5")), (6, (416, "bytes */5"))]:
+        status, fields, _ = request(port, "/override/a.txt", {"Range": f"bytes={start}-"})
+        check("replace content range", (status, fields.get("content-range")), expected)
+    # Middleware edits the handler view. Final negotiation uses the wire request.
+    for headers, expected in [({}, (200, b"hello")), ({"Range": "bytes=1-2"}, (206, b"el")),
+                              ({"If-None-Match": "*"}, (304, b"")), ({"Accept-Encoding": "*;q=0"}, (406, b""))]:
+        status, fields, body = request(port, "/plain/a.txt", headers)
+        check("handler view", fields.get("x-handler-saw"), "absent")
+        check("file negotiation", (status, body), expected)
     for prefix in ("/serve", "/files"):
         status, headers, body = request(port, f"{prefix}/a.txt")
         check(f"{prefix}: 200", (status, body), (200, b"hello"))

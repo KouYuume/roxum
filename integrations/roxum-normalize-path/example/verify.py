@@ -6,10 +6,10 @@ import sys
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import expect_clean_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_marker_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
 
 
-def request(server, port, method, target, status, body, contract_expected=True):
+def request(server, port, method, target, status, body):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     connection.request(method, target, headers={"Connection": "close"})
     response = connection.getresponse()
@@ -19,7 +19,7 @@ def request(server, port, method, target, status, body, contract_expected=True):
         raise RuntimeError(f"{method} {target}: unexpected status {response.status}")
     if actual_body != body:
         raise RuntimeError(f"{method} {target}: unexpected body {actual_body!r}")
-    if contract_expected and os.environ.get("ROXUM_CONTRACT_ALLOC") == "1":
+    if os.environ.get("ROXUM_CONTRACT_ALLOC") == "1":
         expect_contract_marker(server)
 
 
@@ -31,7 +31,7 @@ def main():
         text=True,
         start_new_session=True,
     )
-    with expect_clean_shutdown(server):
+    with expect_marker_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         request(server, port, "GET", "/", 200, b"root")
@@ -44,8 +44,7 @@ def main():
         # missing-route response use it too.
         request(server, port, "POST", "/users/", 405, b"")
         request(server, port, "GET", "/missing/", 404, b"")
-        # The host rejects `//` before Roc runs, so no request allocation happens.
-        request(server, port, "GET", "//users", 400, b"", contract_expected=False)
+        request(server, port, "GET", "//users", 400, b"")
 
 
 if __name__ == "__main__":

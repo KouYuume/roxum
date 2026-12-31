@@ -1,3 +1,5 @@
+import io
+import threading
 import os
 import signal
 import subprocess
@@ -8,13 +10,40 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from roxum_process import await_contract_markers, check_contract_markers, check_keep_alive, expect_clean_shutdown, expect_contract_marker, resident_kib, stop
+from roxum_process import concurrent_probe, expect_marker_shutdown, await_contract_markers, check_contract_markers, check_keep_alive, expect_clean_shutdown, expect_contract_marker, resident_kib, stop
 
 
 MARKER = b"roxum-contract-request-ok\n"
 
 
 class CompletionTests(unittest.TestCase):
+    def test_background_failure_reaches_caller(self):
+        done = threading.Event()
+
+        def probe():
+            done.wait()
+            raise TimeoutError("probe failed")
+
+        with self.assertRaisesRegex(TimeoutError, "probe failed"):
+            with concurrent_probe(probe, done):
+                pass
+
+    @patch("roxum_process.stop", return_value=0)
+    def test_no_unconsumed_markers(self, _stop):
+        for tracking in ("0", "1"):
+            with patch.dict(os.environ, ROXUM_CONTRACT_ALLOC=tracking):
+                with self.assertRaisesRegex(RuntimeError, "found 1"):
+                    with expect_marker_shutdown(SimpleNamespace(stderr=io.StringIO(MARKER.decode()))):
+                        pass
+
+    @patch("roxum_process.os.killpg")
+    def test_drain_wait_does_not_signal_twice(self, kill):
+        process = SimpleNamespace(pid=123, poll=lambda: None, wait=lambda timeout: 0, returncode=0)
+        with self.assertRaisesRegex(RuntimeError, "workers"):
+            stop(process, timeout=0, signalled=True)
+        kill.assert_any_call(123, signal.SIGKILL)
+        self.assertNotIn((123, signal.SIGTERM), [call.args for call in kill.call_args_list])
+
     @patch("roxum_process.stop")
     def test_shutdown_requires_success_and_preserves_response_errors(self, stop):
         stop.return_value = 0

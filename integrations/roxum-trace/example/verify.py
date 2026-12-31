@@ -9,7 +9,7 @@ import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import expect_clean_shutdown, read_port, ready_workers  # noqa: E402
+from roxum_process import check_contract_markers, expect_clean_shutdown, read_port, ready_workers  # noqa: E402
 
 GENERATED_ID = re.compile(r"[0-9a-f]{32}")
 CONTRACT_MARKER = "roxum-contract-request-ok"
@@ -129,6 +129,7 @@ def main():
         if len(set(generated)) != len(generated):
             raise RuntimeError("generated request IDs were reused")
 
+        check_contract_markers(pathlib.Path(log.name).read_text(), len(generated))
         lines = trace_lines(log.name)
         expected = [
             ("GET", "/request-id", "200", request_id)

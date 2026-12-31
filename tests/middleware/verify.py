@@ -6,7 +6,7 @@ import sys
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import expect_clean_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
+from roxum_process import expect_marker_shutdown, expect_contract_marker, read_port, ready_workers  # noqa: E402
 
 
 def request(port, path, expected_status, expected_body, contract_alloc, server):
@@ -39,7 +39,7 @@ def main():
         text=True,
         start_new_session=True,
     )
-    with expect_clean_shutdown(server):
+    with expect_marker_shutdown(server):
         port = read_port(server)
         ready_workers(server)
         cases = [

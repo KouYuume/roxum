@@ -57,7 +57,7 @@ class FileClient:
                 if getattr(event, "stream_id", None) != stream:
                     continue
                 if isinstance(event, ResponseReceived):
-                    for name in ("date", "etag", "last-modified"):
+                    for name in ("date", "etag", "last-modified", "location", "content-range"):
                         values = [v for k, v in event.headers if k == name]
                         if len(values) > 1:
                             raise RuntimeError(f"{method} {path}: repeated {name}: {values}")

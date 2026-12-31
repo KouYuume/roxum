@@ -57,7 +57,7 @@ FileReply := [].{
 		match answer {
 			Missing => { ..response, status: 404, body: Http.ResponseBody.Empty }
 			Broken => { ..response, status: 500, body: Http.ResponseBody.Empty }
-			Redirect(location) => { ..response, status: 301, headers: with_header(response.headers, "location", location), body: Http.ResponseBody.Empty }
+			Redirect(location) => { ..response, status: 301, headers: set_header(response.headers, "location", location), body: Http.ResponseBody.Empty }
 			Answered(sent) => sent
 		}
 	}
@@ -361,12 +361,12 @@ file_answer! = |request, response, root, path, entry, compression, route| {
 		Unsatisfiable => {
 			..response,
 			status: 416,
-			headers: with_header(with_vary(base_headers), "content-range", "bytes */${chosen.size.to_str()}"),
+			headers: set_header(with_vary(base_headers), "content-range", "bytes */${chosen.size.to_str()}"),
 			body: Http.ResponseBody.Empty,
 		}
 		Whole => stream!(request, { ..response, headers: planned.headers }, 0, chosen.size, planned.gzip, route)
 		Part({ start, length }) => {
-			partial = with_header(planned.headers, "content-range", "bytes ${start.to_str()}-${(start + length - 1).to_str()}/${chosen.size.to_str()}")
+			partial = set_header(planned.headers, "content-range", "bytes ${start.to_str()}-${(start + length - 1).to_str()}/${chosen.size.to_str()}")
 			stream!(request, { ..response, status: 206, headers: partial }, start, length, Bool.False, route)
 		}
 	}
@@ -457,6 +457,11 @@ single_header_value = |request, name|
 		[one] => Ok(Str.from_utf8_lossy(one.value))
 		_ => Err(Repeated)
 	}
+
+set_header = |headers, name, text| {
+	kept = List.drop_if(headers, |field| Http.HeaderName.inner(field.name).caseless_ascii_equals(name))
+	with_header(kept, name, text)
+}
 
 with_header : List(Http.ResponseHeader), Str, Str -> List(Http.ResponseHeader)
 with_header = |headers, name, text|

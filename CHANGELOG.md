@@ -6,6 +6,8 @@ Changes to the roxum platform and its integrations, newest first. The platform a
 
 ### Breaking changes
 
+- File redirects replace application Location fields. File ranges replace application Content-Range fields on 206 and 416.
+- roxum-postgres returns `PostgresTooManyParameters` for more than 65,535 parameters per statement.
 - `Handler.StreamEnd` adds `MultipartRejected`. Streaming wrappers must release their own resources and forward this reason unchanged to the wrapped `abort!`.
 - TOML offset date-times reject second 60 outside the final UTC minute of a month.
 - `Reply` adds the platform marker `ChunkAborted` for multipart chunk rejections. Forward or decorate rejected replies so cleanup runs once, including through streaming callback wrappers.

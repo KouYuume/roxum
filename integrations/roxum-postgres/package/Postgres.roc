@@ -249,8 +249,17 @@ managed_control = |sql| match sql_keyword(sql.to_utf8()) {
 	_ => Bool.False
 }
 
+# The Bind message carries an unsigned 16-bit parameter count.
+check_parameter_count : U64 -> Try({}, [PostgresTooManyParameters])
+check_parameter_count = |count| if count > 65_535 { Err(PostgresTooManyParameters) } else { Ok({}) }
+
+expect check_parameter_count(65_534) == Ok({})
+expect check_parameter_count(65_535) == Ok({})
+expect check_parameter_count(65_536) == Err(PostgresTooManyParameters)
+
 statement! = |session, sql, params| {
 	if session.depth != 0 and managed_control(sql) { return Err(PostgresTransactionControl) }
+	check_parameter_count(params.len())?
 	exchange!(session, PgProtocol.extended_query(sql, params.map(encode)), session.depth == 0)
 }
 

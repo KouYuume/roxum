@@ -41,7 +41,7 @@ GrpcServerStream := [].{
 			}
 			payload = GrpcFrame.decode_unary(bytes, limits.request_bytes).map_err(GrpcWire.reject_frame)?
 			input = GrpcDecode.message!(payload, decode).map_err(|(code, message)| error_reply(code, message))?
-			GrpcServerStream.Response.(prepared) = call!(model, input, metadata).map_err(|GrpcUnary.Failure.(problem)| GrpcWire.failure(problem.code, problem.message, problem.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status"))?
+			GrpcServerStream.Response.(prepared) = call!(model, input, metadata).map_err(|problem| StreamFrame.rejection(problem, limits))?
 			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| error_reply(GrpcStatus.Code.Internal, "invalid response metadata"))?
 			expiry = GrpcWire.terminal_fields(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], ProtocolFailure.limits).map_err(|_| Reply.status(500))?
 			RequestExecution.limit_with_trailers!(duration, expiry).map_err(|_| error_reply(GrpcStatus.Code.Internal, "execution control unavailable"))?

@@ -1,8 +1,15 @@
+import GrpcWire
+import ProtocolFailure
 import GrpcFrame
 import GrpcUnary
 import GrpcStatus
 
+error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)
+
 StreamFrame := [].{
+	# Before headers, all streaming methods can still return a finite failure.
+	rejection = |GrpcUnary.Failure.(problem), limits| GrpcWire.failure(problem.code, problem.message, problem.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status")
+
 	prepare_output = |value, encode, maximum, messages, payload| {
 		if messages == 0 {
 			return Err(GrpcUnary.failure(GrpcStatus.Code.ResourceExhausted, "message count limit"))

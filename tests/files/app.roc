@@ -10,6 +10,7 @@ import pf.Files
 import pf.Handler
 import pf.HeaderValue
 import pf.MethodRouter
+import pf.Middleware
 import pf.Reply
 import pf.ResponseHeader
 import pf.HeaderName
@@ -83,6 +84,16 @@ routes =
 		.route("/files/{*path}", MethodRouter.get(Handler.stateful(serve)))
 		.route("/dated/{*path}", MethodRouter.get(Handler.stateful(serve_dated)))
 		.route("/typed/{*path}", MethodRouter.get(Handler.stateful(serve_typed)))
+		.route("/override/{*path}", MethodRouter.get(Handler.stateful(serve_override)))
+		.route(
+			"/plain/{*path}",
+			MethodRouter.get(Handler.stateful(filtered))
+				.layer(Compression.layer(Compression.Options.{ above_bytes: 0 }))
+				.layer([Middleware.Stage.BeforeBody(|_model, head| {
+					headers = head.headers.drop_if(|h| negotiation_field(h.name))
+					Ok({ ..head, headers })
+				})]),
+		)
 		.route("/quick", MethodRouter.get(Handler.static(|{}| Reply.text("quick"))))
 		.route("/serve/{*path}", MethodRouter.get(Files.serve(|model| model.public)))
 		.route("/pre/{*path}", MethodRouter.get(Files.serve(|model| model.precompressed)))
@@ -126,3 +137,20 @@ path_of = |context|
 		Ok(param) => param.value
 		Err(_) => ""
 	}
+
+serve_override : Model, RouteContext({}) -> Try(Reply, Reply)
+serve_override = |model, context|
+	Ok(Reply.file(model.public, path_of(context)).replace_headers([
+		ResponseHeader.{ name: HeaderName.("LoCaTiOn"), value: "/custom" },
+		ResponseHeader.{ name: HeaderName.("CoNtEnT-RaNgE"), value: "bytes 0-2/8" },
+	]))
+
+negotiation_field = |name| ["range", "if-none-match", "accept-encoding"].contains(HeaderName.inner(name))
+
+filtered : Model, RouteContext({}) -> Try(Reply, Reply)
+filtered = |model, context| {
+	removed = !context.request.headers.any(|h| negotiation_field(h.name))
+	value : HeaderValue
+	value = if removed { "absent" } else { "present" }
+	Ok(Reply.file(model.public, path_of(context)).with_headers([ResponseHeader.{ name: HeaderName.("x-handler-saw"), value }]))
+}

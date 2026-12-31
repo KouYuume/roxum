@@ -44,6 +44,8 @@ Either way:
 - The `content-type` comes from the file's extension; one the reply sets with `Reply.with_headers` wins
 - Nothing leads out of the root: not `..`, not an absolute path, and not a symbolic link that points outside (a
   link that stays inside works, as with Go's `os.Root`). What does is 404, as is a file that does not exist
+- For a directory redirect the generated `Location` replaces any application value.
+  For 206 and 416 the generated `Content-Range` likewise replaces any application value.
 - A directory answers with its `index.html` when the URL path ends in `/`, and otherwise redirects (301) to the URL
   with the `/`. The redirect preserves the query string. A captured final `%2F` or `%2f` becomes `/`,
   while a static route keeps the encoded slash and appends `/`.

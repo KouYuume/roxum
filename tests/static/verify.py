@@ -9,7 +9,7 @@ import tempfile
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_keep_alive, read_port, ready_workers  # noqa: E402
+from roxum_process import stop, check_keep_alive, read_port, ready_workers  # noqa: E402
 
 MARKER = "roxum-contract-request-ok"
 REQUESTS = 40
@@ -51,8 +51,7 @@ def check_served(executable, contract_alloc):
                 if response.status != 200 or body != expected:
                     raise RuntimeError(f"{path}: unexpected response {response.status} {body!r}")
         connection.close()
-        os.killpg(server.pid, signal.SIGTERM)
-        if server.wait(timeout=6) != 0:
+        if stop(server, timeout=6) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
         # The tracking allocator prints one marker per request that freed
         # everything it allocated and touched nothing it did not own.
