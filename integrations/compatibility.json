@@ -112,7 +112,7 @@
         "integrations/roxum-normalize-path/example/verify.py",
         "tests/support/roxum_process.py"
       ],
-      "compatibility_sha256": "b1a2f21f486044c36dcbc52b4b6b5c7184f1d46512eeac92a25379475194e2d6",
+      "compatibility_sha256": "18c11a0ab27bd778c801ced3a572536c66d8dac6b3c5c776762974a7b7db3fe1",
       "max_unpacked_bytes": 65536
     },
     {
