@@ -176,7 +176,7 @@
         "tests/support/roxum_process.py",
         "integrations/roxum-postgres/tests/protocol.py"
       ],
-      "compatibility_sha256": "15988a0f3d4c6b35446f7ab972fbc4063f73928f44b78f53fa1643e40c8a8e00",
+      "compatibility_sha256": "025b85c92822bf6c5730eea263797c1d594cc7449579e32c020c25ed2f2941e5",
       "max_unpacked_bytes": 131072
     },
     {
