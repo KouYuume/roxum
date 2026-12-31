@@ -781,10 +781,11 @@ answer_with! = |fallback, reason, model, head|
 
 not_allowed! = |selected, endpoints, model, head|
 	match selected {
-		None => Reply.full(method_not_allowed(endpoints))
+		None => Reply.full(empty_response(405, [allow_header(allowed_methods(endpoints))]))
 		Some(fallback) => {
-			reply = answer_with!(fallback, Router.Unmatched.MethodNotAllowed(allowed_methods(endpoints)), model, head)
-			with_allow(reply, endpoints)
+			methods = allowed_methods(endpoints)
+			reply = answer_with!(fallback, Router.Unmatched.MethodNotAllowed(methods), model, head)
+			with_allow(reply, methods)
 		}
 	}
 
@@ -795,11 +796,11 @@ bad_path! = |selected, model, head|
 	}
 
 ## RFC 9110 requires `Allow` on a 405; a fallback that left it out gets it.
-with_allow = |reply, endpoints| {
+with_allow = |reply, methods| {
 	response = Respond.to_response(reply)
 	has_allow = List.any(response.headers, |header| Http.HeaderName.inner(header.name).caseless_ascii_equals("allow"))
 	if response.status == 405 and !has_allow {
-		Reply.with_headers(reply, (method_not_allowed(endpoints)).headers)
+		Reply.with_headers(reply, [allow_header(methods)])
 	} else {
 		reply
 	}
@@ -863,7 +864,7 @@ probe_router = |router, method, path| {
 		NoMatch => RouteProbe.NotFound
 		Matched(node, captures) => {
 			match select_endpoint(node.endpoints, method) {
-				None => RouteProbe.MethodNotAllowed(allow_value(node.endpoints))
+				None => RouteProbe.MethodNotAllowed(allow_value(allowed_methods(node.endpoints)))
 				Some(endpoint) =>
 					match decode_params(endpoint.param_names, captures) {
 						Ok(params) => RouteProbe.Found(params)
@@ -943,16 +944,16 @@ normalize_segment = |segment| {
 	}
 }
 
-method_not_allowed = |endpoints| {
-	allow = allow_value(endpoints)
+allow_header = |methods| {
+	allow = allow_value(methods)
 	value = match HeaderValue.from_str(allow) {
 		Ok(header_value) => header_value
 		Err(CrlfInjection) => { crash "generated Allow header contained CR or LF" }
 	}
-	empty_response(405, [Http.ResponseHeader.{ name: Http.HeaderName.("allow"), value }])
+	Http.ResponseHeader.{ name: Http.HeaderName.("allow"), value }
 }
 
-allow_value = |endpoints| Str.join_with(List.map(allowed_methods(endpoints), Http.Method.to_str), ", ")
+allow_value = |methods| Str.join_with(List.map(methods, Http.Method.to_str), ", ")
 
 ## The methods of a path in the order `Allow` lists them. GET implies HEAD.
 allowed_methods = |endpoints| {

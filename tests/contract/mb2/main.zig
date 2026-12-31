@@ -15,12 +15,18 @@ fn envStr(name: [*:0]const u8) ?[]const u8 {
     return std.mem.span(raw);
 }
 
+fn finishRequest(host: *HostAllocator, request_index: usize) !void {
+    host.enterDomain(Domain.persistent);
+    host.resetRequestArena();
+    if (host.generation != request_index + 1) return error.WrongRequestGeneration;
+}
+
 pub fn main() !void {
     const mode: Mode = blk: {
-        const s = envStr("MB2_MODE") orelse break :blk .arena;
-        if (std.mem.eql(u8, s, "tracking")) break :blk .tracking;
-        if (std.mem.eql(u8, s, "general")) break :blk .general;
-        break :blk .arena;
+        const s = envStr("MB2_MODE") orelse break :blk Mode.arena;
+        if (std.mem.eql(u8, s, "tracking")) break :blk Mode.tracking;
+        if (std.mem.eql(u8, s, "general")) break :blk Mode.general;
+        break :blk Mode.arena;
     };
     const inject = envStr("MB2_INJECT");
 
@@ -39,9 +45,7 @@ pub fn main() !void {
     std.debug.print("  mode   : {s}\n", .{@tagName(mode)});
     std.debug.print("  inject : {s}\n\n", .{inject orelse "none"});
 
-    // -----------------------------------------------------------------
-    // -----------------------------------------------------------------
-    host.enterDomain(.persistent);
+    host.enterDomain(Domain.persistent);
 
     const model = host.alloc(64, 16) orelse return error.OutOfMemory;
     const model_bytes: [*]u8 = @ptrCast(model);
@@ -56,13 +60,11 @@ pub fn main() !void {
     std.debug.print("  Cfg   = \"{s}\" (align=8)\n", .{model2_bytes[0..4]});
     std.debug.print("  persistent_live = {d}\n\n", .{host.persistent_live});
 
-    // -----------------------------------------------------------------
-    // -----------------------------------------------------------------
-    var leaked_ptr: ?*anyopaque = null;
+    const domain_mix = inject != null and std.mem.eql(u8, inject.?, "domain-mix");
 
     var req: usize = 0;
     while (req < 3) : (req += 1) {
-        host.enterDomain(.request);
+        host.enterDomain(Domain.request);
 
         const buf = host.alloc(128, 8) orelse return error.OutOfMemory;
         const buf_bytes: [*]u8 = @ptrCast(buf);
@@ -75,15 +77,19 @@ pub fn main() !void {
 
         if (inject) |kind| {
             if (std.mem.eql(u8, kind, "leak")) {
-                _ = host.alloc(64, 8);
+                _ = host.alloc(64, 8) orelse return error.OutOfMemory;
             } else if (std.mem.eql(u8, kind, "double-free") and req == 0) {
                 host.dealloc(buf, 8);
                 host.dealloc(buf, 8);
-                host.enterDomain(.persistent);
-                host.resetRequestArena();
+                try finishRequest(&host, req);
                 continue;
             } else if (std.mem.eql(u8, kind, "uaf") and req == 0) {
-                leaked_ptr = buf;
+                // Simulate the next generation with a live allocation. Restore
+                // ownership before the normal free so this tests only generation.
+                host.generation += 1;
+                host.dealloc(buf, 8);
+                host.generation -= 1;
+                if (host.stale_generation_hits != 1) return error.MissedGenerationMismatch;
             } else if (std.mem.eql(u8, kind, "domain-mix")) {
                 if (req == 2) {
                     host.dealloc(model2, 8);
@@ -96,34 +102,23 @@ pub fn main() !void {
             host.dealloc(buf, 8);
         }
 
-        host.enterDomain(.persistent);
-        host.resetRequestArena();
+        try finishRequest(&host, req);
 
         if (!std.mem.eql(u8, model_bytes[0..5], "MODEL")) {
             std.debug.print("🔴 Model broke after the arena reset (the R13 use-after-free)\n", .{});
             std.process.exit(1);
         }
-
-        if (leaked_ptr) |stale| {
-            if (req == 1) {
-                std.debug.print("  uaf: deallocating a request pointer after its reset\n", .{});
-                host.dealloc(stale, 8);
-                leaked_ptr = null;
-            }
-        }
     }
 
     std.debug.print("\nafter 3 requests:\n", .{});
     std.debug.print("  Model = \"{s}\"  <- still readable across 3 resets\n", .{model_bytes[0..5]});
-    std.debug.print("  Cfg   = {x}\n\n", .{model2_bytes[0..4]});
+    if (!domain_mix and !std.mem.eql(u8, model2_bytes[0..4], "CFG!")) return error.CorruptConfig;
 
-    // -----------------------------------------------------------------
-    // -----------------------------------------------------------------
     const model_intact = std.mem.eql(u8, model_bytes[0..5], "MODEL");
 
-    host.enterDomain(.persistent);
+    host.enterDomain(Domain.persistent);
     host.dealloc(model, 16);
-    if (!(inject != null and std.mem.eql(u8, inject.?, "domain-mix"))) {
+    if (!domain_mix) {
         host.dealloc(model2, 8);
     }
 
@@ -135,7 +130,7 @@ pub fn main() !void {
 
     if (inject) |kind| {
         if (std.mem.eql(u8, kind, "domain-mix")) {
-            const ok = detected == 0 and host.domain_mismatch > 0 and model_intact;
+            const ok = detected == 0 and !leaked and host.domain_mismatch == 1 and model_intact;
             std.debug.print("\n  domain-mix: {d} frees that disagree with the phase -> {s}\n", .{
                 host.domain_mismatch,
                 if (ok) "✅ returned to the prefix's domain" else "⚠️ not as expected",
@@ -144,11 +139,18 @@ pub fn main() !void {
             return;
         }
 
-        const caught = detected > 0 or leaked;
+        const caught = !leaked and if (std.mem.eql(u8, kind, "uaf"))
+            detected == 1 and host.stale_generation_hits == 1
+        else if (std.mem.eql(u8, kind, "double-free"))
+            detected == 1 and host.double_free == 1
+        else if (std.mem.eql(u8, kind, "leak"))
+            detected == 2 * req and host.request_leaks == detected
+        else
+            false;
         std.debug.print("\n  injected \"{s}\" -> {s}\n", .{ kind, if (caught) "✅ detected" else "⚠️ missed" });
         if (!caught) std.process.exit(1);
     } else {
-        const ok = detected == 0 and !leaked;
+        const ok = detected == 0 and !leaked and host.domain_mismatch == 0;
         std.debug.print("\n  {s}\n", .{if (ok) "PASS" else "FAIL"});
         if (!ok) std.process.exit(1);
     }

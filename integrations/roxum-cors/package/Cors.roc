@@ -216,24 +216,29 @@ response_headers = |settings, origin|
 with_cors_fields : Settings, [NoOrigin, Allowed(HeaderValue), Denied] -> (Reply -> Reply)
 with_cors_fields = |settings, origin| {
 	fields = response_headers(settings, origin)
-	|reply| {
-		response = Respond.to_response(reply)
-		kept = List.drop_if(response.headers, |header| cors_owned(header.name))
-		Reply.full({ ..response, headers: kept.concat(fields) })
-	}
+	|reply| Reply.with_headers(without_grants(reply), fields)
 }
+
+# Keep the deferred file, writer and compression plan intact. Removing a
+# replacement also requires removing any grants it previously shadowed.
+without_grants : Reply -> Reply
+without_grants = |reply|
+	match reply {
+		WithHeaders(headers, inner) => Reply.with_headers(without_grants(inner), unrelated(headers))
+		ReplaceHeaders(headers, inner) => Reply.replace_headers(without_grants(inner), unrelated(headers))
+		WithTrailers(trailers, inner) => Reply.with_trailers(without_grants(inner), trailers)
+		WithStatus(status, inner) => Reply.with_status(without_grants(inner), status)
+		Compressible(options, inner) => Reply.compressible(without_grants(inner), options)
+		ChunkAborted(inner) => Reply.ChunkAborted(without_grants(inner))
+		Full(response) => Reply.full({ ..response, headers: unrelated(response.headers) })
+		_ => reply
+	}
+
+unrelated = |headers| List.drop_if(headers, |header| cors_owned(header.name))
 
 cors_owned : HeaderName -> Bool
 cors_owned = |name| {
-	lower = Str.from_utf8_lossy(
-		HeaderName.inner(name).to_utf8().map(
-			|byte| if byte >= 'A' and byte <= 'Z' {
-				byte + 32
-			} else {
-				byte
-			},
-		),
-	)
+	lower = HeaderName.inner(name).with_ascii_lowercased()
 	["access-control-allow-origin", "access-control-allow-credentials", "access-control-allow-methods", "access-control-allow-headers", "access-control-expose-headers", "access-control-max-age"].contains(lower)
 }
 
@@ -364,7 +369,9 @@ expect List.all(
 					[Allowed(value("https://app.example")), Denied, NoOrigin],
 					|origin| {
 						kept = field("vary", value("Accept-Encoding"))
-						inner = Reply.status(202)
+						inner = Reply.full(Respond.to_response(Reply.status(201).with_headers([field("access-control-allow-origin", value("*"))])))
+							.with_status(202)
+							.replace_headers([field("access-control-allow-origin", value("https://inner.example"))])
 							.with_headers([
 								kept,
 								field("x-kept", value("yes")),

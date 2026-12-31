@@ -107,6 +107,36 @@ class CompletionTests(unittest.TestCase):
                 shutdown.assert_called_once_with(launch.return_value)
                 launch.return_value.stderr.read.assert_not_called()
 
+    @patch("roxum_process.stop", side_effect=RuntimeError("server workers did not stop"))
+    def test_shutdown_before_reading_stderr(self, shutdown):
+        for name in ("replies", "router-scopes", "stages"):
+            path = Path(__file__).resolve().parents[1] / name / "verify.py"
+            spec = spec_from_file_location(name, path)
+            verifier = module_from_spec(spec)
+            spec.loader.exec_module(verifier)
+            shutdown.reset_mock()
+            with (
+                self.subTest(name=name),
+                patch.object(sys, "argv", ["verify.py", "app", "fallback"]),
+                patch.object(subprocess, "Popen") as launch,
+                patch.object(verifier, "read_port"),
+                patch.object(verifier, "ready_workers"),
+                patch.object(verifier, "check_reply", create=True, return_value=b"/link"),
+                patch.object(verifier, "check", create=True),
+                patch.object(verifier, "first_status_withheld", create=True, return_value=b"HTTP/1.1 401 "),
+                patch.object(verifier, "expect_continue_then_body", create=True,
+                             return_value=b"HTTP/1.1 100 HTTP/1.1 415 "),
+                patch("socket.create_connection"),
+            ):
+                verifier.first_status_withheld.side_effect = [b"HTTP/1.1 401 ", b"HTTP/1.1 415 "]
+                with self.assertRaisesRegex(RuntimeError, "workers did not stop"):
+                    if name == "router-scopes":
+                        verifier.run("app", [])
+                    else:
+                        verifier.main()
+                shutdown.assert_called_once_with(launch.return_value)
+                launch.return_value.stderr.read.assert_not_called()
+
     def test_connection_identity_and_close(self):
         original = object()
         for sock, close in ((original, False), (None, True), (object(), False), (original, True)):

@@ -176,6 +176,8 @@ pub const HostAllocator = struct {
             .general, .tracking => {
                 const size_ptr: *usize = @ptrFromInt(@intFromPtr(ptr) - @sizeOf(usize));
                 size_ptr.* = 0;
+                // Keep tracking tombstones readable until the test arena is destroyed.
+                if (self.mode == Mode.tracking and domain == Domain.request) return;
                 const backing = switch (domain) {
                     .persistent => self.persistent,
                     .request => self.arena,

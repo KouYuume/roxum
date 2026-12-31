@@ -57,3 +57,5 @@ usually constants, a `Cors.layer` configuration error is reported when the app i
   With `Any` the origin is sent as `*` and no `Vary` is added.
 - The `access-control-*` fields replace any the handler already added, so each appears once. `Vary: Origin` is
   appended, because `Vary` lists every field the response depends on.
+- Response headers are applied without changing file selection, stream writers or compression negotiation.
+  This also applies to requests without an Origin field.

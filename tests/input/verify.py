@@ -309,27 +309,34 @@ def main():
             raise RuntimeError(f"byte by byte: {data!r}")
     stderr = server.stderr.read()
     # The byte-by-byte upload above adds one successful request outside CASES.
-    uploads = [status for _, path, _, _, status, _ in CASES
-               if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes")]
-    if stderr.count("multipart-test-begin") != len(uploads) - uploads.count(415) + 1:
+    uploads = [(body, status, expected) for _, path, _, body, status, expected in CASES
+               if path in ("/upload", "/upload-mixed", "/upload-checked", "/upload-bytes") and status != 415]
+    uploads.append((FORM_BODY, 200, None))
+    preamble, *logs = stderr.split("multipart-test-begin")
+    if "outer-upload-" in preamble or "multipart-test-" in preamble:
+        raise RuntimeError(f"upload callback before begin: {preamble!r}")
+    if len(logs) != len(uploads):
         raise RuntimeError(f"expected 415 before the upload callback: {stderr!r}")
-    # A parser error detected at EOF has already entered the wrapper's done!.
-    uploads_log = stderr.split("multipart-test-begin")[1:]
-    for upload in uploads_log:
-        if upload.count("outer-upload-abort") + upload.count("outer-upload-done") != 1:
-            raise RuntimeError(f"expected one outer cleanup: {upload!r}")
-    for _, _, reply, state in REJECTED_UPLOADS:
-        reason = "middleware" if reply in (b"stage", b"finish") else "multipart"
-        marker = f"multipart-test-rejected {state}\n"
-        if not any(marker in log and f"outer-upload-abort {reason}\n" in log for log in uploads_log):
-            raise RuntimeError(f"expected {reason} rejection for {state!r}: {stderr!r}")
-    if (stderr.count("multipart-test-done") != uploads.count(200) + 1
-            or stderr.count("multipart-test-rejected ") != uploads.count(400) + uploads.count(413) + uploads.count(422)
-            or "multipart-test-unexpected" in stderr):
-        raise RuntimeError(f"unexpected multipart callbacks: {stderr!r}")
-    for state in ["last=7;"] + [state for _, _, _, state in REJECTED_UPLOADS]:
-        if stderr.count(f"multipart-test-rejected {state}\n") != 1:
-            raise RuntimeError(f"expected one multipart abort with {state!r}: {stderr!r}")
+    states = {body: state for _, body, _, state in REJECTED_UPLOADS}
+    for (body, status, reply), log in zip(uploads, logs, strict=True):
+        # Only finish sees an incomplete delimiter or a pending CR at EOF.
+        eof = body in (FORM_BODY[:-4], FORM_BODY[:-2] + b"\r", part("last", b"1234567") + b"--B--\r")
+        if status == 200 or eof:
+            outer = "outer-upload-done"
+        elif reply in (b"stage", b"finish"):
+            outer = "outer-upload-abort middleware"
+        else:
+            outer = "outer-upload-abort multipart"
+        inner = "multipart-test-done" if status == 200 else "multipart-test-rejected "
+        if status == 422:
+            inner += states[body]
+        elif eof:
+            inner += "last=7;" if body.startswith(part("last", b"1234567")) else "title=1;icon=3;tags=1;tags=1;"
+        expected = [inner, outer] if outer == "outer-upload-abort multipart" else [outer, inner]
+        callbacks = [line[line.index(prefix):] for line in log.splitlines()
+                     for prefix in ("outer-upload-", "multipart-test-") if prefix in line]
+        if callbacks != expected:
+            raise RuntimeError(f"upload {status}: expected {expected!r}, got {callbacks!r}")
     check_contract_markers(stderr, len(CASES) + 5)
 
 

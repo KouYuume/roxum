@@ -236,7 +236,12 @@ def main():
         "roxum-postgres": ["integrations/roxum-postgres/example/config/base.toml"],
         "roxum-sse": ["integrations/roxum-sse/example/checks.sh"],
         "roxum-http-client": ["tests/http-client/config/base.toml", "tests/http-client/variant.sh"],
+        "roxum-cors": ["tests/files/http2_files.py"],
         "roxum-grpc": [
+            "libraries/roc-protobuf/compatibility.json",
+            "tools/protobuf_distribution.py",
+            "tools/release-integrations.py",
+            "tools/integration_manifest.py",
             "tools/protoc-gen-roc/protoc-gen-roc",
             "libraries/roc-protobuf/package/main.roc",
             "libraries/roc-protobuf/package/ProtobufScalar.roc",

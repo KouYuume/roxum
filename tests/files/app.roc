@@ -1,4 +1,8 @@
-app [program] { pf: platform "../../platform/main.roc" }
+app [program] { pf: platform "../../platform/main.roc", cors: "../../integrations/roxum-cors/package/main.roc" }
+
+import cors.Cors
+import pf.Compression
+import pf.ResponseWriter
 
 import pf.Config
 import pf.FileRoot
@@ -60,9 +64,18 @@ init! = |{}| {
 	})
 }
 
+cors_routes : Router(Model, [], {})
+cors_routes =
+	Router.new
+		.route("/files/{*path}", MethodRouter.get(Files.serve(|model| model.public)))
+		.route("/stream", MethodRouter.get(Handler.static(|{}| Reply.stream(|writer| ResponseWriter.write!(writer, "stream".to_utf8())))))
+		.route("/gzip", MethodRouter.get(Handler.static(|{}| Reply.text("finite"))).layer(Compression.layer(Compression.Options.{ above_bytes: 0 })))
+		.layer(Cors.layer({ ..Cors.defaults, origins: Exact(["https://app.example"]) }))
+
 routes : Router(Model, [], {})
 routes =
 	Router.new
+		.nest("/cors", cors_routes)
 		.route("/manual/%2F", MethodRouter.get(Handler.stateful(manual)))
 		.route("/manual/%2F/", MethodRouter.get(Handler.stateful(manual)))
 		.route("/manual/chapter%2F", MethodRouter.get(Handler.stateful(manual)))
