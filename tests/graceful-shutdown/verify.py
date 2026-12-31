@@ -21,7 +21,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import DrainConnection, check_contract_markers, check_stream as check, drain_streams, read_port  # noqa: E402
+from roxum_process import stop, DrainConnection, check_contract_markers, check_stream as check, drain_streams, read_port  # noqa: E402
 
 import signal  # noqa: E402
 
@@ -90,12 +90,7 @@ class Server:
             os.killpg(self.process.pid, signal.SIGINT)
 
     def wait(self, timeout):
-        try:
-            return self.process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(self.process.pid, signal.SIGKILL)
-            self.process.wait(timeout=5)
-            raise RuntimeError(f"the server did not exit within {timeout} s")
+        return stop(self.process, timeout, signalled=True)
 
     def log(self):
         """The server's stderr without the allocator's per-request markers."""

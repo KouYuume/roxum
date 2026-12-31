@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tests" / "support"))
-from roxum_process import check_contract_markers, read_port, stop  # noqa: E402
+from roxum_process import concurrent_probe, check_contract_markers, read_port, stop  # noqa: E402
 
 SECRET = "tcp-secret-5e1d0a"
 SLOW_SECONDS = 0.3
@@ -225,13 +225,10 @@ def main(executable, certificates, contract_alloc):
                         probes.append(time.monotonic() - started)
                         time.sleep(0.01)
 
-                prober = threading.Thread(target=probe)
-                prober.start()
-                started = time.monotonic()
-                slow = run_all([lambda: get(port, "/line/plain/SLOW")] * 32)
-                elapsed = time.monotonic() - started
-                done.set()
-                prober.join()
+                with concurrent_probe(probe, done):
+                    started = time.monotonic()
+                    slow = run_all([lambda: get(port, "/line/plain/SLOW")] * 32)
+                    elapsed = time.monotonic() - started
                 requests += 32 + len(probes)
                 check("slow", slow, ["DONE"] * 32)
                 # One at a time would take 32 * 0.3 s.

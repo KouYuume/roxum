@@ -8,7 +8,7 @@ import time
 import pathlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tests" / "support"))
-from roxum_process import DrainConnection, drain_streams, read_port, ready_workers  # noqa: E402
+from roxum_process import stop, DrainConnection, drain_streams, read_port, ready_workers  # noqa: E402
 
 
 def open_stream(port, path, headers=None):
@@ -131,7 +131,7 @@ def main():
         finally:
             connection.close()
         print("a stream ends on a drain: PASS")
-        if server.wait(timeout=6) != 0:
+        if stop(server, timeout=6, signalled=True) != 0:
             raise RuntimeError(f"server shutdown returned {server.returncode}")
     finally:
         stop_server()

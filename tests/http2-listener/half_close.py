@@ -93,6 +93,8 @@ def verify_half_close(executable, unix):
                         expected_logs[sid] = 'timeout' if mode == 'expiry' else 'handled'
                         if mode in ('explicit', 'implicit'):
                             # Exhaust output credit while input remains independent.
+                            receive(lambda: sid in statuses, hold=sid)
+                            assert statuses[sid] == "200", (sid, statuses[sid])
                             receive(lambda: len(bodies[sid]) == 1024, hold=sid)
                             peer = request('/echo')
                             receive(lambda: peer in ended, hold=sid)
@@ -110,7 +112,9 @@ def verify_half_close(executable, unix):
                         # when callback code attempts another wait after finish.
                         deadline = time.monotonic() + 3
                         while True:
-                            peer = request('/permit')
+                            # Probe only this writer's key. The probe can still
+                            # own it when the next writer starts on another thread.
+                            peer = request(f'/permit?half-close-{sid}')
                             receive(lambda: peer in ended, deadline=deadline)
                             if recovered(statuses[peer], bodies[peer], deadline, b'q'):
                                 sock.settimeout(10)

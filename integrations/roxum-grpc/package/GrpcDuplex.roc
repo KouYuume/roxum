@@ -26,9 +26,9 @@ GrpcDuplex := [].{
 	handler = |decode, encode, callbacks, limits| Handler.duplex({
 		begin!: |model, head| {
 			metadata = GrpcWire.request_metadata(head.version, head.method, head.headers, limits.metadata).map_err(GrpcWire.reject_request)?
-			duration = GrpcTimeout.streaming_duration(head.headers, limits.duration_nanoseconds).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.InvalidArgument, "invalid grpc-timeout"), ProtocolFailure.limits))?
-			prepared = (callbacks.begin!)(model, metadata).map_err(|problem| rejection(problem, limits))?
-			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| rejection(GrpcUnary.failure(GrpcStatus.Code.Internal, "invalid initial metadata"), ProtocolFailure.limits))?
+			duration = GrpcTimeout.streaming_duration(head.headers, limits.duration_nanoseconds).map_err(|_| StreamFrame.rejection(GrpcUnary.failure(GrpcStatus.Code.InvalidArgument, "invalid grpc-timeout"), ProtocolFailure.limits))?
+			prepared = (callbacks.begin!)(model, metadata).map_err(|problem| StreamFrame.rejection(problem, limits))?
+			headers = GrpcWire.initial_fields(prepared.initial, limits.metadata).map_err(|_| StreamFrame.rejection(GrpcUnary.failure(GrpcStatus.Code.Internal, "invalid initial metadata"), ProtocolFailure.limits))?
 			expiry = terminal(GrpcStatus.Code.DeadlineExceeded, "deadline exceeded", [], ProtocolFailure.limits)
 			RequestExecution.limit_with_trailers!(duration, expiry).map_err(|_| Reply.status(500))?
 			state = { service: prepared.state, frame: StreamFrame.start(limits.messages, limits.payload_bytes), ended: Bool.False, waiting_for_input: Bool.False, pending: [], partial: Bool.False, deferred: None, messages: limits.messages, payload: limits.payload_bytes }
@@ -155,7 +155,3 @@ failure_fields = |GrpcUnary.Failure.(failure), limits| if failure.code == GrpcSt
 } else {
 	terminal(failure.code, failure.message, failure.trailing, limits)
 }
-
-rejection = |GrpcUnary.Failure.(failure), limits| GrpcWire.failure(failure.code, failure.message, failure.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status")
-
-error_reply = ProtocolFailure.empty_fallback(GrpcWire.failure)

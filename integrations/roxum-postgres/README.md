@@ -51,6 +51,9 @@ An empty result returns an empty list without checking the column names.
   `PostgresQueryFailed({ code, message, constraint })`, where `message` is `statement failed` and `code` is the SQLSTATE (`23505` for a unique
   violation)
 
+`query!` and `execute!` accept up to 65,535 parameters per statement. More return
+`PostgresTooManyParameters` before encoding or sending the statement.
+
 Both hex and escape output for PostgreSQL `bytea` decode to `List(U8)`.
 
 Each returned row must have unique column names, including NULL columns.

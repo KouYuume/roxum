@@ -238,6 +238,9 @@ def main():
         "roxum-http-client": ["tests/http-client/config/base.toml", "tests/http-client/variant.sh"],
         "roxum-cors": ["tests/files/http2_files.py"],
         "roxum-grpc": [
+            "LICENSE",
+            ".roc-revision",
+            "libraries/roc-protobuf/DISTRIBUTION.md",
             "libraries/roc-protobuf/compatibility.json",
             "tools/protobuf_distribution.py",
             "tools/release-integrations.py",

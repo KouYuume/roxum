@@ -358,6 +358,7 @@ describe = |result|
 		Err(PostgresTimedOut) => "PostgresTimedOut"
 		Err(PostgresClosed) => "PostgresClosed"
 		Err(PostgresFailed) => "PostgresFailed"
+		Err(PostgresTooManyParameters) => "PostgresTooManyParameters"
 		Err(PostgresProtocolFailed) => "PostgresProtocolFailed"
 		Err(MissingRequiredField(name)) => "MissingRequiredField ${name}"
 		Err(TcpResolveFailed) | Err(TcpResolveTimedOut) | Err(TcpConnectFailed) | Err(TcpConnectTimedOut) | Err(TcpTlsFailed) | Err(TcpBusy) => "connect failed"

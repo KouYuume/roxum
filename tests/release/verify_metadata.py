@@ -28,7 +28,10 @@ manifest = Path('libraries/roc-protobuf/compatibility.json')
 expected_protobuf = json.loads(manifest.read_text())
 assert {key: protobuf[key] for key in expected_protobuf} == expected_protobuf
 with tarfile.open(output / protobuf['source']['file']) as archive:
-    assert json.load(archive.extractfile(manifest.as_posix())) == expected_protobuf
+    embedded = json.load(archive.extractfile(manifest.as_posix()))
+    assert type(embedded["schema_version"]) is int
+    assert type(embedded["max_unpacked_bytes"]) is int
+    assert embedded == expected_protobuf
 for kind in ('wire', 'source'):
     item = protobuf[kind]
     artifact = output / item['file']

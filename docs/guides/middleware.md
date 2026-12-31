@@ -20,6 +20,10 @@ A request runs the stages in this order, whatever order the layers are written i
 `head` is a `RequestHead`: the request without its body. `BeforeBody` returns the head to go on with, possibly
 changed, or a reply to answer at once. This lets a client waiting for `100 Continue` skip sending the body.
 `AfterBody` returns the body to pass on, possibly transformed, or a reply.
+Metadata changes affect later stages and the handler. File selection, range and conditional
+requests, and response compression use the original client request even if a stage removes
+`Range`, `If-None-Match`, or `Accept-Encoding` from the handler’s view.
+
 A body the host reads ahead may already have arrived when `BeforeBody` runs; see [The body](#the-body).
 
 The callbacks of `BeforeBody`, `AfterBody`, and `AfterHandler` may perform effects. Pass a function annotated as

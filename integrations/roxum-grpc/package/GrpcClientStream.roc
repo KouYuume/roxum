@@ -28,7 +28,7 @@ GrpcClientStream := [].{
 	handler = |decode, encode, begin!, limits| Handler.streaming({
 		begin!: |model, head| {
 			metadata = GrpcWire.request_metadata(head.version, head.method, head.headers, limits.metadata).map_err(GrpcWire.reject_request)?
-			consumer = begin!(model, metadata).map_err(|problem| failure(problem, limits))?
+			consumer = begin!(model, metadata).map_err(|problem| StreamFrame.rejection(problem, limits))?
 			Ok({ consumer, frame: StreamFrame.start(limits.messages, limits.payload_bytes) })
 		},
 		chunk!: |state, chunk| {
@@ -52,7 +52,7 @@ GrpcClientStream := [].{
 				return Err(error_reply(GrpcStatus.Code.InvalidArgument, "truncated request envelope"))
 			}
 			GrpcClientStream.Consumer.(consumer) = state.consumer
-			GrpcUnary.Response.(response) = (consumer.finish!)({}).map_err(|problem| failure(problem, limits))?
+			GrpcUnary.Response.(response) = (consumer.finish!)({}).map_err(|problem| StreamFrame.rejection(problem, limits))?
 			bytes = encode(response.message, limits.response_bytes).map_err(|_| error_reply(GrpcStatus.Code.Internal, "response encoding failed"))?
 			GrpcWire.success(bytes, response.initial, response.trailing, { message_bytes: limits.response_bytes, metadata: limits.metadata }).map_err(|_| error_reply(GrpcStatus.Code.Internal, "invalid response metadata"))
 		},
@@ -61,7 +61,5 @@ GrpcClientStream := [].{
 
 deliver! = |GrpcClientStream.Consumer.(consumer), bytes, decode, limits| {
 	message = GrpcDecode.message!(bytes, decode).map_err(|(code, detail)| error_reply(code, detail))?
-	(consumer.message!)(message).map_err(|problem| failure(problem, limits))
+	(consumer.message!)(message).map_err(|problem| StreamFrame.rejection(problem, limits))
 }
-
-failure = |GrpcUnary.Failure.(problem), limits| GrpcWire.failure(problem.code, problem.message, problem.trailing, { status_bytes: limits.status_bytes, metadata: limits.metadata }) ?? error_reply(GrpcStatus.Code.Internal, "invalid application status")

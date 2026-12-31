@@ -101,6 +101,9 @@ changed = Postgres.execute!(model.db, "UPDATE users SET email = $1 WHERE id = $2
 
 Each `query!` and `execute!` borrows a connection for that one statement and returns it.
 
+`query!` and `execute!` accept up to 65,535 parameters per statement. More return
+`PostgresTooManyParameters` before encoding or sending the statement.
+
 Both hex and escape output for PostgreSQL `bytea` decode to `List(U8)`.
 
 Each returned row must have unique column names, including NULL columns.
