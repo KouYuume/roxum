@@ -14,7 +14,6 @@ Usage: measure.py <admission executable> [N ...]
        measure.py --idle <admission executable> [N ...]
 """
 import asyncio
-import os
 import pathlib
 import statistics
 import subprocess

@@ -1,5 +1,4 @@
 """Exercise the SSM protocol locally; never invokes aws or contacts a host."""
-import json
 from pathlib import Path
 import subprocess
 import tempfile
